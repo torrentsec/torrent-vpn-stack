@@ -95,6 +95,13 @@ anything, so you can re-run it safely.
      **Keep incomplete torrents in** and set it to
      `/data/torrents/incomplete`.
 
+## Desktop app (guided setup)
+
+If you'd rather not use a terminal, [`gui/`](gui/README.md) has a desktop app that
+installs the stack step by step, then lets you start, stop, update and uninstall
+it. You still need Docker and a paid ProtonVPN plan. It is provided as-is like the
+rest of this repository, and you may have to build it yourself.
+
 ## Choosing services
 
 Each optional service is a [Compose profile](https://docs.docker.com/compose/how-tos/profiles/).

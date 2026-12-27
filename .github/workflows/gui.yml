@@ -1,0 +1,78 @@
+name: Desktop app
+
+on:
+  push:
+    paths:
+      - 'gui/**'
+      - 'compose.yaml'
+      - 'services/**'
+      - '.env.example'
+      - '.github/workflows/gui.yml'
+  pull_request:
+    paths:
+      - 'gui/**'
+      - 'compose.yaml'
+      - 'services/**'
+      - '.env.example'
+      - '.github/workflows/gui.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: gui
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      # The tests never open the app, so install scripts are not needed.
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --ignore-scripts
+          else
+            npm install --ignore-scripts
+          fi
+
+      - run: npm test
+
+  package-linux:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      # Runs electron-builder --linux --publish never; the target is AppImage.
+      - name: Build the AppImage
+        run: npm run dist:linux
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-appimage
+          path: gui/dist/*.AppImage
+          if-no-files-found: error
