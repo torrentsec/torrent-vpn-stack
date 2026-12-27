@@ -1,0 +1,448 @@
+'use strict';
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {
+  APP_NAME, APP_VERSION, MARKER_FILENAME, SERVICES, ALWAYS_ON, getService, normaliseSelection, parseProfiles, serviceUrl,
+} = require('./config');
+const {
+  buildEnvValues, defaultsForPlatform, parseEnv, serializeEnv, validateWireGuardKey,
+} = require('./env');
+const { parseComposePs } = require('./docker');
+
+// Same layout as scripts/setup.sh.
+const CONFIG_FOLDERS = Object.freeze(['qbittorrent', 'prowlarr', 'sonarr', 'radarr', 'lidarr', 'bazarr', 'jellyfin', 'seerr']);
+const DATA_FOLDERS = Object.freeze([
+  'torrents/incomplete', 'torrents/tv', 'torrents/movies', 'torrents/music',
+  'media/tv', 'media/movies', 'media/music',
+]);
+// Only these are ever removed from services/, so files people add are safe.
+const TEMPLATE_FILES = Object.freeze([
+  'compose.yaml', 'services/_base.yaml', ...SERVICES.map((s) => `services/${s.id}.yaml`),
+]);
+
+const fsp = fs.promises;
+
+function fail(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+
+async function unlessMissing(promise, fallback = null) {
+  try {
+    return await promise;
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return fallback;
+    throw error;
+  }
+}
+
+const lstat = (p, fsImpl = fsp) => unlessMissing(fsImpl.lstat(p));
+
+/** True when `child` is strictly below `parent`. */
+function isInside(parent, child) {
+  const relative = path.relative(parent, child);
+  return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+const isRoot = (dir) => path.parse(dir).root === dir;
+
+/** Resolve a folder and refuse the ones that must never be managed as a whole. */
+async function safeInstallDir(installDir, homedir = os.homedir(), fsImpl = fsp) {
+  if (typeof installDir !== 'string' || !path.isAbsolute(installDir)) {
+    throw fail('UNSAFE_PATH', 'The install folder must be a full path.');
+  }
+  const canonical = async (p) => unlessMissing(fsImpl.realpath(p), path.resolve(p));
+  const dir = await canonical(installDir);
+  const home = await canonical(homedir);
+  if (isRoot(dir) || dir === home || isInside(dir, home)) {
+    throw fail('UNSAFE_PATH', `This folder cannot be used as the install folder: ${dir}`);
+  }
+  return dir;
+}
+
+async function readMarker(dir, fsImpl = fsp) {
+  const file = path.join(dir, MARKER_FILENAME);
+  if (!(await lstat(file, fsImpl))?.isFile()) return null;
+  try {
+    const marker = JSON.parse(await fsImpl.readFile(file, 'utf8'));
+    return marker?.app === APP_NAME ? marker : null;
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
+const readEnvText = (dir, fsImpl = fsp) => unlessMissing(fsImpl.readFile(path.join(dir, '.env'), 'utf8'), '');
+
+/** Work out what an install involves without touching the disk. */
+function planInstall(choices = {}) {
+  const selected = normaliseSelection(choices.services);
+  const services = [...ALWAYS_ON, ...selected];
+  const errors = [];
+  const warnings = [];
+
+  if (choices.wireguardPrivateKey) {
+    const check = validateWireGuardKey(choices.wireguardPrivateKey);
+    if (!check.valid) errors.push({ field: 'wireguardPrivateKey', message: check.reason });
+  }
+  if (choices.qbtPort !== undefined) {
+    const port = Number(choices.qbtPort);
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+      errors.push({ field: 'qbtPort', message: 'Choose a port number between 1024 and 65535.' });
+    } else if (services.some((id) => id !== 'qbittorrent' && getService(id).port === port)) {
+      errors.push({ field: 'qbtPort', message: 'Another app you chose already uses that port number.' });
+    }
+  }
+  if (selected.some((id) => getService(id).dockerSocketWarning)) {
+    warnings.push('Automatic updates can control everything Docker runs on this computer. Only turn them on if you accept that.');
+  }
+  if (choices.bindAddress && choices.bindAddress !== '127.0.0.1') {
+    warnings.push('Other devices on your network will be able to open these apps. Set a password in each one.');
+  }
+
+  return {
+    services,
+    folders: [...CONFIG_FOLDERS.map((f) => `config/${f}`), ...DATA_FOLDERS.map((f) => `data/${f}`)],
+    ports: services.map((id) => (id === 'qbittorrent' && choices.qbtPort ? Number(choices.qbtPort) : getService(id).port)).filter(Boolean),
+    errors,
+    warnings,
+    valid: errors.length === 0,
+  };
+}
+
+function storageDirs(dir, env) {
+  return {
+    configDir: path.resolve(dir, env.CONFIG_DIR || './config'),
+    dataDir: path.resolve(dir, env.DATA_DIR || './data'),
+  };
+}
+
+/**
+ * Create or update an install. Safe to run again: existing .env values stay
+ * unless `choices` replaces them, and nothing in config or data is touched.
+ */
+async function writeInstall({
+  installDir, templateDir, choices = {}, fsImpl = fsp, homedir = os.homedir(),
+}) {
+  const plan = planInstall(choices);
+  if (!plan.valid) throw fail('INVALID_CHOICES', plan.errors.map((e) => e.message).join(' '));
+
+  const dir = await safeInstallDir(installDir, homedir, fsImpl);
+  const previous = await readMarker(dir, fsImpl);
+  const template = await fsImpl.readFile(path.join(templateDir, 'compose.yaml'), 'utf8');
+  if (!previous) {
+    // An identical file is fine: it is ours, from an install that was cut short.
+    const present = await unlessMissing(fsImpl.readFile(path.join(dir, 'compose.yaml'), 'utf8'));
+    if (present !== null && present !== template) {
+      throw fail('FOLDER_IN_USE', 'This folder already holds a different Docker project. Choose another folder.');
+    }
+  }
+
+  const envText = await readEnvText(dir, fsImpl);
+  const user = process.platform === 'win32' ? {} : { uid: process.getuid(), gid: process.getgid() };
+  const env = buildEnvValues(choices, parseEnv(envText), defaultsForPlatform(user));
+  const keyCheck = validateWireGuardKey(env.WIREGUARD_PRIVATE_KEY);
+  if (!keyCheck.valid) throw fail('INVALID_WIREGUARD_KEY', keyCheck.reason);
+  const nextEnvText = serializeEnv(env, envText);
+
+  // The marker goes first so a half-finished install can be retried or removed.
+  await fsImpl.mkdir(path.join(dir, 'services'), { recursive: true });
+  const now = new Date().toISOString();
+  const marker = {
+    app: APP_NAME,
+    version: APP_VERSION,
+    createdAt: previous?.createdAt ?? now,
+    updatedAt: now,
+    services: [...ALWAYS_ON, ...parseProfiles(env.COMPOSE_PROFILES)],
+  };
+  await fsImpl.writeFile(path.join(dir, MARKER_FILENAME), `${JSON.stringify(marker, null, 2)}\n`);
+
+  for (const file of TEMPLATE_FILES) {
+    await fsImpl.copyFile(path.join(templateDir, file), path.join(dir, file));
+  }
+
+  // Write then rename: the secrets are never readable by others, and a crash
+  // cannot leave a half-written .env.
+  const envFile = path.join(dir, '.env');
+  const temporary = `${envFile}.tmp`;
+  await fsImpl.rm(temporary, { force: true });
+  await fsImpl.writeFile(temporary, nextEnvText, { mode: 0o600, flag: 'wx' });
+  await fsImpl.chmod(temporary, 0o600).catch(() => {}); // not every drive supports modes
+  await fsImpl.rename(temporary, envFile);
+
+  const { configDir, dataDir } = storageDirs(dir, env);
+  const folders = [
+    ...CONFIG_FOLDERS.map((f) => path.join(configDir, f)),
+    ...DATA_FOLDERS.map((f) => path.join(dataDir, f)),
+  ];
+  for (const folder of folders) await fsImpl.mkdir(folder, { recursive: true });
+
+  const warnings = [...plan.warnings];
+  if (process.platform === 'linux') {
+    const { uid } = await fsImpl.stat(dataDir);
+    if (String(uid) !== env.PUID) {
+      warnings.push(`The data folder belongs to user ${uid}, but the apps run as user ${env.PUID}, so they may not be able to save files there.`);
+    }
+  }
+  return { installDir: dir, marker, files: [...TEMPLATE_FILES, '.env', MARKER_FILENAME], folders, warnings };
+}
+
+/** Describe an install without exposing any secret. Null if there isn't one. */
+async function readInstall(installDir) {
+  const dir = path.resolve(installDir);
+  const marker = await readMarker(dir);
+  if (!marker) return null;
+  const env = parseEnv(await readEnvText(dir));
+  return {
+    installDir: dir,
+    marker,
+    services: [...ALWAYS_ON, ...parseProfiles(env.COMPOSE_PROFILES)],
+    settings: {
+      serverCountries: env.SERVER_COUNTRIES || '',
+      serverCities: env.SERVER_CITIES || '',
+      qbtPort: Number(env.QBT_WEBUI_PORT) || 8080,
+      timeZone: env.TZ || 'Etc/UTC',
+      bindAddress: env.BIND_ADDRESS || '127.0.0.1',
+      ...storageDirs(dir, env),
+    },
+    hasWireGuardKey: validateWireGuardKey(env.WIREGUARD_PRIVATE_KEY).valid,
+    hasApiKey: Boolean(env.GSP_GTN_API_KEY),
+    hasQbtLogin: Boolean(env.QBT_USERNAME && env.QBT_PASSWORD),
+  };
+}
+
+/**
+ * The port currently forwarded according to Gluetun's logs, or null. Logs span
+ * restarts, so an older port is dropped once forwarding restarts, stops or fails.
+ */
+function findForwardedPort(logText) {
+  let port = null;
+  for (const line of String(logText ?? '').replace(/\x1b\[[0-9;]*m/g, '').split('\n')) {
+    const match = /ports? forwarded\D*(\d{1,5})\b/i.exec(line);
+    if (match) {
+      const number = Number(match[1]);
+      port = number > 0 && number <= 65535 ? number : null;
+    } else if (/\[port forwarding\] (?:starting|stopping)|(?:removing|clearing) port file|error.*port forward|port forward.*(?:error|fail)|running version .* built on/i.test(line)) {
+      port = null;
+    }
+  }
+  return port;
+}
+
+/** qBittorrent's most recent first-run password, or null. */
+function extractQbtTempPassword(logText) {
+  const matches = [...String(logText ?? '').matchAll(/temporary password[^:\r\n]*:\s*(\S+)/gi)];
+  return matches.length ? matches[matches.length - 1][1] : null;
+}
+
+async function isReachable(url, fetchImpl) {
+  try {
+    const response = await fetchImpl(url, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
+    return response.status < 500;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Check a started install, retrying while it comes up. The verdict is
+ * "protected" only with every piece of evidence: Gluetun healthy, a forwarded
+ * port, and qBittorrent running. Anything less is reported as unverified.
+ */
+async function verifyInstall({
+  docker,
+  installDir,
+  fetchImpl = fetch,
+  sleepImpl = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
+  attempts = 24,
+}) {
+  const env = parseEnv(await readEnvText(installDir));
+  const expected = [...ALWAYS_ON, ...parseProfiles(env.COMPOSE_PROFILES)];
+  const bind = env.BIND_ADDRESS;
+  const url = serviceUrl('qbittorrent', {
+    host: !bind || bind === '0.0.0.0' ? '127.0.0.1' : bind,
+    qbtPort: env.QBT_WEBUI_PORT,
+  });
+  const output = async (args) => {
+    try {
+      const result = await docker.compose(installDir, args);
+      return result.ok ? result.stdout : '';
+    } catch {
+      return ''; // no evidence, which the checks below report as such
+    }
+  };
+
+  let result;
+  for (let attempt = 1; attempt <= Math.max(1, attempts); attempt += 1) {
+    if (attempt > 1) await sleepImpl(5000);
+
+    const entries = parseComposePs(await output(['ps', '--all', '--format', 'json']));
+    const find = (id) => entries.find((e) => e.service === id);
+    const running = (id) => find(id)?.state === 'running';
+    const missing = expected.filter((id) => !running(id)).map((id) => getService(id).plainName);
+    const vpnOk = running('gluetun') && find('gluetun').health === 'healthy';
+    const port = vpnOk ? findForwardedPort(await output(['logs', '--no-color', '--no-log-prefix', 'gluetun'])) : null;
+    const downloadsRunning = running('qbittorrent');
+    const reachable = downloadsRunning && await isReachable(url, fetchImpl);
+
+    const checks = [
+      {
+        id: 'services',
+        label: 'Apps are running',
+        ok: missing.length === 0,
+        detail: missing.length ? `Not running yet: ${missing.join(', ')}.` : 'Every app you chose is running.',
+      },
+      {
+        id: 'vpn',
+        label: 'VPN is connected',
+        ok: vpnOk,
+        detail: vpnOk ? 'The VPN reports a working connection.' : 'The VPN has not reported a working connection.',
+      },
+      {
+        id: 'forwarded-port',
+        label: 'Incoming connections are set up',
+        ok: port !== null,
+        detail: port !== null ? `ProtonVPN opened port ${port} for you.` : 'No forwarded port from ProtonVPN was found.',
+      },
+      {
+        id: 'qbittorrent-web',
+        label: 'Downloads page opens',
+        ok: reachable,
+        detail: reachable ? `Ready at ${url}` : `No answer from ${url} yet.`,
+      },
+    ];
+    let verdict = 'not-running';
+    if (downloadsRunning) verdict = vpnOk && port !== null ? 'protected' : 'running-unverified';
+    result = { checks, verdict };
+    if (checks.every((c) => c.ok)) break;
+  }
+  return result;
+}
+
+/**
+ * Copy .env and the config folder into a new timestamped folder in destDir.
+ * Links are skipped, not followed. `skipped` lists whatever was not copied, and
+ * `complete` is false if any of that was unexpected (such as an unreadable file).
+ */
+async function backupConfig({ installDir, destDir, now = new Date() }) {
+  const dir = await fsp.realpath(installDir);
+  const { configDir } = storageDirs(dir, parseEnv(await readEnvText(dir)));
+  const envFile = path.join(dir, '.env');
+  const configStat = await lstat(configDir);
+  if (!configStat && !(await lstat(envFile))) throw fail('NOTHING_TO_BACK_UP', 'There are no settings to back up in this folder.');
+
+  await fsp.mkdir(destDir, { recursive: true });
+  const dest = await fsp.realpath(destDir);
+  const realConfig = await unlessMissing(fsp.realpath(configDir), configDir);
+  if (dest === realConfig || isInside(realConfig, dest)) {
+    throw fail('UNSAFE_PATH', 'Choose a backup folder outside the settings folder.');
+  }
+
+  const stamp = now.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+  const base = path.join(dest, `stack-setup-backup-${stamp}`);
+  let target = base;
+  for (let n = 2; ; n += 1) {
+    try {
+      await fsp.mkdir(target, { mode: 0o700 }); // holds secrets
+      break;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      target = `${base}-${n}`;
+    }
+  }
+
+  let fileCount = 0;
+  let complete = true;
+  const skipped = [];
+  async function copy(from, to) {
+    try {
+      const stat = await fsp.lstat(from);
+      if (stat.isDirectory()) {
+        await fsp.mkdir(to, { mode: 0o700 });
+        for (const name of await fsp.readdir(from)) await copy(path.join(from, name), path.join(to, name));
+      } else if (stat.isFile()) {
+        await fsp.copyFile(from, to, fs.constants.COPYFILE_EXCL);
+        fileCount += 1;
+      } else {
+        skipped.push({ path: from, reason: stat.isSymbolicLink() ? 'link' : 'special file' });
+      }
+    } catch (error) {
+      complete = false;
+      skipped.push({ path: from, reason: error.code || error.message });
+    }
+  }
+  if (await lstat(envFile)) await copy(envFile, path.join(target, '.env'));
+  if (configStat) await copy(configDir, path.join(target, 'config'));
+  if (configStat?.isSymbolicLink()) complete = false; // none of the settings were copied
+  return { path: target, fileCount, skipped, complete };
+}
+
+/**
+ * List what an uninstall would remove, without removing it. Keeping data leaves
+ * .env, config and data so a later install picks up where this one left off.
+ * Folders stored outside the install folder are only ever reported, in `kept`.
+ */
+async function uninstallPlan({ installDir, deleteData = false, homedir = os.homedir() }) {
+  const dir = await safeInstallDir(installDir, homedir);
+  if (!(await readMarker(dir))) {
+    throw fail('NOT_MANAGED', `This folder was not set up by ${APP_NAME}, so nothing was removed.`);
+  }
+  const { configDir, dataDir } = storageDirs(dir, parseEnv(await readEnvText(dir)));
+  const personal = [configDir, dataDir, path.join(dir, '.env')];
+  const candidates = [
+    ...(deleteData ? personal : []),
+    ...TEMPLATE_FILES.map((f) => path.join(dir, f)),
+    path.join(dir, MARKER_FILENAME), // last, so an interrupted uninstall can be retried
+  ];
+
+  const remove = [];
+  const kept = [];
+  for (const target of candidates) {
+    if (!(await lstat(target))) continue;
+    // Resolve the parent, not the target: a link is itself removed, never what
+    // it points to, but a linked parent could lead outside the folder.
+    const real = path.join(await fsp.realpath(path.dirname(target)), path.basename(target));
+    (isInside(dir, target) && isInside(dir, real) ? remove : kept).push(target);
+  }
+  if (!deleteData) {
+    for (const target of personal) if (await lstat(target)) kept.push(target);
+  }
+  return { installDir: dir, remove, kept };
+}
+
+/** Remove an install. Stop the containers first (`docker compose down`). */
+async function uninstall(options) {
+  const { installDir, remove, kept } = await uninstallPlan(options);
+  const removed = [];
+  for (const target of remove) {
+    await fsp.rm(target, { recursive: true, force: true });
+    removed.push(target);
+  }
+  // Only succeeds when nothing of the user's is left in it.
+  const servicesDir = path.join(installDir, 'services');
+  if ((await lstat(servicesDir))?.isDirectory()) {
+    try {
+      await fsp.rmdir(servicesDir);
+      removed.push(servicesDir);
+    } catch {
+      kept.push(servicesDir);
+    }
+  }
+  return { removed, kept };
+}
+
+module.exports = {
+  CONFIG_FOLDERS,
+  DATA_FOLDERS,
+  TEMPLATE_FILES,
+  backupConfig,
+  extractQbtTempPassword,
+  findForwardedPort,
+  planInstall,
+  readInstall,
+  uninstall,
+  uninstallPlan,
+  verifyInstall,
+  writeInstall,
+};

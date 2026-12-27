@@ -1,0 +1,165 @@
+'use strict';
+
+const { version: APP_VERSION } = require('../../package.json');
+
+// The one place the product name is defined. package.json mirrors it because
+// electron-builder needs it there; a test keeps the two in step.
+const APP_NAME = 'Stack Setup';
+const MARKER_FILENAME = '.stack-setup.json';
+
+// `plainName` and `outcome` are what people see first. `appName` is the real
+// name of the software, for secondary text. `port` is null when there is no
+// page to open in a browser.
+const SERVICES = Object.freeze([
+  {
+    id: 'qbittorrent',
+    appName: 'qBittorrent',
+    plainName: 'Downloads',
+    outcome: 'Downloads your files, always through the VPN.',
+    port: 8080,
+    optional: false,
+  },
+  {
+    id: 'gluetun',
+    appName: 'Gluetun',
+    plainName: 'VPN protection',
+    outcome: 'Keeps downloads private and blocks them if the VPN drops.',
+    port: null,
+    optional: false,
+  },
+  {
+    id: 'prowlarr',
+    appName: 'Prowlarr',
+    plainName: 'Search sources',
+    outcome: 'Manages the sites your other apps search, all in one place.',
+    port: 9696,
+    optional: true,
+  },
+  {
+    id: 'flaresolverr',
+    appName: 'FlareSolverr',
+    plainName: 'Search helper',
+    outcome: 'Helps search work on sites that check for robots.',
+    port: null,
+    internal: true,
+    optional: true,
+  },
+  {
+    id: 'sonarr',
+    appName: 'Sonarr',
+    plainName: 'TV shows',
+    outcome: 'Finds, downloads and organises TV series.',
+    port: 8989,
+    optional: true,
+  },
+  {
+    id: 'radarr',
+    appName: 'Radarr',
+    plainName: 'Films',
+    outcome: 'Finds, downloads and organises films.',
+    port: 7878,
+    optional: true,
+  },
+  {
+    id: 'lidarr',
+    appName: 'Lidarr',
+    plainName: 'Music',
+    outcome: 'Finds, downloads and organises music.',
+    port: 8686,
+    optional: true,
+  },
+  {
+    id: 'bazarr',
+    appName: 'Bazarr',
+    plainName: 'Subtitles',
+    outcome: 'Adds subtitles to your TV shows and films.',
+    port: 6767,
+    optional: true,
+  },
+  {
+    id: 'jellyfin',
+    appName: 'Jellyfin',
+    plainName: 'Media player',
+    outcome: 'Plays your library on your TV, phone or computer.',
+    port: 8096,
+    optional: true,
+  },
+  {
+    id: 'seerr',
+    appName: 'Seerr',
+    plainName: 'Requests',
+    outcome: 'Lets people in your home ask for films and shows.',
+    port: 5055,
+    optional: true,
+  },
+  {
+    id: 'watchtower',
+    appName: 'Watchtower',
+    plainName: 'Automatic updates',
+    outcome: 'Updates your apps every night.',
+    port: null,
+    optional: true,
+    dockerSocketWarning: true,
+  },
+].map((s) => Object.freeze({
+  internal: false,
+  dockerSocketWarning: false,
+  ...s,
+  profile: s.optional ? s.id : null,
+})));
+
+const ALWAYS_ON = Object.freeze(SERVICES.filter((s) => !s.optional).map((s) => s.id));
+const OPTIONAL = Object.freeze(SERVICES.filter((s) => s.optional).map((s) => s.id));
+// Same meaning as the "all" profile in the compose files: never watchtower.
+const ALL_PROFILE = Object.freeze(OPTIONAL.filter((id) => id !== 'watchtower'));
+
+const PRESETS = Object.freeze({
+  'just-downloads': Object.freeze([]),
+  'tv-and-films': Object.freeze(['prowlarr', 'flaresolverr', 'sonarr', 'radarr', 'bazarr', 'jellyfin']),
+  everything: ALL_PROFILE,
+});
+
+function getService(id) {
+  return SERVICES.find((s) => s.id === id) || null;
+}
+
+function getPreset(id) {
+  if (!Object.hasOwn(PRESETS, id)) throw new Error(`Unknown preset: ${id}`);
+  return [...PRESETS[id]];
+}
+
+/** Validate optional service ids; returns them de-duplicated in catalogue order. */
+function normaliseSelection(ids = []) {
+  for (const id of ids) {
+    if (!getService(id)) throw new Error(`Unknown service: ${id}`);
+  }
+  return OPTIONAL.filter((id) => ids.includes(id));
+}
+
+/** Turn a COMPOSE_PROFILES value into known optional service ids. */
+function parseProfiles(value = '') {
+  const names = value.split(',').map((s) => s.trim());
+  return OPTIONAL.filter((id) => names.includes(id) || (names.includes('all') && ALL_PROFILE.includes(id)));
+}
+
+function serviceUrl(id, { host = '127.0.0.1', qbtPort } = {}) {
+  const service = getService(id);
+  if (!service || service.port === null) return null;
+  const port = id === 'qbittorrent' && qbtPort ? qbtPort : service.port;
+  return `http://${host}:${port}`;
+}
+
+module.exports = {
+  APP_NAME,
+  APP_VERSION,
+  MARKER_FILENAME,
+  SERVICES,
+  ALWAYS_ON,
+  OPTIONAL,
+  PRESETS,
+  getService,
+  getPreset,
+  normaliseSelection,
+  parseProfiles,
+  serviceUrl,
+};

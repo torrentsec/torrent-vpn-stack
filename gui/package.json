@@ -1,0 +1,51 @@
+{
+  "name": "stack-setup",
+  "productName": "Stack Setup",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop app that installs and looks after the qBittorrent + ProtonVPN stack.",
+  "author": "torrentsec",
+  "license": "MIT",
+  "main": "src/main/main.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "dist": "electron-builder --publish never",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never",
+    "dist:linux": "electron-builder --linux --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "io.github.torrentsec.stack-setup",
+    "productName": "Stack Setup",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**",
+      "package.json"
+    ],
+    "extraResources": [
+      { "from": "../compose.yaml", "to": "stack/compose.yaml" },
+      { "from": "../services", "to": "stack/services" }
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.utilities"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Utility"
+    }
+  }
+}

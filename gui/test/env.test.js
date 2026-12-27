@@ -1,0 +1,116 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const env = require('../src/core/env');
+const { REPO_ROOT, sampleKey } = require('./helpers');
+
+test('parseEnv: last wins, quotes stripped, comments ignored', () => {
+  assert.deepEqual(env.parseEnv([
+    '# A=comment', 'A=1', 'A=2', 'B="two words" # note', "C='it''", 'D=plain # note', 'E=a#b', 'export F=x', 'G=', 'junk', 'H=k=',
+  ].join('\r\n')), { A: '2', B: 'two words', C: 'it', D: 'plain', E: 'a#b', F: 'x', G: '', H: 'k=' });
+});
+
+test('known keys match .env.example', () => {
+  const example = env.parseEnv(fs.readFileSync(path.join(REPO_ROOT, '.env.example'), 'utf8'));
+  assert.deepEqual(env.ENV_KEYS.map((k) => k.key).sort(), Object.keys(example).sort());
+});
+
+test('serializeEnv round-trips awkward values', () => {
+  const values = {
+    QBT_PASSWORD: 'p$a ss"#\\x', QBT_USERNAME: "o'brien $HOME \"q\"", DATA_DIR: 'C:\\My Files\\', TZ: 'Europe/London', CUSTOM: 'kept',
+  };
+  assert.deepEqual(env.parseEnv(env.serializeEnv(values)), values);
+  assert.match(env.serializeEnv({ QBT_PASSWORD: 'a$b' }), /^QBT_PASSWORD='a\$b'$/m);
+});
+
+test('serializeEnv refuses values that would add lines', () => {
+  assert.throws(() => env.serializeEnv({ TZ: 'UTC\nBIND_ADDRESS=0.0.0.0' }), /line break/);
+});
+
+test('serializeEnv changes only what changed in an existing file', () => {
+  const existing = '# mine\nCUSTOM="a b" # note\nTZ=Etc/UTC\n\nPUID=1000\n';
+  const text = env.serializeEnv({ CUSTOM: 'a b', TZ: 'Europe/Paris', PUID: '1000', PGID: '1000' }, existing);
+  assert.equal(text, '# mine\nCUSTOM="a b" # note\nTZ=Europe/Paris\n\nPUID=1000\nPGID=1000\n');
+});
+
+test('serializeEnv updates the assignment that takes effect', () => {
+  assert.equal(env.parseEnv(env.serializeEnv({ A: '3' }, 'A=1\nA=2\n')).A, '3');
+});
+
+test('validateWireGuardKey', () => {
+  const key = sampleKey();
+  assert.equal(key.length, 44);
+  assert.deepEqual(env.validateWireGuardKey(key), { valid: true, reason: null });
+  assert.ok(env.validateWireGuardKey(` ${key}\n`).valid);
+  const bad = ['', undefined, key.slice(1), `${key}=`, `!${key.slice(1)}`, `${key.slice(0, 43)}A`, `${key.slice(0, 42)}==`, `-${key.slice(1)}`];
+  for (const value of bad) {
+    const result = env.validateWireGuardKey(value);
+    assert.equal(result.valid, false, String(value));
+    assert.ok(result.reason);
+  }
+});
+
+test('generateApiKey', () => {
+  assert.match(env.generateApiKey(), /^[A-Za-z0-9]{32}$/);
+  assert.notEqual(env.generateApiKey(), env.generateApiKey());
+});
+
+test('defaultsForPlatform', () => {
+  const linux = env.defaultsForPlatform({ platform: 'linux', uid: 1001, gid: 1002, timeZone: 'Europe/London' });
+  assert.equal(linux.PUID, '1001');
+  assert.equal(linux.PGID, '1002');
+  assert.equal(linux.TZ, 'Europe/London');
+  assert.equal(linux.BIND_ADDRESS, '127.0.0.1');
+  assert.equal(linux.QBT_WEBUI_PORT, '8080');
+  assert.equal(linux.CONFIG_DIR, './config');
+  assert.equal(linux.DATA_DIR, './data');
+  assert.equal(env.defaultsForPlatform({ platform: 'win32', uid: -1, gid: -1 }).PUID, '1000');
+  assert.equal(env.defaultsForPlatform({ platform: 'linux', uid: 0, gid: 0 }).PUID, '1000');
+  assert.ok(env.defaultsForPlatform().TZ);
+});
+
+test('buildEnvValues keeps existing secrets unless replaced', () => {
+  const existing = { WIREGUARD_PRIVATE_KEY: 'old', GSP_GTN_API_KEY: 'api', QBT_PASSWORD: 'pw', TZ: 'Asia/Tokyo', CUSTOM: 'x' };
+  const kept = env.buildEnvValues({ wireguardPrivateKey: '', qbtPassword: '', services: ['radarr', 'sonarr'] }, existing);
+  assert.equal(kept.WIREGUARD_PRIVATE_KEY, 'old');
+  assert.equal(kept.GSP_GTN_API_KEY, 'api');
+  assert.equal(kept.QBT_PASSWORD, 'pw');
+  assert.equal(kept.TZ, 'Asia/Tokyo');
+  assert.equal(kept.CUSTOM, 'x');
+  assert.equal(kept.COMPOSE_PROFILES, 'sonarr,radarr');
+  assert.equal(env.buildEnvValues({ wireguardPrivateKey: 'new' }, existing).WIREGUARD_PRIVATE_KEY, 'new');
+  assert.match(env.buildEnvValues().GSP_GTN_API_KEY, /^\w{32}$/);
+});
+
+test('buildEnvValues handles services and optional fields', () => {
+  assert.equal(env.buildEnvValues({}, { COMPOSE_PROFILES: 'all' }).COMPOSE_PROFILES, 'all');
+  assert.equal(env.buildEnvValues({ services: [] }, { COMPOSE_PROFILES: 'all' }).COMPOSE_PROFILES, '');
+  assert.equal(env.buildEnvValues({ serverCountries: '' }, { SERVER_COUNTRIES: 'Spain' }).SERVER_COUNTRIES, '');
+  assert.equal(env.buildEnvValues({ serverCountries: ['Spain', 'France'] }).SERVER_COUNTRIES, 'Spain,France');
+});
+
+test('redactSecrets hides values and assignments', () => {
+  const key = sampleKey();
+  const text = [
+    `using ${key} now`,
+    'WIREGUARD_PRIVATE_KEY=abc',
+    'GSP_GTN_API_KEY: "with space" tail',
+    'GSP_QBT_PASSWORD=my pass word',
+    '{"QBT_PASSWORD": "a\\"b", "TZ": "UTC"}',
+    `HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE: '{"auth":"apikey","apikey":"zzz"}'`,
+    'TZ=Etc/UTC',
+  ].join('\n');
+  const result = env.redactSecrets(text, [key, '', undefined]);
+  for (const secret of [key, '=abc', 'with space', 'pass word', 'a\\"b', 'zzz']) assert.ok(!result.includes(secret), secret);
+  assert.match(result, /"TZ": "UTC"/);
+  assert.match(result, /TZ=Etc\/UTC/);
+});
+
+test('redactSecrets handles overlapping values and leaves plain messages alone', () => {
+  assert.equal(env.redactSecrets('x secret-long y', ['secret', 'secret-long']), 'x [hidden] y');
+  const message = 'required variable WIREGUARD_PRIVATE_KEY is missing a value\nQBT_PASSWORD=\nnext';
+  assert.equal(env.redactSecrets(message), message);
+});
