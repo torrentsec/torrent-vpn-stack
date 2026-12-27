@@ -30,7 +30,7 @@ test('every form control has a label with words in it', () => {
   for (const control of controls) assert.ok(labels.get(attribute(control, 'id')), `no label for ${control}`);
   // Controls made by script: each checkbox is created next to its label.
   const made = scripts.match(/h\('(?:input|select|textarea)'/g) ?? [];
-  assert.equal(made.length, 4); // apps, providers, VPN fields and kinds of port; the last three are drawn below
+  assert.equal(made.length, 5); // apps, VPN providers, seedbox providers, VPN fields and kinds of port
   assert.match(scripts, /h\('label', \{ class: 'card', for: `service-\$\{s\.id\}` \},\s*h\('input', \{ type: 'checkbox', id: `service-\$\{s\.id\}`/);
 });
 
@@ -61,8 +61,11 @@ test('each screen has one heading and at most one main button at a time', () => 
 test('the wizard has every step', () => {
   const headings = {
     check: 'Check this computer',
+    mode: 'Where should downloads happen?',
     providers: 'Choose your VPN',
     connect: 'Connect your VPN',
+    'seedbox-providers': 'Choose your seedbox',
+    seedbox: 'Connect your seedbox',
     services: 'Choose what to install',
     location: 'Choose where files live',
     review: 'Review and install',
@@ -70,8 +73,8 @@ test('the wizard has every step', () => {
   };
   assert.ok(views.has('welcome'));
   for (const [name, heading] of Object.entries(headings)) assert.match(words(views.get(name)), new RegExp(`^${heading}`));
-  assert.match(html, /Step 1 of 7/);
-  assert.match(html, /<progress[^>]*max="7"/);
+  assert.match(html, /Step 1 of 8/);
+  assert.match(html, /<progress[^>]*max="8"/);
   for (const preset of Object.keys(PRESETS)) assert.match(html, new RegExp(`name="preset" value="${preset}"`));
 });
 

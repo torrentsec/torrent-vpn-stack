@@ -15,7 +15,7 @@ test('package.json mirrors the product name', () => {
 });
 
 test('catalogue matches the compose files', () => {
-  const files = fs.readdirSync(path.join(REPO_ROOT, 'services')).filter((f) => !['_base.yaml', SEEDBOX_SERVICE].includes(f));
+  const files = fs.readdirSync(path.join(REPO_ROOT, 'services')).filter((f) => f !== '_base.yaml');
   assert.deepEqual(files.map((f) => path.basename(f, '.yaml')).sort(), config.SERVICES.map((s) => s.id).sort());
   for (const service of config.SERVICES) {
     const yaml = fs.readFileSync(path.join(REPO_ROOT, 'services', `${service.id}.yaml`), 'utf8');

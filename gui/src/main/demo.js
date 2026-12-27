@@ -1,7 +1,8 @@
 'use strict';
 
 const path = require('node:path');
-const { ALWAYS_ON, getPreset, getService, serviceUrl } = require('../core/config');
+const { ALWAYS_ON, alwaysOnFor, getPreset, getService, serviceUrl } = require('../core/config');
+const { generateSeedboxKey, parseQbtUrl, validateSeedbox } = require('../core/seedbox');
 const { translateLogLines } = require('../core/errors');
 const { summariseHealth } = require('../core/health');
 const { DEMO_PORT, createMockBackend } = require('../core/mock');
@@ -38,6 +39,8 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
   let installed;
   let choices;
   let vpn; // the provider and settings that are safe to show again
+  let mode = 'vpn';
+  let seedbox = null;
   let run = null; // { cancelled, cancellable }
 
   function reset() {
@@ -46,16 +49,20 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
     stopped = new Set();
     installed = false;
     choices = { services: getPreset('tv-and-films'), qbtPort: 8080, allowNetwork: false };
+    mode = 'vpn';
+    seedbox = null;
   }
   reset();
 
   const wait = () => new Promise((resolve) => { setTimeout(resolve, delayMs); });
-  const activeServices = () => [...ALWAYS_ON, ...choices.services];
+  const activeServices = () => [...alwaysOnFor(mode), ...choices.services];
   const allStopped = () => activeServices().every((id) => stopped.has(id));
 
   function summary() {
     return {
       installDir,
+      mode,
+      pullStatus: mode === 'seedbox' ? { lastRun: new Date().toISOString(), result: 'ok', filesPulled: 2, totalPulled: 42, lastError: '' } : null,
       services: activeServices(),
       settings: {
         ...vpn,
@@ -63,6 +70,7 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
         bindAddress: choices.allowNetwork ? '0.0.0.0' : '127.0.0.1',
         configDir: path.join(installDir, 'config'),
         dataDir: path.join(installDir, 'data'),
+        seedbox: seedbox ?? { host: '', port: 22, user: '', remoteDir: '', qbtUrl: '', qbtUsername: '' },
       },
       hasWireGuardKey: true,
       hasApiKey: true,
@@ -71,6 +79,17 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
   }
 
   async function verified() {
+    if (mode === 'seedbox') {
+      const verification = {
+        verdict: 'seedbox-running', provider: null, pfType: 'seedbox',
+        pullStatus: { lastRun: new Date().toISOString(), result: 'ok', filesPulled: 2, totalPulled: 42, lastError: '' },
+        checks: [
+          { id: 'services', label: 'Apps are running', ok: true, detail: 'Sample result.', isDemo: true },
+          { id: 'seedbox-pull', label: 'Copying from your seedbox works', ok: true, detail: 'Sample result: 42 files copied so far.', isDemo: true },
+        ],
+      };
+      return { verification, protection: assessProtection(verification, { demo: true }), portAdvice: { task: false, port: null, text: '' }, mode };
+    }
     const verification = await mock.verify({ env: { FORWARDED_PORT: vpn.forwardedPort, FORWARDED_PORT_EXPIRES: vpn.forwardedPortExpires } });
     return {
       verification,
@@ -167,13 +186,61 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
       return { problems, warnings: problems.length ? [] : vpnWarnings(request), incoming: invented && words ? `Sample: ${words}` : words };
     },
 
-    async install({ vpn: request, ...rest }) {
+    async checkSeedbox({ seedbox: request }) {
+      return { problems: validateSeedbox(request) };
+    },
+
+    async generateSeedboxKey() {
+      return { publicKey: generateSeedboxKey('stack-setup-demo').publicKey };
+    },
+
+    async pickKeyFile() {
+      return { cancelled: true };
+    },
+
+    async testSeedbox({ seedbox: request }) {
+      await wait();
+      const problems = validateSeedbox(request);
+      if (problems.length) throw problem('INVALID_CHOICES', problems[0].message, { field: problems[0].field });
+      return {
+        ok: true, reason: 'ok', detail: 'Sample result: signed in with the key, and the completed folder is there.',
+        fingerprint: 'SHA256:demo', api: request.qbtUrl ? { reachable: true, status: 200 } : null,
+      };
+    },
+
+    async install({ vpn: request, seedbox: seedboxRequest, mode: installMode, ...rest }) {
+      if (installMode === 'seedbox') {
+        const problems = validateSeedbox(seedboxRequest);
+        if (problems.length) throw problem('INVALID_CHOICES', problems[0].message, { field: problems[0].field });
+        return play('install', async () => {
+          choices = { ...rest };
+          mode = 'seedbox';
+          seedbox = { ...seedboxRequest };
+          stopped.clear();
+          installed = true;
+          return {
+            ...(await verified()), mode, installDir, warnings: [], temporaryPassword: null,
+            seedbox: { ...seedbox, api: parseQbtUrl(seedbox.qbtUrl) },
+          };
+        });
+      }
       assertVpn(request, 'new', rest.qbtPort);
       return play('install', async () => {
         choices = { ...rest };
+        mode = 'vpn';
         applyVpn(request);
         installed = true;
-        return { ...(await verified()), installDir, warnings: [], temporaryPassword: DEMO_PASSWORD };
+        return { ...(await verified()), mode, installDir, warnings: [], temporaryPassword: DEMO_PASSWORD };
+      });
+    },
+
+    async changeSeedbox({ seedbox: request }) {
+      if (mode !== 'seedbox') throw problem('INVALID_REQUEST', 'This setup does not use a seedbox.');
+      const problems = validateSeedbox(request);
+      if (problems.length) throw problem('INVALID_CHOICES', problems[0].message, { field: problems[0].field });
+      return play('changeSeedbox', async () => {
+        seedbox = { ...request };
+        return verified();
       });
     },
 
@@ -184,13 +251,20 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
     },
 
     async getDashboard() {
-      const { entries } = await mock.ps();
-      const sample = entries.map((e) => (stopped.has(e.service) ? { ...e, state: 'exited', health: '', status: 'Exited (0) (demo)' } : e));
-      const health = summariseHealth(sample, choices.services);
+      const sample = activeServices().map((service) => ({
+        service,
+        state: stopped.has(service) ? 'exited' : 'running',
+        health: service === 'gluetun' && !stopped.has(service) ? 'healthy' : '',
+        status: stopped.has(service) ? 'Exited (0) (demo)' : 'Up 5 minutes (demo)',
+      }));
+      const health = summariseHealth(sample, mode === 'seedbox' ? ['seedbox-pull', ...choices.services] : choices.services);
       const checked = await verified();
       return {
         ...checked,
-        vpn: describeVpn({ settings: summary().settings, checks: checked.verification.checks }),
+        mode,
+        pullStatus: summary().pullStatus,
+        seedbox: mode === 'seedbox' ? { ...seedbox, api: parseQbtUrl(seedbox.qbtUrl) } : null,
+        vpn: mode === 'seedbox' ? null : describeVpn({ settings: summary().settings, checks: checked.verification.checks }),
         health: { ...health, headline: `Demo: ${health.headline}` },
         installDir,
         settings: summary().settings,
@@ -207,7 +281,7 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
         else stopped.delete(id);
       }
       // The sample checks only know "all on" and "off".
-      const downloadsOff = stopped.has('qbittorrent') || allStopped();
+      const downloadsOff = stopped.has('qbittorrent') || stopped.has('seedbox-pull') || allStopped();
       await mock.compose(installDir, [downloadsOff ? 'down' : 'up']);
       return { action, service };
     },
@@ -219,6 +293,7 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
       return verified();
     }),
     async changeVpn({ vpn: request }) {
+      if (mode === 'seedbox') throw problem('INVALID_REQUEST', 'This setup uses a seedbox, so it has no VPN details to change.');
       assertVpn(request, 'edit');
       return play('changeVpn', async () => {
         applyVpn(request, 'edit');
@@ -226,6 +301,7 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
       });
     },
     async changePort({ vpn: request }) {
+      if (mode === 'seedbox') throw problem('INVALID_REQUEST', 'This setup uses a seedbox, so it has no VPN port to change.');
       if (!needsEnteredPort(getProvider(request.provider))) throw problem('INVALID_REQUEST', 'This VPN provider has no port to enter.');
       assertVpn(request, 'port');
       return play('changePort', async () => {
@@ -234,15 +310,20 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
       });
     },
     async changeProvider({ vpn: request }) {
+      if (mode === 'seedbox') throw problem('INVALID_REQUEST', 'This setup uses a seedbox, so it has no VPN provider to change.');
       assertVpn(request, 'new');
       return play('changeProvider', async () => {
         applyVpn(request);
         return { ...(await verified()), backupPath: path.join(installDir, 'backups', 'demo') };
       });
     },
-    changeLogin: () => play('changeLogin', verified),
+    async changeLogin() {
+      if (mode === 'seedbox') throw problem('INVALID_REQUEST', 'This setup uses a seedbox, so it has no local qBittorrent sign-in to change.');
+      return play('changeLogin', verified);
+    },
 
     async getTemporaryPassword() {
+      if (mode === 'seedbox') throw problem('INVALID_REQUEST', 'This setup uses a seedbox, so it has no local qBittorrent password.');
       return { password: DEMO_PASSWORD };
     },
 

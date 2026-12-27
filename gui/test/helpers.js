@@ -7,7 +7,7 @@ const path = require('node:path');
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 
-// In services/, but not used by the app: it only sets up the stack with a VPN.
+// In services/, and used by the app in seedbox mode instead of qBittorrent/Gluetun.
 const SEEDBOX_SERVICE = 'seedbox-pull.yaml';
 
 function tempDir(t) {

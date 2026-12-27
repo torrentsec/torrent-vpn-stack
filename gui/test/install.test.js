@@ -47,7 +47,7 @@ test('writeInstall creates the marker, templates, .env and folders', async (t) =
   assert.ok(!read(installDir, '.stack-setup.json').includes(key));
 
   assert.equal(read(installDir, 'compose.yaml'), read(REPO_ROOT, 'compose.yaml'));
-  const services = fs.readdirSync(path.join(REPO_ROOT, 'services')).filter((f) => f !== SEEDBOX_SERVICE);
+  const services = fs.readdirSync(path.join(REPO_ROOT, 'services'));
   assert.deepEqual(fs.readdirSync(path.join(installDir, 'services')), services);
 
   const env = parseEnv(read(installDir, '.env'));
@@ -56,7 +56,7 @@ test('writeInstall creates the marker, templates, .env and folders', async (t) =
   assert.match(env.GSP_GTN_API_KEY, /^\w{32}$/);
   if (posix) assert.equal(fs.statSync(path.join(installDir, '.env')).mode & 0o777, 0o600);
 
-  for (const f of ['qbittorrent', 'prowlarr', 'sonarr', 'radarr', 'lidarr', 'bazarr', 'jellyfin', 'plex', 'seerr']) assert.ok(exists(installDir, 'config', f), f);
+  for (const f of ['qbittorrent', 'prowlarr', 'sonarr', 'radarr', 'lidarr', 'bazarr', 'jellyfin', 'plex', 'seerr', 'seedbox-pull']) assert.ok(exists(installDir, 'config', f), f);
   for (const f of ['incomplete', 'tv', 'movies', 'music']) assert.ok(exists(installDir, 'data/torrents', f), f);
   for (const f of ['tv', 'movies', 'music']) assert.ok(exists(installDir, 'data/media', f), f);
 });
@@ -336,7 +336,8 @@ test('uninstall deleting data leaves files it did not create', async (t) => {
   const plan = await install.uninstallPlan({ installDir, deleteData: true });
   assert.ok(exists(installDir, 'config'), 'planning removes nothing');
   const { removed } = await install.uninstall({ installDir, deleteData: true });
-  assert.deepEqual(removed, plan.remove);
+  // The empty scripts folder goes too; the plan lists files, not empty folders.
+  assert.deepEqual(removed, [...plan.remove, path.join(installDir, 'scripts')]);
   assert.deepEqual(fs.readdirSync(installDir).sort(), ['notes.txt', 'services']);
   assert.deepEqual(fs.readdirSync(path.join(installDir, 'services')), ['custom.yaml']);
 });
@@ -373,6 +374,6 @@ test('uninstall does not go through a linked parent folder', { skip: !posix }, a
 });
 
 test('the setup script creates the same settings folders', () => {
-  const [, list] = /"\$config_dir"\/\{([a-z,]+)\}/.exec(read(REPO_ROOT, 'scripts/setup.sh'));
+  const [, list] = /"\$config_dir"\/\{([a-z,-]+)\}/.exec(read(REPO_ROOT, 'scripts/setup.sh'));
   assert.deepEqual(list.split(','), [...install.CONFIG_FOLDERS]);
 });

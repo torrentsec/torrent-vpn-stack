@@ -45,10 +45,10 @@ in `renderer/index.html`.
 | Theory | Rule | Where | How checked | Status |
 |---|---|---|---|---|
 | Progressive disclosure | Hide what most people do not need until they ask. | Advanced sections; technical log and details; the app list appears only for "Choose myself" | Source | Done |
-| Hick's law | Few choices at each decision. | Four options on `services`; six, best for seeding first, on `providers`; one main button per screen | Test: *each screen has one heading and at most one main button at a time* | Partial: `dashboard` shows up to three buttons per app plus up to nine tasks, and six provider cards need scrolling |
-| Miller's law | Break long work into small groups. | Seven numbered steps; stages on `progress` | Test: *the wizard has every step* | Done |
+| Hick's law | Few choices at each decision. | Two download modes on `mode`; four options on `services`; six, best fit first, on `providers` and `seedbox-providers`; one main button per screen | Test: *each screen has one heading and at most one main button at a time* | Partial: `dashboard` shows up to three buttons per app plus up to nine tasks, and six provider cards need scrolling |
+| Miller's law | Break long work into small groups. | Eight numbered steps in either download mode; stages on `progress` | Test: *the wizard has every step* | Done |
 | Tesler's law | The app takes on the complexity it can. | Generates the internal key, detects time zone and user ids, creates folders, writes `.env`: `core/env.js`, `core/install.js` | Tests: *defaultsForPlatform*; *generateApiKey*; *writeInstall creates the marker, templates, .env and folders* | Partial: qBittorrent's first sign-in and settings, and connecting the *arr apps to each other, are left to the user |
-| Goal-gradient effect | Show progress towards the end. | "Step 1 of 7", progress bar and ticks in the step list; stages and download count on `progress` | Tests: *the wizard has every step*; *install writes settings, starts the apps and reports each stage* | Partial: the download count relies on Docker's output wording and has only been tested with simulated output |
+| Goal-gradient effect | Show progress towards the end. | "Step 1 of 8", progress bar and ticks in the step list; stages and download count on `progress` | Tests: *the wizard has every step*; *install writes settings, starts the apps and reports each stage* | Partial: the download count relies on Docker's output wording and has only been tested with simulated output |
 | Peak-end rule | End on a clear, truthful result. | `done`: outcome, what was checked, temporary sign-in, remaining steps | Test: *protection is only claimed when the downloads page also opens* (wording only) | Partial: ends with manual qBittorrent steps the app cannot do or check |
 
 ## Forms (GOV.UK patterns)
@@ -112,15 +112,16 @@ This is a design target, not a claim of conformance. No audit has been done.
 | Back up before updating | Copy settings first, and stop if the copy is incomplete unless the user goes ahead. | `update` in `main/backend.js` | Test: *later changes keep the key and run in a safe order* (the backup exists; the stop on an incomplete copy is not tested) | Partial: apps keep running during the backup, so files may change while being copied. Changing provider copies `.env` only. Other changes make no backup |
 | Keep or delete, clearly | Keeping files is the default. Say what will stay. | `uninstall` | Tests: *uninstall keeping data allows a later install to resume*; *uninstall deleting data leaves files it did not create* | Done |
 | Label the demo | Never let sample data look real. | Banner outside the screens in `renderer/index.html`; `main/demo.js`, `core/mock.js` | Tests: *demo banner is on every screen*; *every demo result is labelled*; *demo mode touches neither Docker nor the disk* | Done |
-| Never claim unproven protection | Say "protected" only when the VPN is healthy, a port is forwarded or entered, and qBittorrent is running and its page opens. Without port forwarding, say seeding is limited. | `verifyInstall` in `core/install.js`, `main/protection.js` | Tests: *verifyInstall verdicts*; *protection is only claimed when the downloads page also opens* | Partial: tested with simulated Docker only. It does not compare public IP addresses or test for leaks |
+| Never claim unproven protection | Say "protected" only when the VPN is healthy, a port is forwarded or entered, and qBittorrent is running and its page opens. Without port forwarding, say seeding is limited. In seedbox mode never say protected at all: say downloads happen on the seedbox and whether copying home is confirmed. | `verifyInstall` in `core/install.js`, `main/protection.js` | Tests: *verifyInstall verdicts*; *protection is only claimed when the downloads page also opens*; *seedbox install writes templates, key and identity, and never claims VPN protection* | Partial: tested with simulated Docker only. It does not compare public IP addresses or test for leaks |
 | Keep secrets hidden | Remove keys and passwords from logs and errors. | `redactSecrets` in `core/env.js` | Tests: *redactSecrets hides values and assignments*; *readInstall never returns secrets* | Done |
 | Promise nothing | No wording that offers support or updates. | Footer in `renderer/index.html` | Test: *wording makes no promise of support* | Done |
 
 ## Known gaps
 
-- **No real end-to-end test.** Docker, all six VPN providers and the apps are simulated in
-  the tests. A full install, update and uninstall has not been run against a
-  live stack.
+- **No real end-to-end test.** Docker, all six VPN providers, all six seedbox
+  providers, `ssh` and the apps are simulated in the tests. A full install,
+  update and uninstall has not been run against a live stack, a real VPN
+  account, a real seedbox or a real Plex server.
 - **No screen-reader testing**, and no testing with disabled people.
 - **No usability testing.** The choices above rest on published principles, not
   on watching people use the app.
@@ -129,8 +130,15 @@ This is a design target, not a claim of conformance. No audit has been done.
 - **qBittorrent's first sign-in is partly manual.** The app shows the temporary
   password, then lists settings to change by hand. The tick boxes are reminders:
   they are not saved or checked.
-- **Connecting the \*arr apps is manual.** See
+- **Connecting the \*arr apps is manual**, including pointing them at a
+  seedbox's qBittorrent and adding the remote path mapping. The app shows the
+  values but cannot enter or check them. See
   [Wiring the apps together](../../README.md#wiring-the-apps-together).
+- **No mode switching.** Moving between VPN mode and seedbox mode means
+  uninstalling while keeping downloads and settings, then setting up again.
+- **Seedbox identity is trust-on-first-use.** The connection test records the
+  host key and shows its fingerprint; comparing it with the provider's is left
+  to the user.
 - **Some settings are fixed after installing.** Changing the port, network access
   or data folder means editing `.env` by hand.
 - **English only.**

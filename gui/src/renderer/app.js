@@ -6,11 +6,13 @@
   } = UI;
   const { api } = window;
 
-  const STEPS = [
+  const stepsFor = (mode) => [
     ['welcome', 'Welcome'],
     ['check', 'Check this computer'],
-    ['providers', 'Choose your VPN'],
-    ['connect', 'Connect your VPN'],
+    ['mode', 'Where downloads happen'],
+    ...(mode === 'seedbox'
+      ? [['seedbox-providers', 'Choose your seedbox'], ['seedbox', 'Connect your seedbox']]
+      : [['providers', 'Choose your VPN'], ['connect', 'Connect your VPN']]),
     ['services', 'Choose what to install'],
     ['location', 'Choose where files live'],
     ['review', 'Review and install'],
@@ -36,6 +38,7 @@
   let toReview = false; // came from a "Change" link on the review screen
   let changing = false; // the app chooser was opened from the dashboard
   let switching = null; // VPN details for "Change VPN provider", until it is done or left
+  let changingSeedbox = false; // the seedbox form was opened from the dashboard
   let connectToken = null; // which VPN details the connect form was drawn for
   let choices = null; // wizard answers, only ever kept in memory
   let running = null; // the operation shown on the progress screen
@@ -44,14 +47,14 @@
 
   const service = (id) => state.services.find((s) => s.id === id);
   const plainNames = (ids) => ids.map((id) => service(id).plainName);
-  const alwaysOn = () => state.services.filter((s) => !s.optional).map((s) => s.id);
+  const alwaysOn = (mode = choices?.mode ?? dashboard?.mode ?? state.install?.mode ?? 'vpn') => (mode === 'seedbox' ? ['seedbox-pull'] : ['qbittorrent', 'gluetun']);
   const providerById = (id) => state.providers.list.find((p) => p.id === id);
   const newVpn = (provider = null) => ({
     provider, fields: {}, portType: null, noPortAccepted: false, warnings: [], incoming: '', token: {},
   });
   const vpnDraft = () => switching ?? choices.vpn;
   const vpnRequest = ({ provider, fields, portType, noPortAccepted }) => ({ provider, fields, portType, noPortAccepted });
-  const stepIndex = (name) => STEPS.findIndex(([id]) => id === name);
+  const stepIndex = (name) => stepsFor(choices?.mode).findIndex(([id]) => id === name);
   const openPage = (url) => window.open(url, '_blank', 'noreferrer');
 
   /** Ask the main process. Failures become an error in the usual shape. */
@@ -70,7 +73,12 @@
 
   function freshChoices() {
     return {
+      mode: null,
       vpn: newVpn(state.lastProvider),
+      seedbox: {
+        provider: null, host: '', port: 22, user: '', remoteDir: '/downloads/completed',
+        qbtUrl: '', qbtUsername: '', keySource: 'generated', keyPath: '', tested: false, publicKey: '',
+      },
       preset: 'tv-and-films',
       services: [...state.presets['tv-and-films']],
       installDir: state.defaults.installDir,
@@ -86,8 +94,11 @@
   const onEnter = {
     welcome: renderWelcome,
     check: () => runChecks(),
+    mode: renderMode,
     providers: renderProviders,
     connect: renderConnect,
+    'seedbox-providers': renderSeedboxProviders,
+    seedbox: renderSeedbox,
     'confirm-provider': renderSwitch,
     services: renderServices,
     location: renderLocation,
@@ -101,6 +112,12 @@
   };
 
   async function show(name, { focus = true } = {}) {
+    if (name === 'seedbox-change') {
+      changingSeedbox = true;
+      name = 'seedbox';
+    } else if (name === 'seedbox') {
+      changingSeedbox = false;
+    }
     if (name === 'change-services') {
       changing = true;
       name = 'services';
@@ -129,7 +146,7 @@
     for (const section of document.querySelectorAll('[data-view]')) section.hidden = section.dataset.view !== name;
     const heading = document.querySelector(`[data-view="${name}"] h1`);
     const entering = onEnter[name]?.();
-    document.title = `${heading.textContent}${step >= 0 ? ` – Step ${step + 1} of ${STEPS.length}` : ''} – ${state.appName}`;
+    document.title = `${heading.textContent}${step >= 0 ? ` – Step ${step + 1} of ${stepsFor(choices?.mode).length}` : ''} – ${state.appName}`;
     window.scrollTo(0, 0);
     if (focus) heading.focus({ preventScroll: true });
     await entering;
@@ -143,9 +160,11 @@
     $('back-nav').hidden = inWizard || standalone;
     $('layout').classList.toggle('single', !inWizard);
     if (!inWizard) return;
-    $('step-count').textContent = `Step ${step + 1} of ${STEPS.length}`;
+    const steps = stepsFor(choices?.mode);
+    $('step-count').textContent = `Step ${step + 1} of ${steps.length}`;
+    $('step-progress').max = steps.length;
     $('step-progress').value = step + 1;
-    $('step-list').replaceChildren(...STEPS.map(([id, label], i) => {
+    $('step-list').replaceChildren(...steps.map(([id, label], i) => {
       const reachable = i < step && !running;
       const mark = icon(i < step ? 'check-circle' : 'circle', i < step ? 'ok' : i === step ? 'active' : 'muted');
       return h('li', { 'aria-current': i === step ? 'step' : null },
@@ -211,7 +230,7 @@
     setBusy($('check-continue'), true);
     setBusy($('check-again'), true, 'Checking…');
     replace($('check-rows'), statusRow({ status: 'active', label: 'Checking this computer', detail: 'This takes a few seconds.' }));
-    const result = await ask('checkComputer', { services: choices.services, qbtPort: choices.qbtPort, dataDir: choices.dataDir });
+    const result = await ask('checkComputer', { services: choices.services, qbtPort: choices.qbtPort, dataDir: choices.dataDir, mode: choices.mode ?? state.install?.mode ?? 'vpn' });
     if (mine !== checking) return;
     setBusy($('check-again'), false);
     if (!result.ok) {
@@ -252,6 +271,205 @@
     if (place === 'progress-error') $(place).append(box);
     else $(place).replaceChildren(box);
     announce(message);
+  }
+
+
+  // ------------------------------------------------- Where downloads happen
+  function renderMode() {
+    clearFormErrors($('mode-form'));
+    for (const radio of document.querySelectorAll('input[name="mode"]')) radio.checked = radio.value === choices.mode;
+  }
+
+  function submitMode(event) {
+    event.preventDefault();
+    const picked = document.querySelector('input[name="mode"]:checked');
+    if (!picked) {
+      showFormErrors($('mode-form'), [{ input: $('mode-vpn'), message: 'Choose where downloads should happen.' }]);
+      return;
+    }
+    choices.mode = picked.value;
+    next(choices.mode === 'seedbox' ? 'seedbox-providers' : 'providers');
+  }
+
+  // ------------------------------------------------------ Choose your seedbox
+  function renderSeedboxProviders() {
+    clearFormErrors($('seedbox-providers-form'));
+    $('seedbox-provider-cards').replaceChildren(...state.seedboxProviders.map((provider) => (
+      h('label', { class: 'card', for: `seedbox-provider-${provider.id}` },
+        h('input', { type: 'radio', id: `seedbox-provider-${provider.id}`, name: 'seedbox-provider', value: provider.id, checked: provider.id === choices.seedbox.provider ? '' : null }),
+        h('span', { class: 'card-title' }, provider.displayName),
+        h('span', { class: 'card-text' }, `${provider.price} · ${provider.storage}`),
+        h('span', { class: 'card-text' }, provider.traffic),
+        h('span', { class: 'card-text' }, provider.drawback)))));
+    for (const radio of document.querySelectorAll('input[name="seedbox-provider"]')) {
+      radio.checked = radio.value === choices.seedbox.provider;
+    }
+  }
+
+  function submitSeedboxProviders(event) {
+    event.preventDefault();
+    const picked = document.querySelector('input[name="seedbox-provider"]:checked');
+    if (!picked) {
+      showFormErrors($('seedbox-providers-form'), [{ input: document.querySelector('input[name="seedbox-provider"]'), message: 'Choose a seedbox to continue.' }]);
+      return;
+    }
+    choices.seedbox.provider = picked.value;
+    show('seedbox');
+  }
+
+  // ----------------------------------------------------- Connect your seedbox
+  const seedboxDraft = () => (changingSeedbox ? dashboardSeedbox : choices.seedbox);
+  let dashboardSeedbox = null;
+
+  async function renderSeedbox() {
+    clearFormErrors($('seedbox-form'));
+    $('seedbox-test-result').replaceChildren();
+    if (changingSeedbox) {
+      const saved = await ensureSettings();
+      if (view !== 'seedbox') return;
+      dashboardSeedbox = {
+        provider: 'other', ...saved.seedbox, keySource: 'keep', keyPath: '', tested: true, publicKey: '',
+      };
+    }
+    const draft = seedboxDraft();
+    const provider = state.seedboxProviders.find((p) => p.id === draft.provider);
+    $('seedbox-title').textContent = changingSeedbox ? 'Change seedbox details' : 'Connect your seedbox';
+    $('seedbox-api-hint').textContent = provider?.apiHint ?? '';
+    $('seedbox-host').value = draft.host;
+    $('seedbox-port').value = String(draft.port || 22);
+    $('seedbox-user').value = draft.user;
+    $('seedbox-remote-dir').value = draft.remoteDir;
+    $('seedbox-qbt-url').value = draft.qbtUrl;
+    $('seedbox-qbt-username').value = draft.qbtUsername;
+    $('seedbox-key-keep-card').hidden = !changingSeedbox;
+    for (const radio of document.querySelectorAll('input[name="seedbox-key"]')) radio.checked = radio.value === draft.keySource;
+    $('seedbox-public-key').value = draft.publicKey ?? '';
+    $('seedbox-key-path').value = draft.keyPath ?? '';
+    $('seedbox-submit').textContent = changingSeedbox ? 'Save and reconnect' : 'Continue';
+    $('seedbox-back').textContent = changingSeedbox ? 'Cancel' : 'Back';
+    updateSeedboxKeyBoxes();
+  }
+
+  function readSeedboxForm() {
+    const draft = seedboxDraft();
+    Object.assign(draft, {
+      host: $('seedbox-host').value.trim(),
+      port: Number($('seedbox-port').value) || 0,
+      user: $('seedbox-user').value.trim(),
+      remoteDir: $('seedbox-remote-dir').value.trim(),
+      qbtUrl: $('seedbox-qbt-url').value.trim(),
+      qbtUsername: $('seedbox-qbt-username').value.trim(),
+      keySource: document.querySelector('input[name="seedbox-key"]:checked')?.value ?? 'generated',
+      keyPath: $('seedbox-key-path').value,
+    });
+    return draft;
+  }
+
+  const seedboxRequest = (draft) => ({
+    provider: draft.provider, host: draft.host, port: draft.port, user: draft.user,
+    remoteDir: draft.remoteDir, qbtUrl: draft.qbtUrl, qbtUsername: draft.qbtUsername,
+    keySource: draft.keySource, keyPath: draft.keyPath,
+  });
+
+  function updateSeedboxKeyBoxes() {
+    const source = document.querySelector('input[name="seedbox-key"]:checked')?.value;
+    $('seedbox-public-key-box').hidden = source !== 'generated' || !$('seedbox-public-key').value;
+    $('seedbox-key-file-box').hidden = source !== 'existing';
+  }
+
+  async function generateKey() {
+    const result = await ask('generateSeedboxKey');
+    if (!result.ok) {
+      $('seedbox-test-result').replaceChildren(notice('warn', `${result.error.whatHappened} ${result.error.why}`));
+      return;
+    }
+    seedboxDraft().publicKey = result.data.publicKey;
+    seedboxDraft().tested = false;
+    $('seedbox-public-key').value = result.data.publicKey;
+    updateSeedboxKeyBoxes();
+    announce('Key created. Add the public key to your seedbox, then test the connection.');
+  }
+
+  async function pickKeyFile() {
+    const result = await ask('pickKeyFile');
+    if (!result.ok || result.data.cancelled) return;
+    $('seedbox-key-path').value = result.data.path;
+    seedboxDraft().keyPath = result.data.path;
+    seedboxDraft().tested = false;
+  }
+
+  async function checkSeedboxForm() {
+    const draft = readSeedboxForm();
+    const result = await ask('checkSeedbox', { seedbox: seedboxRequest(draft) });
+    const problems = result.ok ? result.data.problems : [{ field: result.error.field, message: result.error.whatHappened }];
+    const inputs = {
+      host: 'seedbox-host', port: 'seedbox-port', user: 'seedbox-user', remoteDir: 'seedbox-remote-dir',
+      qbtUrl: 'seedbox-qbt-url', qbtUsername: 'seedbox-qbt-username', keySource: 'seedbox-key-generated', keyPath: 'seedbox-key-path',
+    };
+    if (problems.length) {
+      showFormErrors($('seedbox-form'), problems.map(({ field, message }) => ({ input: $(inputs[field] ?? 'seedbox-host'), message })));
+      return null;
+    }
+    clearFormErrors($('seedbox-form'));
+    return draft;
+  }
+
+  async function testSeedbox() {
+    const draft = await checkSeedboxForm();
+    if (!draft) return;
+    if (draft.keySource === 'generated' && !draft.publicKey) await generateKey();
+    setBusy($('test-seedbox'), true, 'Testing…');
+    const result = await ask('testSeedbox', { seedbox: seedboxRequest(draft) });
+    setBusy($('test-seedbox'), false);
+    if (view !== 'seedbox') return;
+    if (!result.ok) {
+      draft.tested = false;
+      $('seedbox-test-result').replaceChildren(notice('warn', `${result.error.whatHappened} ${result.error.why}`));
+      return;
+    }
+    const { ok, detail, fingerprint, api } = result.data;
+    draft.tested = ok;
+    const lines = [detail];
+    if (fingerprint) lines.push(`Seedbox identity fingerprint: ${fingerprint}. Compare it with your provider's if you can; it is recorded so a different server cannot pose as yours.`);
+    if (api) lines.push(api.reachable ? 'The qBittorrent address answers.' : 'The qBittorrent address did not answer. Check it before you rely on Sonarr and Radarr reaching it.');
+    $('seedbox-test-result').replaceChildren(notice(ok ? 'ok' : 'warn', ...lines));
+    announce(detail);
+  }
+
+  async function submitSeedbox(event) {
+    event.preventDefault();
+    const draft = await checkSeedboxForm();
+    if (!draft || view !== 'seedbox') return;
+    if (!draft.tested && draft.keySource !== 'keep') {
+      $('seedbox-test-result').replaceChildren(notice('warn', 'Test the connection first, so the key and the seedbox identity are recorded.'));
+      $('test-seedbox').focus();
+      return;
+    }
+    if (changingSeedbox) {
+      runOperation({
+        name: 'changeSeedbox', title: 'Reconnecting to your seedbox',
+        request: { seedbox: seedboxRequest(draft) }, back: 'dashboard', message: 'Your seedbox details are saved.',
+      });
+      return;
+    }
+    next('services');
+  }
+
+  /** Sonarr/Radarr fields for the seedbox qBittorrent, from its address. */
+  function seedboxWiringRows(seedbox) {
+    if (!seedbox) return [];
+    const api = seedbox.api;
+    const rows = api ? [
+      ['Host', api.host], ['Port', String(api.port)], ['Use SSL', api.ssl ? 'On' : 'Off'],
+      ['URL Base', api.urlBase || '(leave empty)'],
+    ] : [['qBittorrent address', seedbox.qbtUrl || 'Not entered']];
+    rows.push(
+      ['Username', seedbox.qbtUsername || 'Not entered'],
+      ['Password', 'Enter it in Sonarr and Radarr; it is not stored here'],
+      ['Category', 'tv in Sonarr, movies in Radarr, music in Lidarr'],
+      ['Remote Path Mapping', `${seedbox.remoteDir}/  →  /data/torrents/`],
+    );
+    return rows.map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, h('span', {}, value))));
   }
 
   // 3 -------------------------------------------------------- Choose your VPN
@@ -456,6 +674,7 @@
     $('install-dir').value = choices.installDir;
     $('data-dir').value = choices.dataDir;
     $('qbt-port').value = String(choices.qbtPort);
+    $('qbt-port').closest('.field').hidden = choices.mode === 'seedbox';
     $('allow-network').checked = choices.allowNetwork;
     $('allow-network-warning').hidden = !choices.allowNetwork;
     clearFormErrors($('location-form'));
@@ -469,6 +688,7 @@
   async function checkFolders() {
     const result = await ask('checkFolders', {
       installDir: choices.installDir, dataDir: choices.dataDir, qbtPort: choices.qbtPort, services: choices.services,
+      mode: choices.mode ?? 'vpn', seedbox: choices.mode === 'seedbox' ? seedboxRequest(choices.seedbox) : null,
     });
     if (result.ok) {
       const { freeBytes, isDemo } = result.data;
@@ -497,6 +717,7 @@
   }
 
   function portProblem() {
+    if (choices.mode === 'seedbox') return null;
     const text = $('qbt-port').value.trim();
     const number = Number(text);
     if (!/^\d+$/.test(text) || number < 1024 || number > 65535) return 'qBittorrent port: use a number from 1024 to 65535.';
@@ -528,13 +749,19 @@
 
   // 7 ------------------------------------------------------ Review and install
   function renderReview() {
+    const seedbox = choices.mode === 'seedbox';
     const rows = [
-      ...vpnSummary(choices.vpn),
+      ...(seedbox ? [
+        ['Downloads happen', 'On your seedbox', 'mode'],
+        ['Seedbox', `${state.seedboxProviders.find((p) => p.id === choices.seedbox.provider)?.displayName ?? 'Seedbox'} (${choices.seedbox.host})`, 'seedbox-providers'],
+        ['Completed folder', choices.seedbox.remoteDir, 'seedbox'],
+        ['Connection test', choices.seedbox.tested ? 'Passed' : 'Not passed yet', 'seedbox'],
+      ] : vpnSummary(choices.vpn)),
       ['Apps', listNames(plainNames([...alwaysOn(), ...choices.services])), 'services'],
       ['Install folder', choices.installDir, 'location'],
       ['Downloads and media', choices.dataDir, 'location'],
       ['Who can open the apps', choices.allowNetwork ? 'Any device on your network' : 'Only this computer', 'location'],
-      ['qBittorrent port', String(choices.qbtPort), 'location'],
+      ...(seedbox ? [] : [['qBittorrent port', String(choices.qbtPort), 'location']]),
     ];
     $('review-list').replaceChildren(...rows.map(([name, value, target]) => h('div', {},
       h('dt', {}, name),
@@ -546,7 +773,7 @@
           show(target);
         },
       }, 'Change', h('span', { class: 'visually-hidden' }, ` ${name}`))))));
-    const warnings = choices.vpn.warnings.map((w) => notice('warn', w));
+    const warnings = choices.mode === 'seedbox' ? [] : choices.vpn.warnings.map((w) => notice('warn', w));
     if (choices.services.some((id) => service(id).dockerSocketWarning)) warnings.push(notice('warn', 'Nightly updates are on. That app will have full control of Docker on this computer.'));
     if (choices.allowNetwork) warnings.push(notice('warn', 'Anyone on your network will be able to open these apps. Set a password in each one.'));
     $('review-warnings').replaceChildren(...warnings);
@@ -555,8 +782,12 @@
   }
 
   function startInstall() {
-    const { preset, customDataDir, vpn, ...rest } = choices;
-    const request = { ...rest, vpn: vpnRequest(vpn) };
+    const { preset, customDataDir, vpn, seedbox, ...rest } = choices;
+    const request = {
+      ...rest,
+      vpn: choices.mode === 'seedbox' ? null : vpnRequest(vpn),
+      seedbox: choices.mode === 'seedbox' ? seedboxRequest(seedbox) : null,
+    };
     runOperation({
       name: 'install', title: state.demo ? 'Demo: installing' : 'Installing', request, back: 'review', onDone: finishInstall,
     });
@@ -733,11 +964,14 @@
     show('done');
   }
 
-  function renderDone({ verification, protection, portAdvice, temporaryPassword, warnings = [] }) {
+  function renderDone({ verification, protection, portAdvice, temporaryPassword, warnings = [], mode, seedbox }) {
     const notRunning = verification.verdict === 'not-running';
     if (state.demo) {
       $('done-title').textContent = 'Demo finished — nothing was installed';
       $('done-lead').textContent = 'This is what you would see after a real setup. The results below are samples, and no VPN is in use.';
+    } else if (mode === 'seedbox' && protection.confirmed) {
+      $('done-title').textContent = 'Your seedbox setup is running';
+      $('done-lead').textContent = `${protection.detail} The dashboard repeats these checks whenever you open it.`;
     } else if (protection.confirmed) {
       $('done-title').textContent = 'Your downloads are running and protected';
       $('done-lead').textContent = `${protection.detail} The dashboard repeats these checks whenever you open it.`;
@@ -752,6 +986,9 @@
     $('done-checks').replaceChildren(...checkRows(verification));
     $('done-next').hidden = state.demo || settled(protection);
     $('done-next-list').replaceChildren(...protection.nextSteps.map((s) => h('li', {}, s)));
+    $('todo-qbittorrent').hidden = mode === 'seedbox';
+    $('todo-seedbox').hidden = mode !== 'seedbox';
+    if (mode === 'seedbox') $('seedbox-wiring').replaceChildren(...seedboxWiringRows(seedbox));
     $('todo-bypass-row').hidden = verification.pfType !== 'auto'; // only an automatic port needs it
     $('todo-port-row').hidden = !portAdvice.task;
     $('todo-port-value').textContent = portAdvice.port ?? '';
@@ -763,8 +1000,8 @@
       $('done-password').hidden = false;
     }
     // One main button: the page when it can open, otherwise the dashboard.
-    $('done-open').hidden = notRunning;
-    $('done-dashboard').classList.toggle('button-primary', notRunning);
+    $('done-open').hidden = notRunning || mode === 'seedbox';
+    $('done-dashboard').classList.toggle('button-primary', notRunning || mode === 'seedbox');
     $('done-message').replaceChildren();
   }
 
@@ -797,13 +1034,13 @@
     else slot.replaceChildren();
   }
 
-  async function copy(text, button) {
+  async function copy(text, button, label = 'temporary password', copied = 'Password copied') {
     const result = await ask('copyText', { text });
-    announce(result.ok ? 'Password copied' : 'The password could not be copied');
+    announce(result.ok ? copied : 'It could not be copied');
     setBusy(button, true, result.ok ? 'Copied' : 'Not copied');
     setTimeout(() => {
       // Put the original hidden text back too.
-      button.replaceChildren('Copy', h('span', { class: 'visually-hidden' }, ' temporary password'));
+      button.replaceChildren('Copy', h('span', { class: 'visually-hidden' }, ` ${label}`));
       delete button.dataset.label;
       button.removeAttribute('aria-disabled');
     }, 2000);
@@ -860,9 +1097,16 @@
     replace($('verdict'), [icon(top.icon, top.tone), h('div', {}, title, h('p', {}, top.detail), nextSteps.map((s) => h('p', {}, s)))]);
     announce(top.title);
 
-    renderDashboardVpn(data);
+    if (data.mode === 'seedbox') renderDashboardSeedbox(data);
+    else renderDashboardVpn(data);
+    $('vpn-section').hidden = data.mode === 'seedbox';
+    $('seedbox-section').hidden = data.mode !== 'seedbox';
+    $('task-seedbox').hidden = data.mode !== 'seedbox';
+    $('task-vpn-details').hidden = data.mode === 'seedbox';
+    $('task-change-provider').hidden = data.mode === 'seedbox';
+    $('task-login').hidden = data.mode === 'seedbox';
     const downloads = data.services.find((s) => s.id === 'qbittorrent');
-    const canOpen = downloads.state === 'running';
+    const canOpen = data.mode !== 'seedbox' && downloads?.state === 'running';
     const allStopped = data.health.verdict === 'stopped';
     $('dash-open').hidden = !canOpen;
     $('dash-start').hidden = data.services.every((s) => s.state === 'running');
@@ -881,6 +1125,21 @@
       return statusRow({ status: s.state, label: s.plainName, detail: s.appName, text: s.statusText, actions });
     }));
     replace($('dashboard-checks'), checkRows(data.verification));
+  }
+
+  function renderDashboardSeedbox({ seedbox, pullStatus, isDemo }) {
+    const status = pullStatus;
+    replace($('seedbox-rows'), [
+      statusRow({
+        status: status?.result === 'ok' ? 'passed' : 'unconfirmed',
+        label: seedbox ? `${seedbox.user}@${seedbox.host}` : 'Seedbox',
+        detail: status
+          ? `Last checked ${status.lastRun}. ${status.totalPulled} files copied so far.${status.lastError ? ` Last problem: ${status.lastError}` : ''}`
+          : 'No copy check has finished yet.',
+        text: isDemo ? 'Sample' : status?.result === 'ok' ? 'Copying works' : 'Not confirmed',
+      }),
+    ]);
+    $('seedbox-wiring-dashboard').replaceChildren(...seedboxWiringRows(seedbox));
   }
 
   function renderDashboardVpn({ vpn, isDemo }) {
@@ -1070,7 +1329,7 @@
     const ids = dashboard?.services.map((s) => s.id) ?? state.install?.services ?? alwaysOn();
     const current = $('log-service').value;
     $('log-service').replaceChildren(...ids.map((id) => h('option', { value: id }, `${service(id).plainName} (${service(id).appName})`)));
-    $('log-service').value = ids.includes(current) ? current : 'gluetun';
+    $('log-service').value = ids.includes(current) ? current : ids.includes('gluetun') ? 'gluetun' : ids[0];
     return loadLog();
   }
 
@@ -1180,10 +1439,29 @@
     click('try-demo', () => setDemo(true));
     click('leave-demo', () => setDemo(false));
     click('check-again', runChecks);
-    click('check-continue', () => next('providers'));
+    click('check-continue', () => next('mode'));
+    $('mode-form').addEventListener('submit', submitMode);
+    $('seedbox-providers-form').addEventListener('submit', submitSeedboxProviders);
+    $('seedbox-form').addEventListener('submit', submitSeedbox);
+    $('seedbox-form').addEventListener('change', (event) => {
+      if (event.target.name === 'seedbox-key') {
+        seedboxDraft().tested = false;
+        updateSeedboxKeyBoxes();
+        if (event.target.value === 'generated' && !seedboxDraft().publicKey) generateKey();
+      }
+    });
+    $('seedbox-form').addEventListener('input', (event) => {
+      if (['seedbox-host', 'seedbox-port', 'seedbox-user', 'seedbox-remote-dir'].includes(event.target.id)) {
+        seedboxDraft().tested = false;
+      }
+    });
+    click('test-seedbox', testSeedbox);
+    click('pick-key-file', pickKeyFile);
+    click('copy-public-key', () => copy($('seedbox-public-key').value, $('copy-public-key'), 'public key', 'Public key copied'));
+    click('seedbox-back', () => show(changingSeedbox ? 'dashboard' : 'seedbox-providers'));
     $('providers-form').addEventListener('submit', submitProviders);
     $('providers-form').addEventListener('change', () => clearFormErrors($('providers-form')));
-    click('providers-back', () => show(switching ? 'dashboard' : 'check'));
+    click('providers-back', () => show(switching ? 'dashboard' : 'mode'));
     $('connect-form').addEventListener('submit', submitConnect);
     click('connect-back', () => show('providers'));
     click('start-switch', startSwitch);
@@ -1193,7 +1471,7 @@
     }
     $('services-form').addEventListener('submit', submitServices);
     $('services-form').addEventListener('change', updateServices);
-    click('services-back', () => show(changing ? 'dashboard' : 'connect'));
+    click('services-back', () => show(changing ? 'dashboard' : choices.mode === 'seedbox' ? 'seedbox' : 'connect'));
     $('location-form').addEventListener('submit', submitLocation);
     click('pick-install', () => pick('install'));
     click('pick-data', () => pick('data'));

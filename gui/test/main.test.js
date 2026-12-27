@@ -540,3 +540,174 @@ test('the desktop part may open every app page and no other address', () => {
   for (const { id, port } of SERVICES) if (port) assert.match(serviceUrl(id), pattern, id);
   for (const url of ['http://127.0.0.1:32400/web/../x', 'http://127.0.0.1:32400/other', 'http://example.com:32400/web', 'https://127.0.0.1:32400/web']) assert.doesNotMatch(url, pattern);
 });
+
+const seedboxDetails = (more = {}) => ({
+  provider: 'ultra', host: 'seedbox.example.com', port: 22, user: 'daniel',
+  remoteDir: '/downloads/completed', qbtUrl: 'https://daniel.server.usbx.me/qbittorrent',
+  qbtUsername: 'daniel', keySource: 'generated', keyPath: '', ...more,
+});
+
+function seedboxDocker() {
+  const calls = [];
+  const on = new Set();
+  return {
+    calls,
+    commands: () => calls.map((c) => c.join(' ')),
+    checkDocker: async () => READY,
+    async compose(dir, args, { onLine } = {}) {
+      calls.push(args);
+      const env = parseEnv(fs.readFileSync(path.join(dir, '.env'), 'utf8'));
+      const all = ['seedbox-pull', ...env.COMPOSE_PROFILES.split(',').filter(Boolean)];
+      const named = args.slice(1).filter((a) => !a.startsWith('-') && a !== 'json');
+      if (args[0] === 'up') {
+        (named.length ? named : all).forEach((id) => on.add(id));
+        const status = path.join(dir, 'config/seedbox-pull/status');
+        fs.mkdirSync(path.dirname(status), { recursive: true });
+        fs.writeFileSync(status, 'last_run=2026-12-27T18:00:00Z\nresult=ok\nfiles_pulled=2\ntotal_pulled=42\nlast_error=\n');
+      }
+      if (args[0] === 'down') (named.length ? named : [...on]).forEach((id) => on.delete(id));
+      if (args[0] === 'pull') all.forEach((id) => onLine?.(` ${id} Pulled `, 'stderr'));
+      const stdout = args[0] === 'ps'
+        ? JSON.stringify([...on].map((Service) => ({ Service, State: 'running', Health: '' })))
+        : args[0] === 'logs' ? '[seedbox-pull] copied 2 files\n' : '';
+      return { ok: true, code: 0, stdout, stderr: '' };
+    },
+  };
+}
+
+function sshFake(result = {}) {
+  const calls = [];
+  const exec = async (args) => {
+    calls.push(args);
+    const knownHosts = args.find((a) => a.startsWith('UserKnownHostsFile=')).slice('UserKnownHostsFile='.length);
+    const host = args.at(-3).split('@')[1];
+    fs.writeFileSync(knownHosts, `${host} ssh-ed25519 ${Buffer.alloc(32, 9).toString('base64')}\n`);
+    return { code: 0, stdout: 'STACK_SETUP_OK\n', stderr: '', spawnError: null, ...result };
+  };
+  exec.calls = calls;
+  return exec;
+}
+
+test('seedbox connection test reports each honest state', async (t) => {
+  const cases = [
+    [{}, true, 'ok'],
+    [{ code: 255, stdout: '', stderr: 'Permission denied (publickey).' }, false, 'key-not-accepted'],
+    [{ code: 255, stdout: '', stderr: 'ssh: Could not resolve hostname seedbox.example.com' }, false, 'unreachable'],
+    [{ code: 255, stdout: '', stderr: 'REMOTE HOST IDENTIFICATION HAS CHANGED' }, false, 'host-key-changed'],
+    [{ code: 1, stdout: '', stderr: '' }, false, 'folder-missing'],
+    [{ code: 'ENOENT', stdout: '', stderr: '', spawnError: 'ENOENT' }, false, 'ssh-not-found'],
+  ];
+  for (const [result, expectedOk, reason] of cases) {
+    const sshExec = sshFake(result);
+    const s = setUp(t, { backend: { sshExec, fetchImpl: async () => ({ status: 401 }) } });
+    const generated = ok(await s.call('generateSeedboxKey'));
+    assert.match(generated.publicKey, /^ssh-ed25519 /);
+    assert.ok(!JSON.stringify(generated).includes('PRIVATE KEY'));
+    const tested = ok(await s.call('testSeedbox', { seedbox: seedboxDetails() }));
+    assert.deepEqual([tested.ok, tested.reason], [expectedOk, reason], reason);
+    assert.match(tested.fingerprint, /^SHA256:/);
+    assert.deepEqual(tested.api, { reachable: true, status: 401 });
+    const args = sshExec.calls[0];
+    assert.ok(args.includes('BatchMode=yes') && args.includes('StrictHostKeyChecking=accept-new'));
+    assert.ok(args.includes('daniel@seedbox.example.com'));
+  }
+
+  const offline = setUp(t, {
+    backend: { sshExec: sshFake(), fetchImpl: async () => { throw new Error('offline'); } },
+  });
+  ok(await offline.call('generateSeedboxKey'));
+  const tested = ok(await offline.call('testSeedbox', { seedbox: seedboxDetails() }));
+  assert.equal(tested.ok, true, 'SSH can pass while the qBittorrent address does not answer');
+  assert.deepEqual(tested.api, { reachable: false, status: null });
+});
+
+test('seedbox install, dashboard and changes stay in seedbox mode', async (t) => {
+  const sshExec = sshFake();
+  const s = setUp(t, { docker: seedboxDocker(), backend: { sshExec } });
+  const choices = (seedbox = seedboxDetails()) => ({
+    mode: 'seedbox', vpn: null, seedbox, services: ['sonarr', 'plex'],
+    installDir: s.installDir, dataDir: path.join(s.installDir, 'data'), qbtPort: 8080, allowNetwork: false,
+  });
+
+  assert.equal((await s.call('install', choices())).ok, false, 'install before a connection test is refused');
+  assert.ok(!fs.existsSync(s.installDir));
+  ok(await s.call('generateSeedboxKey'));
+  assert.equal(ok(await s.call('testSeedbox', { seedbox: seedboxDetails() })).ok, true);
+  assert.equal((await s.call('install', choices(seedboxDetails({ host: 'other.example.com' })))).ok, false,
+    'changing the host after the test requires a new test');
+
+  const data = ok(await s.call('install', choices()));
+  assert.equal(data.mode, 'seedbox');
+  assert.equal(data.verification.verdict, 'seedbox-running');
+  assert.equal(data.temporaryPassword, null);
+  assert.deepEqual([data.seedbox.api.host, data.seedbox.api.port, data.seedbox.api.urlBase], [
+    'daniel.server.usbx.me', 443, '/qbittorrent',
+  ]);
+  assert.doesNotMatch(`${data.protection.headline} ${data.protection.detail}`, /protected|VPN protection/i);
+  assert.deepEqual([s.env().DOWNLOAD_MODE, s.env().COMPOSE_FILE, s.env().COMPOSE_PROFILES], [
+    'seedbox', 'compose.seedbox.yaml', 'sonarr,plex',
+  ]);
+  assert.ok(fs.existsSync(path.join(s.installDir, 'config/seedbox-pull/id_ed25519')));
+  assert.ok(fs.existsSync(path.join(s.installDir, 'config/seedbox-pull/known_hosts')));
+  const verifyProgress = s.events.filter(([c]) => c === 'install:progress').map(([, e]) => e)
+    .find((e) => e.stage === 'verify' && e.status === 'done');
+  assert.equal(verifyProgress.detail, 'Copying from your seedbox works.');
+
+  const dashboard = ok(await s.call('getDashboard'));
+  assert.equal(dashboard.mode, 'seedbox');
+  assert.equal(dashboard.vpn, null);
+  assert.equal(dashboard.pullStatus.totalPulled, 42);
+  assert.equal(dashboard.services.find((x) => x.id === 'seedbox-pull').state, 'running');
+  assert.equal(dashboard.portAdvice.task, false);
+
+  for (const [name, request] of [
+    ['changeVpn', { vpn: DETAILS.protonvpn() }],
+    ['changeProvider', { vpn: DETAILS.mullvad() }],
+    ['changeLogin', { username: 'a', password: 'b' }],
+    ['getTemporaryPassword'],
+  ]) assert.equal((await s.call(name, request)).ok, false, name);
+  assert.equal(s.env().DOWNLOAD_MODE, 'seedbox');
+
+  ok(await s.call('changeServices', { services: ['radarr', 'plex'] }));
+  assert.deepEqual([s.env().DOWNLOAD_MODE, s.env().COMPOSE_FILE, s.env().SEEDBOX_HOST, s.env().COMPOSE_PROFILES], [
+    'seedbox', 'compose.seedbox.yaml', 'seedbox.example.com', 'radarr,plex',
+  ]);
+
+  // Only the qBittorrent username changes, so the existing key needs no new test.
+  ok(await s.call('changeSeedbox', { seedbox: seedboxDetails({ keySource: 'keep', qbtUsername: 'other-user' }) }));
+  assert.equal(s.env().SEEDBOX_QBT_USERNAME, 'other-user');
+  assert.ok(s.docker.commands().includes('up -d --force-recreate seedbox-pull'));
+
+  const moved = seedboxDetails({ keySource: 'keep', host: 'new-seedbox.example.com', qbtUsername: 'other-user' });
+  assert.equal((await s.call('changeSeedbox', { seedbox: moved })).ok, false, 'a new host must be tested first');
+  assert.equal(ok(await s.call('testSeedbox', { seedbox: moved })).ok, true);
+  const keyArg = sshExec.calls.at(-1)[sshExec.calls.at(-1).indexOf('-i') + 1];
+  assert.ok(keyArg.endsWith(path.join('config', 'seedbox-pull', 'id_ed25519')), keyArg);
+  ok(await s.call('changeSeedbox', { seedbox: moved }));
+  assert.equal(s.env().SEEDBOX_HOST, 'new-seedbox.example.com');
+});
+
+test('demo seedbox mode is labelled sample data and never claims protection', async (t) => {
+  const s = setUp(t, { backend: { forcedDemo: true, settings: createSettings(null) } });
+  assert.deepEqual(ok(await s.call('checkSeedbox', { seedbox: seedboxDetails() })).problems, []);
+  assert.match(ok(await s.call('generateSeedboxKey')).publicKey, /stack-setup-demo$/);
+  const tested = ok(await s.call('testSeedbox', { seedbox: seedboxDetails() }));
+  assert.match(tested.detail, /^Sample result:/);
+  const installed = ok(await s.call('install', {
+    mode: 'seedbox', vpn: null, seedbox: seedboxDetails(), services: ['sonarr', 'plex'],
+    installDir: s.installDir, dataDir: path.join(s.installDir, 'data'), qbtPort: 8080, allowNetwork: false,
+  }));
+  assert.equal(installed.mode, 'seedbox');
+  assert.equal(installed.protection.confirmed, false);
+  assert.match(installed.protection.headline, /^Demo:/);
+  const dashboard = ok(await s.call('getDashboard'));
+  assert.equal(dashboard.mode, 'seedbox');
+  assert.equal(dashboard.vpn, null);
+  assert.equal(dashboard.pullStatus.totalPulled, 42);
+  assert.equal(dashboard.services.find((x) => x.id === 'seedbox-pull').state, 'running');
+  assert.ok(!dashboard.services.some((x) => x.id === 'gluetun' || x.id === 'qbittorrent'));
+  ok(await s.call('changeSeedbox', { seedbox: seedboxDetails({ keySource: 'keep', host: 'demo.example.com' }) }));
+  assert.equal((await s.call('changeVpn', { vpn: DETAILS.protonvpn() })).ok, false);
+  assert.equal(s.docker.calls.length, 0);
+  assert.deepEqual(fs.readdirSync(s.homedir), []);
+});

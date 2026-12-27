@@ -1,0 +1,200 @@
+'use strict';
+
+const crypto = require('node:crypto');
+
+// Seedbox providers, ranked by fit for this stack: SSH sign-in with a key,
+// qBittorrent, and a qBittorrent address Sonarr and Radarr can reach from home.
+// Prices were checked in December 2026 and change.
+const SEEDBOX_PROVIDERS = Object.freeze([
+  {
+    id: 'ultra',
+    displayName: 'Ultra.cc',
+    price: 'From €6.50 a month',
+    storage: '1 TB (€10.95 for 2 TB, €13.95 for 4 TB)',
+    traffic: 'Downloads unmetered; upload capped (2 TB on the cheapest plan), then throttled. Copying files home does not count toward the upload allowance.',
+    apiHint: 'Your qBittorrent address looks like https://your-user.server.usbx.me/qbittorrent',
+    drawback: 'The upload cap limits seeding on cheap plans. No root access.',
+  },
+  {
+    id: 'seedhost',
+    displayName: 'Seedhost.eu',
+    price: 'From €5 a month',
+    storage: '2 TB, about €2.25 per TB',
+    traffic: 'Hard monthly cap (2 TB on the €5 plan), then outgoing speed drops to 30 Mbps. Assume copying files home counts toward the cap.',
+    apiHint: 'Your qBittorrent address looks like https://ds12345.seedhost.eu/your-user/qbittorrent',
+    drawback: 'Traffic caps bite on cheap plans. The cheapest HD1 plan has no SSH and cannot be used here.',
+  },
+  {
+    id: 'pulsed-media',
+    displayName: 'Pulsed Media',
+    price: 'From €6.99 a month',
+    storage: '2 TB with RAID5 (€24.99 for 12 TB)',
+    traffic: 'Monthly allowance, then 100 Mbps.',
+    apiHint: 'Confirm the exact qBittorrent address form with Pulsed Media before paying.',
+    drawback: 'Finland only, and a confusing range of product lines.',
+  },
+  {
+    id: 'whatbox',
+    displayName: 'Whatbox',
+    price: 'From €14 a month',
+    storage: '3.9 TB',
+    traffic: '10 TB upload, then 100 Mbps. Downloads unmetered.',
+    apiHint: 'Your qBittorrent address is the web link on your Whatbox manage page.',
+    drawback: 'No cheap entry plan, and no RAID, so a disk failure loses the slot’s files.',
+  },
+  {
+    id: 'feral',
+    displayName: 'Feral Hosting',
+    price: 'From £10 a month',
+    storage: '1 TB (£20 for 2 TB, £60 for 8 TB)',
+    traffic: 'Unlimited, the best here for long seeding.',
+    apiHint: 'qBittorrent is installed by hand over SSH from their wiki, so expect the most setup work.',
+    drawback: 'Expensive per TB, and unlimited traffic on a shared server means busy neighbours.',
+  },
+  {
+    id: 'rapidseedbox',
+    displayName: 'RapidSeedbox',
+    price: 'From $19 a month (Premium)',
+    storage: '1.2 TB',
+    traffic: 'Unlimited within a fair-use policy.',
+    apiHint: 'Premium plans have a dedicated IP address, so the qBittorrent address is straightforward.',
+    drawback: 'Premium is expensive per TB. Their cheap Lean plans have no SSH shell, so this setup cannot use them.',
+  },
+  {
+    id: 'other',
+    displayName: 'Another seedbox',
+    price: 'One you already have',
+    storage: 'Any',
+    traffic: 'Check whether seeding upload and copying files home count toward a cap.',
+    apiHint: 'You need SSH sign-in with a key, qBittorrent, and a qBittorrent address you can reach from home.',
+    drawback: 'Shared seedboxes may restrict SSH or access to qBittorrent. Check before you pay.',
+  },
+].map((p) => Object.freeze(p)));
+
+const getSeedboxProvider = (id) => SEEDBOX_PROVIDERS.find((p) => p.id === id) || null;
+
+const HOST = /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/;
+const USER = /^[A-Za-z0-9._-]+$/;
+
+/** Problems with seedbox form details, as {field, message} in plain words. */
+function validateSeedbox(details = {}) {
+  const errors = [];
+  const host = String(details.host ?? '').trim();
+  if (!HOST.test(host) || host.includes('..')) {
+    errors.push({ field: 'host', message: 'Seedbox address: enter the host name your provider gave you, like seedbox.example.com.' });
+  }
+  const port = Number(details.port ?? 22);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    errors.push({ field: 'port', message: 'SSH port: use a number from 1 to 65535. Most seedboxes use 22.' });
+  }
+  if (!USER.test(String(details.user ?? '').trim())) {
+    errors.push({ field: 'user', message: 'Username: enter the user name for your seedbox account.' });
+  }
+  const remoteDir = String(details.remoteDir ?? '').trim();
+  if (!remoteDir.startsWith('/') || remoteDir === '/' || /[\0-\x1f\x7f]/.test(remoteDir)) {
+    errors.push({ field: 'remoteDir', message: 'Completed folder: enter the full path on the seedbox, like /downloads/completed.' });
+  }
+  if (details.qbtUrl) {
+    const parsed = parseQbtUrl(details.qbtUrl);
+    if (!parsed) {
+      errors.push({ field: 'qbtUrl', message: 'qBittorrent address: enter the full web address, starting with https://' });
+    } else if (parsed.protocol !== 'https:') {
+      errors.push({ field: 'qbtUrl', message: 'qBittorrent address: use the https address, because the password is sent over the internet.' });
+    }
+  }
+  if (details.qbtUsername !== undefined && String(details.qbtUsername).trim() === '' && details.qbtUrl) {
+    errors.push({ field: 'qbtUsername', message: 'qBittorrent username: enter the user name for qBittorrent on the seedbox.' });
+  }
+  return errors;
+}
+
+/** Split a qBittorrent web address into the fields Sonarr and Radarr ask for. */
+function parseQbtUrl(text) {
+  try {
+    const url = new URL(String(text).trim());
+    if (!['http:', 'https:'].includes(url.protocol) || !url.hostname) return null;
+    return {
+      protocol: url.protocol,
+      host: url.hostname,
+      port: Number(url.port) || (url.protocol === 'https:' ? 443 : 80),
+      urlBase: url.pathname.replace(/\/+$/, ''),
+      ssl: url.protocol === 'https:',
+    };
+  } catch {
+    return null;
+  }
+}
+
+const sshString = (buffer) => {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(buffer.length);
+  return Buffer.concat([length, buffer]);
+};
+
+/**
+ * A new ed25519 key pair in OpenSSH format, which both the ssh program and
+ * rclone read. (A PEM/PKCS#8 key is rejected by ssh-keygen as invalid format.)
+ * The private half stays in the install folder; the public line goes in
+ * ~/.ssh/authorized_keys on the seedbox.
+ */
+function generateSeedboxKey(comment = 'stack-setup') {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const publicJwk = publicKey.export({ format: 'jwk' });
+  const privateJwk = privateKey.export({ format: 'jwk' });
+  const raw = Buffer.from(publicJwk.x, 'base64url');
+  const seed = Buffer.from(privateJwk.d, 'base64url');
+  const publicBlob = Buffer.concat([sshString(Buffer.from('ssh-ed25519')), sshString(raw)]);
+
+  const check = crypto.randomBytes(4);
+  const privateSection = Buffer.concat([
+    check, check,
+    sshString(Buffer.from('ssh-ed25519')),
+    sshString(raw),
+    sshString(Buffer.concat([seed, raw])),
+    sshString(Buffer.from(comment)),
+  ]);
+  const paddingLength = (8 - (privateSection.length % 8)) % 8;
+  const padding = Buffer.from(Array.from({ length: paddingLength }, (_, i) => i + 1));
+  const one = Buffer.alloc(4);
+  one.writeUInt32BE(1);
+  const body = Buffer.concat([
+    Buffer.from('openssh-key-v1\0'),
+    sshString(Buffer.from('none')),
+    sshString(Buffer.from('none')),
+    sshString(Buffer.alloc(0)),
+    one,
+    sshString(publicBlob),
+    sshString(Buffer.concat([privateSection, padding])),
+  ]);
+  const base64 = body.toString('base64').replace(/(.{70})/g, '$1\n');
+  return {
+    privateKey: `-----BEGIN OPENSSH PRIVATE KEY-----\n${base64}\n-----END OPENSSH PRIVATE KEY-----\n`,
+    publicKey: `ssh-ed25519 ${publicBlob.toString('base64')} ${comment}`,
+  };
+}
+
+/** The status file seedbox-pull writes after each check, as plain values. */
+function parsePullStatus(text = '') {
+  const values = {};
+  for (const line of String(text).split(/\r?\n/)) {
+    const match = /^([a-z_]+)=(.*)$/.exec(line.trim());
+    if (match) values[match[1]] = match[2];
+  }
+  if (!values.last_run) return null;
+  return {
+    lastRun: values.last_run,
+    result: values.result || '',
+    filesPulled: Number(values.files_pulled) || 0,
+    totalPulled: Number(values.total_pulled) || 0,
+    lastError: values.last_error || '',
+  };
+}
+
+module.exports = {
+  SEEDBOX_PROVIDERS,
+  getSeedboxProvider,
+  validateSeedbox,
+  parseQbtUrl,
+  generateSeedboxKey,
+  parsePullStatus,
+};

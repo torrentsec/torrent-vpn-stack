@@ -1,7 +1,8 @@
 # Stack Setup
 
-A desktop app that installs and looks after the qBittorrent, VPN and media stack
-in this repository, without using a terminal.
+A desktop app that installs and looks after the qBittorrent and media stack in
+this repository, with downloads either behind a VPN on this computer or on a
+seedbox, without using a terminal.
 
 > **No longer maintained.** Like the rest of this repository, the app is provided
 > as-is and will not receive updates, fixes or support. You're welcome to fork it
@@ -9,6 +10,7 @@ in this repository, without using a terminal.
 
 - [Using the app](#using-the-app)
 - [VPN providers](#vpn-providers)
+- [Seedbox providers](#seedbox-providers)
 - [Limitations](#limitations)
 - [Developing the app](#developing-the-app)
 
@@ -17,13 +19,17 @@ in this repository, without using a terminal.
 ### What it does
 
 - Checks that Docker is ready.
-- Helps you choose a VPN provider and enter its details, then asks which apps you
-  want and where to keep files.
-- Downloads and starts the apps, then checks the VPN connection.
+- Helps you choose where downloads happen: on this computer through a VPN, or
+  on a seedbox. It shows the trade-offs before you choose.
+- Helps you choose one of six VPN providers or six seedbox providers and enter
+  its details, then asks which apps you want and where to keep files.
+- Downloads and starts the apps, then checks what it can honestly check.
 - Gives you a dashboard to start, stop, update, back up and uninstall them.
 
-Downloads can only reach the internet through the VPN. The other apps use your
-normal connection.
+In VPN mode, downloads can only reach the internet through the VPN. In seedbox
+mode, qBittorrent runs on the seedbox and finished files are copied here over an
+encrypted SSH connection; the app never calls that VPN protection. The other
+apps use your normal connection.
 
 ![Choosing a VPN provider](docs/images/providers.png)
 
@@ -31,8 +37,11 @@ normal connection.
 
 ### What you need
 
-- **A paid VPN plan** from one of six [providers](#vpn-providers). No free
-  privacy-first VPN offers the incoming connections that seeding needs.
+- **A paid VPN plan** from one of six [VPN providers](#vpn-providers), **or a
+  seedbox** from one of six [seedbox providers](#seedbox-providers) (or another
+  seedbox with SSH key sign-in, qBittorrent and a qBittorrent address you can
+  reach from home). No free privacy-first VPN offers the incoming connections
+  that seeding needs.
 - **Docker** with Compose 2.24 or newer. Docker Desktop includes Compose. The app
   links to Docker's instructions but does not install it for you.
 - **Free disk space.** The app warns below 10 GB. Media needs much more.
@@ -58,27 +67,45 @@ to open them. Only go past a warning if you trust where the file came from.
 1. **Welcome.** Choose **Get started**, or **Try the demo** to look around first.
 2. **Check this computer.** You can continue once Docker is installed, running and
    up to date. Busy port numbers and low disk space are only pointed out.
-3. **Choose your VPN.** Each card shows the price, how incoming connections work and
-   the main drawback. None is chosen for you.
-4. **Connect your VPN.** Follow the steps for your provider and enter the details it
-   gives you. You can also choose where the VPN connects. With Mullvad or IVPN you
-   must confirm that seeding will be slower.
+3. **Where downloads happen.** Choose this computer through a VPN, or a seedbox.
+   Neither is chosen for you, and the dashboard cannot switch between them later;
+   changing mode means setting up again, keeping your downloads and settings if
+   you uninstall with that option first.
+4. **Choose and connect your provider.**
+   - *VPN:* each card shows the price, how incoming connections work and the main
+     drawback. None is chosen for you. Follow the steps for your provider and
+     enter the details it gives you. You can also choose where the VPN connects.
+     With Mullvad or IVPN you must confirm that seeding will be slower.
+   - *Seedbox:* each card shows the price, storage, traffic limits and main
+     drawback, best fit first, none chosen for you. Prices were checked in
+     December 2026. Then enter the seedbox address, SSH port, username, completed
+     folder and qBittorrent address. The app can create an SSH key for you — add
+     the public key it shows to `~/.ssh/authorized_keys` on the seedbox — or copy
+     in a key file you choose, which must not need a passphrase. **Test
+     connection** signs in with the key, checks the completed folder, and records
+     the seedbox's identity; compare the fingerprint it shows with your
+     provider's if you can. That first recording trusts whichever server answers,
+     so a mismatch means stop. It also checks that the qBittorrent address
+     answers, without signing in. The qBittorrent password is never asked for or
+     stored.
 5. **Choose what to install.** Pick *Just downloads*, *Downloads + TV & films* or
    *Everything*, or choose each app. The last two presets play your library with
    Jellyfin. Pick *Choose myself* for [Plex](#jellyfin-or-plex), both or neither.
    Nightly automatic updates are only there too, because they need full control of
    Docker.
 6. **Choose where files live.** The suggested folders suit most people. Under
-   Advanced you can change the qBittorrent port, or let other devices on your
-   network open the apps. Both are easiest to set now: the app can't change them
-   later.
+   Advanced you can let other devices on your network open the apps, and in VPN
+   mode change the qBittorrent port. Both are easiest to set now: the app can't
+   change them later.
 7. **Review and install.** Nothing is installed until you choose **Install**.
 
-At the end the app lists what it checked. What it says depends on the provider, as
-shown under [VPN providers](#vpn-providers). If a check fails, it says so and
-suggests what to try.
+At the end the app lists what it checked. In VPN mode, what it says depends on
+the provider, as shown under [VPN providers](#vpn-providers). In seedbox mode
+it says downloads happen on your seedbox and whether copying finished files
+home has been confirmed; it never claims VPN protection. If a check fails, it
+says so and suggests what to try.
 
-#### Finish in qBittorrent
+#### Finish in qBittorrent (VPN mode)
 
 The app can't do these steps for you. It shows a temporary password for the user
 `admin` if it finds one. Sign in with it, then open **Tools → Options**:
@@ -97,6 +124,18 @@ then **Show temporary password**.
 If you added apps such as Sonarr, Radarr or Prowlarr, connect them to each other
 yourself using
 [Wiring the apps together](../README.md#wiring-the-apps-together).
+
+#### Connect Sonarr and Radarr to the seedbox (seedbox mode)
+
+The app shows the host, port, SSL setting, URL base, username, category and
+remote path mapping to enter, on the finished screen and on the dashboard. It
+cannot do or check these steps for you: in each app, add qBittorrent as a
+download client, enter the qBittorrent password there, then add the remote path
+mapping from the completed folder to `/data/torrents/`. On the seedbox itself,
+qBittorrent's default save path must be the completed folder, incomplete
+torrents must be kept outside it, and the `tv`, `movies` and `music` categories
+must save inside it. Finished files are copied home every few minutes, so an
+app may warn that no files were found until the copy arrives.
 
 #### Jellyfin or Plex
 
@@ -121,7 +160,10 @@ forwarded port can't be used for it.
 
 The top line sums up your setup, and each app has its own **Open**, **Restart**
 and **Stop** or **Start** buttons. The dashboard refreshes every 15 seconds while
-it is open.
+it is open. In seedbox mode it also shows the seedbox address, the last copy
+check, how many files have been copied, the last problem if there was one, and
+the Sonarr/Radarr wiring values. There is no dashboard button to switch between
+VPN mode and seedbox mode.
 
 | Task | What happens |
 |---|---|
@@ -129,7 +171,8 @@ it is open.
 | Update forwarded port | AirVPN and Windscribe only. Saves a new port and its last day, then reconnects. |
 | Change VPN details | New key, password or location for the provider you use. Empty sign-in fields keep what you have. Resets the provider settings in `.env` to the ones that suit it. |
 | Change VPN provider | Copies `.env` to `backups/`, replaces the VPN settings, reconnects and checks again. Nothing changes until you confirm. |
-| Save qBittorrent sign-in | Lets the VPN's port number be passed on to qBittorrent. Not needed with AirVPN, Windscribe, Mullvad or IVPN. |
+| Save qBittorrent sign-in | VPN mode only. Lets the VPN's port number be passed on to qBittorrent. Not needed with AirVPN, Windscribe, Mullvad or IVPN. |
+| Change seedbox details | Seedbox mode only. New address, user, completed folder, key or qBittorrent address. Changing the address, user, folder or key needs a successful connection test first; keeping the current key and changing only the qBittorrent address or username does not. |
 | Update your apps | Backs up settings, then downloads the newest images and restarts. Stop your apps first for the safest backup. |
 | Back up settings | Copies `.env` and the app settings to a folder you choose. Downloads are not included. |
 | View activity log | Lists problems the app recognises, then the newest 300 log lines with keys and passwords hidden. |
@@ -147,19 +190,24 @@ The install folder is `stack-setup` in your home folder unless you chose another
 
 | Item | Contents |
 |---|---|
-| `.env` | Your settings, **including the VPN key or password and any saved sign-in, as plain text** |
+| `.env` | Your settings, **including the VPN key or password and any saved sign-in, as plain text**. It does not hold the seedbox qBittorrent password. |
 | `config/` | Each app's own settings |
+| `config/seedbox-pull/` | Seedbox mode only: the SSH private key, recorded seedbox identity (`known_hosts`), pulled-files ledger and last-check status |
 | `data/torrents/`, `data/media/` | Downloads and your library, unless you chose another folder |
 | `backups/` | Copies made before each update and each change of VPN provider |
-| `compose.yaml`, `services/` | Files Docker uses to run the apps |
+| `compose.yaml`, `compose.seedbox.yaml`, `services/`, `scripts/seedbox-pull.sh` | Files Docker uses to run the apps |
 | `.stack-setup.json` | Marks the folder as created by this app |
 
-Backups also contain your key and passwords, so keep them private.
+Backups also contain your keys and passwords — in seedbox mode that includes the
+SSH private key — so keep them private. Choosing an existing key file copies it
+into `config/seedbox-pull/`; the original file is left where it was.
 
-You can edit `.env` by hand, for example to change `QBT_WEBUI_PORT` or
-`BIND_ADDRESS`. Run `docker compose up -d` in the install folder afterwards. Don't
-edit `compose.yaml` or the supplied files in `services/`: the app replaces them
-when you change your apps, VPN or sign-in.
+You can edit `.env` by hand, for example to change `QBT_WEBUI_PORT`,
+`BIND_ADDRESS`, `SEEDBOX_PULL_INTERVAL`, `SEEDBOX_BW_LIMIT` or
+`SEEDBOX_REMOTE_CLEANUP_DAYS`. Run `docker compose up -d` in the install folder
+afterwards. Don't edit `compose.yaml`, `compose.seedbox.yaml`, the supplied
+files in `services/` or `scripts/seedbox-pull.sh`: the app replaces them when
+you change your apps, VPN, seedbox details or sign-in.
 
 The app itself remembers only the install folder, which VPN provider you last chose
 and whether the demo is on. That
@@ -170,10 +218,13 @@ is in `settings.json`, in your system's usual place for app settings.
 Choose **Uninstall** on the dashboard, then one of:
 
 - **Keep my downloads and settings** (the default). Removes the apps and leaves
-  `.env`, `config/` and `data/`. Installing to the same folder again picks up from
-  there.
+  `.env`, `config/` and `data/` — in seedbox mode that includes the SSH key,
+  recorded identity and pulled-files ledger. Installing to the same folder again
+  picks up from there. This is also the way to change download mode: uninstall
+  keeping everything, then set up again in the other mode.
 - **Delete everything.** Also deletes `.env`, `config/` and `data/`, including your
-  media library. **This can't be undone.**
+  media library and, in seedbox mode, the SSH key and ledger. **This can't be
+  undone.** Backups are not deleted either way.
 
 Either way, these stay:
 
@@ -217,13 +268,21 @@ When something fails, the app shows one of these titles with a button that helps
 | The backup is not complete | The update has not started. **Technical details** lists what was missed. You can fix it, or update anyway. |
 | Nothing is set up yet | The install folder was moved or deleted. Put it back, or set up again. |
 | Something else is still running | Wait for the current change to finish. |
+| The seedbox did not accept this key | Add the public key to `~/.ssh/authorized_keys` on the seedbox, or choose the key file that belongs there. Keys with a passphrase do not work. Then test again. |
+| The seedbox could not be reached | Check the address and SSH port with your provider. |
+| Signed in, but the completed folder was not found | Check the path as SFTP shows it; it can differ from the path qBittorrent shows. |
+| The seedbox identity does not match | Stop and ask your provider whether the server key changed. Do not continue until you know why. |
+| The ssh program was not found | This computer has no `ssh` program for the connection test. Install your system's OpenSSH client, or set seedbox mode up in the terminal. |
+| The qBittorrent address did not answer | Check the https address. The test does not sign in, so an answer still does not prove the username or password works. |
+| Copying from your seedbox is not confirmed yet | Open the **Copy from seedbox** activity log and check the seedbox details and key. The [main README](../README.md#troubleshooting) covers the pull service's own messages. |
 | Something did not work | Open the log. The [main README](../README.md#troubleshooting) covers more cases. |
 
 ### Demo mode
 
-**Try the demo** on the first screen shows the app with sample data. It runs no
-Docker commands, installs nothing and opens no app pages. "Demo — nothing is
-installed" stays at the top of every screen. Choose **Leave the demo** to stop.
+**Try the demo** on the first screen shows the app with sample data, in either
+download mode. It runs no Docker commands, installs nothing, contacts no
+seedbox and opens no app pages. "Demo — nothing is installed" stays at the top
+of every screen. Choose **Leave the demo** to stop.
 
 ## VPN providers
 
@@ -245,15 +304,37 @@ All six cost money. The app shows prices and drawbacks as they were in December
 - To undo a change of provider, stop your apps, copy the `env-…` file from
   `backups/` over `.env`, then start them again.
 
+## Seedbox providers
+
+Six well-regarded providers, best fit for this setup first: SSH sign-in with a
+key, qBittorrent, and a qBittorrent address Sonarr and Radarr can reach from
+home. The app shows prices, storage, traffic limits and drawbacks as they were
+in December 2026, and the [main README](../README.md#seedbox-providers) has the
+full table, including which cheap plans cannot be used here at all.
+
+- The provider can see your torrent traffic and files. A seedbox is not a
+  privacy tool, and jurisdiction varies by provider.
+- Seeding upload counts toward traffic caps everywhere; whether copying files
+  home counts varies. The cards say what was documented.
+- Private trackers have their own seedbox rules. Check before paying.
+- The connection test proves SSH sign-in and the completed folder. It does not
+  sign in to qBittorrent, so the *arr wiring can still be wrong.
+
 ## Limitations
 
 - The app has not been tested against a live stack. Its tests use a simulated
-  Docker.
+  Docker, a simulated `ssh`, and sample seedbox data. No real VPN account,
+  seedbox or Plex server has been tested with it.
 - Installers are not signed or notarised.
-- The app only sets up the stack with a VPN. [Seedbox mode](../README.md#seedbox-mode)
-  is set up by hand.
-- Setting up qBittorrent after the first sign-in is partly manual.
+- The dashboard cannot switch between VPN mode and seedbox mode. Setting up
+  again after uninstalling with **Keep my downloads and settings** is the route.
+- The seedbox identity is recorded trust-on-first-use during the connection
+  test. Comparing the fingerprint with your provider's is up to you.
+- Setting up qBittorrent after the first sign-in is partly manual, in both
+  modes.
 - Connecting the *arr apps to each other is manual, and so is signing in to Plex.
+  In seedbox mode the app shows the wiring values but cannot enter or check
+  them, and it never stores the qBittorrent password.
 - The protection check relies on what the VPN container and qBittorrent report. It
   does not compare IP addresses. The main README shows
   [how to check that yourself](../README.md#everyday-commands).
@@ -279,7 +360,7 @@ node scripts/make-icon.js        # redraw build/icon.png
 
 In the demo, any screen can be opened by its address, for example `#/dashboard`.
 
-To save pictures of five demo screens to `out/screenshots/`:
+To save pictures of the demo screens to `out/screenshots/`:
 
 ```sh
 node scripts/screenshot.js
@@ -299,8 +380,9 @@ npm run dist:mac      # macOS: .dmg
 npm run dist:linux    # Linux: AppImage
 ```
 
-`npm run dist` picks the current system. Nothing is uploaded. `compose.yaml` and
-`services/` are bundled from the repository root, so there is only one copy.
+`npm run dist` picks the current system. Nothing is uploaded. `compose.yaml`,
+`compose.seedbox.yaml`, `services/` and `scripts/seedbox-pull.sh` are bundled
+from the repository root, so there is only one copy.
 
 ### CI
 
@@ -314,8 +396,9 @@ on Node.js 22 and 24, then builds a Linux AppImage and attaches it to the run.
 [`.github/release-notes.md`](../.github/release-notes.md). Running it by hand
 only builds the installers, as a packaging check. Nothing is signed.
 
-The tests also compare the app with `compose.yaml`, `services/` and `.env.example`,
-and cover `scripts/seedbox-pull.sh`. Changing any of those starts this workflow too.
+The tests also compare the app with `compose.yaml`, `compose.seedbox.yaml`,
+`services/` and `.env.example`, and cover `scripts/seedbox-pull.sh`. Changing
+any of those starts this workflow too.
 
 ### Architecture
 
@@ -325,6 +408,7 @@ Plain JavaScript (CommonJS) with no build step.
 src/core/        no Electron code; usable from Node directly
   config.js      product name, services, presets
   providers.js   VPN providers: fields, steps, drawbacks, port handling
+  seedbox.js     seedbox providers, form checks, key creation, pull status
   fields.js      checks for single settings
   env.js         reading and writing .env, key checks, hiding secrets
   docker.js      Docker checks, running Compose, ports, disk space

@@ -3,6 +3,7 @@
 const path = require('node:path');
 const { SERVICES, OPTIONAL, normaliseSelection } = require('../core/config');
 const { getProvider } = require('../core/providers');
+const { getSeedboxProvider } = require('../core/seedbox');
 const { PORT_TYPES, VPN_RESERVED_PORTS, placesValid, splitPlaces, tidyPort } = require('./vpn');
 
 const UNINSTALL_TOKEN = 'uninstall-confirmed';
@@ -90,6 +91,25 @@ function vpn(value, { draft = false } = {}) {
   return tidyPort({ provider: provider.id, fields, portType: value.portType, noPortAccepted: boolean(value.noPortAccepted) });
 }
 
+function seedbox(value) {
+  shape(value, ['provider', 'host', 'port', 'user', 'remoteDir', 'qbtUrl', 'qbtUsername', 'keySource', 'keyPath']);
+  if (!getSeedboxProvider(value.provider)) throw invalid('Choose one of the listed seedbox providers.', 'provider');
+  if (!Number.isInteger(value.port) || value.port < 1 || value.port > 65535) {
+    throw invalid('SSH port: use a number from 1 to 65535.', 'port');
+  }
+  return {
+    provider: value.provider,
+    host: text(value.host, { field: 'host', max: 253, required: true }).trim(),
+    port: value.port,
+    user: text(value.user, { field: 'user', required: true }).trim(),
+    remoteDir: text(value.remoteDir, { field: 'remoteDir', max: 500, required: true }).trim(),
+    qbtUrl: text(value.qbtUrl ?? '', { field: 'qbtUrl', max: 500 }).trim(),
+    qbtUsername: text(value.qbtUsername ?? '', { field: 'qbtUsername' }).trim(),
+    keySource: oneOf(value.keySource, ['generated', 'existing', 'keep']),
+    keyPath: value.keyPath ? folder(value.keyPath, 'keyPath') : '',
+  };
+}
+
 const nothing = (value) => {
   if (value !== undefined && value !== null) throw invalid('Unexpected request.');
 };
@@ -99,16 +119,22 @@ const VALIDATORS = Object.freeze({
   getState: nothing,
   setDemo: (v) => ({ on: boolean(shape(v, ['on']).on) }),
   checkComputer(v) {
-    shape(v, ['services', 'qbtPort', 'dataDir']);
-    return { services: services(v.services), qbtPort: port(v.qbtPort), dataDir: folder(v.dataDir, 'dataDir') };
+    shape(v, ['services', 'qbtPort', 'dataDir', 'mode']);
+    return {
+      services: services(v.services), qbtPort: port(v.qbtPort), dataDir: folder(v.dataDir, 'dataDir'),
+      mode: oneOf(v.mode ?? 'vpn', ['vpn', 'seedbox']),
+    };
   },
   checkFolders(v) {
-    shape(v, ['installDir', 'dataDir', 'qbtPort', 'services']);
+    shape(v, ['installDir', 'dataDir', 'qbtPort', 'services', 'mode', 'seedbox']);
+    const mode = oneOf(v.mode ?? 'vpn', ['vpn', 'seedbox']);
     return {
       installDir: folder(v.installDir, 'installDir'),
       dataDir: folder(v.dataDir, 'dataDir'),
       qbtPort: port(v.qbtPort),
       services: services(v.services),
+      mode,
+      seedbox: mode === 'seedbox' ? seedbox(v.seedbox) : null,
     };
   },
   pickFolder(v) {
@@ -121,9 +147,12 @@ const VALIDATORS = Object.freeze({
     return { vpn: vpn(v.vpn, { draft: true }), mode: oneOf(v.mode, ['new', 'edit', 'port']), qbtPort: v.qbtPort };
   },
   install(v) {
-    shape(v, ['vpn', 'services', 'installDir', 'dataDir', 'qbtPort', 'allowNetwork']);
+    shape(v, ['mode', 'vpn', 'seedbox', 'services', 'installDir', 'dataDir', 'qbtPort', 'allowNetwork']);
+    const mode = oneOf(v.mode ?? 'vpn', ['vpn', 'seedbox']);
     return {
-      vpn: vpn(v.vpn),
+      mode,
+      vpn: mode === 'vpn' ? vpn(v.vpn) : null,
+      seedbox: mode === 'seedbox' ? seedbox(v.seedbox) : null,
       services: services(v.services),
       installDir: folder(v.installDir, 'installDir'),
       dataDir: folder(v.dataDir, 'dataDir'),
@@ -131,6 +160,11 @@ const VALIDATORS = Object.freeze({
       allowNetwork: boolean(v.allowNetwork),
     };
   },
+  checkSeedbox: (v) => ({ seedbox: seedbox(shape(v, ['seedbox']).seedbox) }),
+  generateSeedboxKey: nothing,
+  pickKeyFile: nothing,
+  testSeedbox: (v) => ({ seedbox: seedbox(shape(v, ['seedbox']).seedbox) }),
+  changeSeedbox: (v) => ({ seedbox: seedbox(shape(v, ['seedbox']).seedbox) }),
   cancelInstall: nothing,
   getDashboard: nothing,
   serviceAction(v) {
@@ -165,7 +199,7 @@ const VALIDATORS = Object.freeze({
     if (v.confirm !== UNINSTALL_TOKEN) throw invalid('Tick the confirmation box first.', 'confirm');
     return { keepData: boolean(v.keepData) };
   },
-  copyText: (v) => ({ text: text(shape(v, ['text']).text, { max: 200, required: true }) }),
+  copyText: (v) => ({ text: text(shape(v, ['text']).text, { max: 1000, required: true }) }),
 });
 
 module.exports = { UNINSTALL_TOKEN, VALIDATORS };

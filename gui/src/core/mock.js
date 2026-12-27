@@ -26,7 +26,7 @@ const INSTALL_STEPS = Object.freeze([
   { id: 'files', label: 'Creating folders and settings' },
   { id: 'download', label: 'Downloading apps' },
   { id: 'start', label: 'Starting apps' },
-  { id: 'verify', label: 'Checking the VPN' },
+  { id: 'verify', label: 'Checking everything works' },
 ]);
 
 /**

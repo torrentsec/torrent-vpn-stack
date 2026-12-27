@@ -1,5 +1,7 @@
 'use strict';
 
+const { execFile } = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -10,6 +12,7 @@ const { translateError, translateLogLines } = require('../core/errors');
 const { summariseHealth } = require('../core/health');
 const install = require('../core/install');
 const { getProvider } = require('../core/providers');
+const { SEEDBOX_PROVIDERS, generateSeedboxKey, parseQbtUrl, validateSeedbox } = require('../core/seedbox');
 const { createDemoHandlers } = require('./demo');
 const { describeProblem, problem, technicalText } = require('./problems');
 const { assessProtection } = require('./protection');
@@ -67,12 +70,17 @@ function createBackend({
   sleepImpl = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
   verifyAttempts = 24,
   demoDelayMs = 700,
+  sshExec = null,
   clock = () => new Date(),
 }) {
   const defaultInstallDir = path.join(homedir, 'stack-setup');
   let operation = null; // { name, controller, cancellable }
   const knownSecrets = new Set();
   let activeProvider = null; // id, so that errors get advice that fits
+  let pendingKey = null; // generated seedbox key pair, until it is installed
+  let pendingKnownHosts = null; // host key recorded by the connection test
+  let pendingKnownHostsFor = null; // {host, port} that host key belongs to
+  let pendingSeedboxTest = null; // details of the last successful connection test
 
   const isDemo = () => forcedDemo || settings.get().demo;
   const secrets = () => [...knownSecrets];
@@ -105,7 +113,14 @@ function createBackend({
 
   async function requireProvider() {
     const found = await requireInstall();
+    if (found.mode === 'seedbox') throw problem('INVALID_REQUEST', 'This setup uses a seedbox, so it has no VPN details to change.');
     if (!found.settings.provider) throw problem('UNKNOWN_PROVIDER', 'The VPN provider in your settings is not one this app knows.');
+    return found;
+  }
+
+  async function requireVpnInstall() {
+    const found = await requireInstall();
+    if (found.mode === 'seedbox') throw problem('INVALID_REQUEST', 'This setup uses a seedbox, so it has no local qBittorrent or VPN details to change.');
     return found;
   }
 
@@ -193,12 +208,24 @@ function createBackend({
     const result = await verify(dir);
     const { confirmed, limited, headline } = result.protection;
     let detail = `Finished. ${headline}.`;
-    // Only an automatic port was seen working; one that was typed in was not.
-    if (confirmed) detail = result.verification.pfType === 'auto' ? 'VPN protection confirmed.' : 'VPN connection confirmed. Your port has not been tested.';
-    if (limited) detail = 'VPN connection confirmed. Incoming connections are not available.';
+    if (result.verification.pfType === 'seedbox') {
+      detail = confirmed ? 'Copying from your seedbox works.' : headline;
+    } else if (confirmed) {
+      // Only an automatic port was seen working; one that was typed in was not.
+      detail = result.verification.pfType === 'auto' ? 'VPN protection confirmed.' : 'VPN connection confirmed. Your port has not been tested.';
+    } else if (limited) {
+      detail = 'VPN connection confirmed. Incoming connections are not available.';
+    }
     report('verify', 'done', { detail });
-    const { settings: saved } = await install.readInstall(dir);
-    return { ...result, portAdvice: portAdvice(getProvider(saved.provider), saved.forwardedPort) };
+    const savedInstall = await install.readInstall(dir);
+    const saved = savedInstall.settings;
+    return {
+      ...result,
+      mode: savedInstall.mode,
+      portAdvice: savedInstall.mode === 'seedbox'
+        ? { task: false, port: null, text: '' }
+        : portAdvice(getProvider(saved.provider), saved.forwardedPort),
+    };
   }
 
   async function startStage(dir, args, report, options = {}) {
@@ -242,6 +269,7 @@ function createBackend({
     if (!names.some((name) => name !== '.DS_Store' && name !== 'desktop.ini')) return;
     if (await install.readInstall(dir)) return;
     const env = parseEnv(await fs.promises.readFile(path.join(dir, '.env'), 'utf8').catch(() => ''));
+    if (env.DOWNLOAD_MODE === 'seedbox' && env.SEEDBOX_HOST) return; // kept from an earlier uninstall
     if (env.GSP_GTN_API_KEY && (env.WIREGUARD_PRIVATE_KEY || env.OPENVPN_PASSWORD)) return; // kept from an earlier uninstall
     throw problem('FOLDER_NOT_EMPTY', `Choose an empty folder instead of ${dir}`, { field: 'installDir' });
   }
@@ -259,9 +287,9 @@ function createBackend({
     return plan;
   }
 
-  async function busyPorts(serviceIds, qbtPort, host) {
+  async function busyPorts(serviceIds, qbtPort, host, mode = 'vpn') {
     const found = [];
-    for (const id of [...config.ALWAYS_ON, ...serviceIds]) {
+    for (const id of [...config.alwaysOnFor(mode), ...serviceIds]) {
       const port = id === 'qbittorrent' ? qbtPort : getService(id).port;
       if (port && !(await portFree(port, host))) found.push({ id, port, plainName: getService(id).plainName });
     }
@@ -275,14 +303,114 @@ function createBackend({
     return password;
   }
 
+  function assertSeedbox(details) {
+    const [first] = validateSeedbox(details);
+    if (first) throw problem('INVALID_CHOICES', first.message, { field: first.field });
+  }
+
+  const runSsh = sshExec ?? ((args) => new Promise((resolve) => {
+    execFile('ssh', args, { timeout: 20000 }, (error, stdout, stderr) => {
+      resolve({ code: error?.code ?? 0, stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), spawnError: error && typeof error.code === 'string' ? error.code : null });
+    });
+  }));
+
+  const seedboxTestKey = (d) => JSON.stringify([d.host, d.port, d.user, d.remoteDir, d.keySource, d.keyPath || '']);
+  const sameSeedboxTarget = (a, b) => Boolean(a && b && a.host === b.host && Number(a.port) === Number(b.port));
+
+  function assertSeedboxTested(details, { unchanged = false } = {}) {
+    if (unchanged && details.keySource === 'keep') return;
+    if (!pendingSeedboxTest || seedboxTestKey(pendingSeedboxTest) !== seedboxTestKey(details)
+      || !sameSeedboxTarget(pendingKnownHostsFor, details) || !pendingKnownHosts) {
+      throw problem('INVALID_CHOICES', 'Test the seedbox connection first, so the key and the seedbox identity are recorded.', { field: 'host' });
+    }
+  }
+
+  /** Test SSH sign-in and the completed folder. Records the host key (trust on first use). */
+  async function testSeedboxConnection(details) {
+    assertSeedbox(details);
+    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stack-setup-ssh-'));
+    try {
+      let keyFile = details.keyPath;
+      if (details.keySource === 'generated') {
+        if (!pendingKey) throw problem('INVALID_CHOICES', 'Create a key first, then add the public key to your seedbox.', { field: 'keySource' });
+        keyFile = path.join(dir, 'id_ed25519');
+        await fs.promises.writeFile(keyFile, pendingKey.privateKey, { mode: 0o600 });
+      } else if (details.keySource === 'keep' && !keyFile) {
+        const found = await findInstall();
+        if (!found || found.mode !== 'seedbox') {
+          throw problem('INVALID_CHOICES', 'Choose the SSH key file to use.', { field: 'keyPath' });
+        }
+        keyFile = path.join(found.settings.configDir, 'seedbox-pull', 'id_ed25519');
+      }
+      if (!keyFile) throw problem('INVALID_CHOICES', 'Choose the SSH key file to use.', { field: 'keyPath' });
+      const knownHostsFile = path.join(dir, 'known_hosts');
+      if (pendingKnownHosts && sameSeedboxTarget(pendingKnownHostsFor, details)) {
+        await fs.promises.writeFile(knownHostsFile, pendingKnownHosts);
+      }
+      const quoted = `'${details.remoteDir.replace(/'/g, `'\\''`)}'`;
+      const result = await runSsh([
+        '-p', String(details.port), '-i', keyFile,
+        '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'IdentitiesOnly=yes',
+        '-o', 'StrictHostKeyChecking=accept-new', '-o', `UserKnownHostsFile=${knownHostsFile}`,
+        `${details.user}@${details.host}`, '--', `test -d ${quoted} && echo STACK_SETUP_OK`,
+      ]);
+      const knownHosts = await fs.promises.readFile(knownHostsFile, 'utf8').catch(() => '');
+      const hostKeyChanged = /host key verification failed|remote host identification has changed/i.test(result.stderr);
+      if (knownHosts && !hostKeyChanged) {
+        pendingKnownHosts = knownHosts;
+        pendingKnownHostsFor = { host: details.host, port: details.port };
+      }
+      const fingerprint = hostFingerprint(knownHosts, details);
+      let api = null;
+      if (details.qbtUrl) {
+        api = await fetchImpl(details.qbtUrl, { redirect: 'manual', signal: AbortSignal.timeout(8000) })
+          .then((r) => ({ reachable: true, status: r.status }))
+          .catch(() => ({ reachable: false, status: null }));
+      }
+      const finish = (ok, reason, detail) => {
+        pendingSeedboxTest = ok ? { ...details } : null;
+        return { ok, reason, detail, fingerprint, api };
+      };
+      if (result.spawnError === 'ENOENT') {
+        return finish(false, 'ssh-not-found', 'The ssh program was not found on this computer, so the connection could not be tested.');
+      }
+      if (result.code === 0 && result.stdout.includes('STACK_SETUP_OK')) {
+        return finish(true, 'ok', 'Signed in with the key, and the completed folder is there.');
+      }
+      const stderr = result.stderr;
+      if (hostKeyChanged) {
+        return finish(false, 'host-key-changed', 'The seedbox identity does not match the one recorded earlier. Do not continue until you know why.');
+      }
+      if (/permission denied/i.test(stderr)) {
+        return finish(false, 'key-not-accepted', 'The seedbox did not accept this key. Add the public key to ~/.ssh/authorized_keys on the seedbox, then test again.');
+      }
+      if (/could not resolve|connection timed out|connection refused|no route to host|network is unreachable/i.test(stderr)) {
+        return finish(false, 'unreachable', 'The seedbox could not be reached. Check the address and SSH port.');
+      }
+      return finish(false, 'folder-missing', 'Signed in, but the completed folder was not found. Check the path as SFTP shows it.');
+    } finally {
+      await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  function hostFingerprint(knownHosts, details = {}) {
+    const labels = [details.host, details.port && Number(details.port) !== 22 ? `[${details.host}]:${details.port}` : null].filter(Boolean);
+    const lines = String(knownHosts).split('\n').filter((l) => l.trim() && !l.startsWith('#'));
+    const line = lines.find((l) => labels.includes(l.trim().split(/\s+/)[0])) ?? lines[0];
+    const blob = line?.trim().split(/\s+/)[2];
+    if (!blob) return null;
+    const hash = crypto.createHash('sha256').update(Buffer.from(blob, 'base64')).digest('base64').replace(/=+$/, '');
+    return `SHA256:${hash}`;
+  }
+
   const real = {
     async getState() {
       return { install: await findInstall() };
     },
 
-    async checkComputer({ services, qbtPort, dataDir }) {
+    async checkComputer({ services, qbtPort, dataDir, mode = 'vpn' }) {
       const [result, busy, freeBytes, existing] = await Promise.all([
-        docker.checkDocker(), busyPorts(services, qbtPort), freeDiskSpace(dataDir), findInstall(),
+        docker.checkDocker(), busyPorts(services, qbtPort, undefined, mode), freeDiskSpace(dataDir), findInstall(),
       ]);
       const rows = dockerRows(result);
       const names = busy.map((b) => `${b.plainName} (${b.port})`).join(', ');
@@ -306,10 +434,10 @@ function createBackend({
       return { rows, canContinue: result.installed && result.running && result.composeOk };
     },
 
-    async checkFolders({ installDir, dataDir, qbtPort, services }) {
+    async checkFolders({ installDir, dataDir, qbtPort, services, mode = 'vpn', seedbox = null }) {
       await assertFolderUsable(installDir);
       assertDataFolder(installDir, dataDir);
-      assertPlan({ services, qbtPort });
+      assertPlan(mode === 'seedbox' ? { services, mode, seedbox: seedbox ?? {} } : { services, qbtPort, mode });
       return { freeBytes: await freeDiskSpace(dataDir) };
     },
 
@@ -332,26 +460,67 @@ function createBackend({
       return { problems, warnings: problems.length ? [] : vpnWarnings(vpn), incoming: problems.length ? '' : incomingWords(vpn) };
     },
 
+    async checkSeedbox({ seedbox }) {
+      return { problems: validateSeedbox(seedbox) };
+    },
+
+    async generateSeedboxKey() {
+      pendingKey = generateSeedboxKey();
+      pendingKnownHosts = null;
+      pendingKnownHostsFor = null;
+      pendingSeedboxTest = null;
+      return { publicKey: pendingKey.publicKey };
+    },
+
+    async pickKeyFile() {
+      const picked = await ui.pickFile?.();
+      return picked ? { path: picked } : { cancelled: true };
+    },
+
+    async testSeedbox({ seedbox }) {
+      return testSeedboxConnection(seedbox);
+    },
+
     install(choices) {
-      remember(...secretsIn(choices.vpn));
-      activeProvider = choices.vpn.provider;
+      const seedboxMode = choices.mode === 'seedbox';
+      if (!seedboxMode) {
+        remember(...secretsIn(choices.vpn));
+        activeProvider = choices.vpn.provider;
+      }
       return exclusive('install', async (report) => {
         report('check', 'active');
-        assertVpn(choices.vpn, { qbtPort: choices.qbtPort });
+        if (seedboxMode) assertSeedbox(choices.seedbox);
+        else assertVpn(choices.vpn, { qbtPort: choices.qbtPort });
         await assertFolderUsable(choices.installDir);
         assertDataFolder(choices.installDir, choices.dataDir);
-        const wanted = {
+        const wanted = seedboxMode ? {
+          mode: 'seedbox',
+          seedbox: choices.seedbox,
+          seedboxKeyPrivate: choices.seedbox.keySource === 'generated' ? pendingKey?.privateKey : undefined,
+          seedboxKeyPath: choices.seedbox.keySource === 'existing' ? choices.seedbox.keyPath : undefined,
+          knownHosts: pendingKnownHosts ?? undefined,
+          services: choices.services,
+          bindAddress: choices.allowNetwork ? '0.0.0.0' : '127.0.0.1',
+          dataDir: choices.dataDir === path.join(choices.installDir, 'data') ? './data' : choices.dataDir,
+        } : {
           ...vpnChoices(choices.vpn),
           services: choices.services,
           qbtPort: choices.qbtPort,
           bindAddress: choices.allowNetwork ? '0.0.0.0' : '127.0.0.1',
           dataDir: choices.dataDir === path.join(choices.installDir, 'data') ? './data' : choices.dataDir,
         };
+        if (seedboxMode && choices.seedbox.keySource === 'generated' && !pendingKey) {
+          throw problem('INVALID_CHOICES', 'Create a key first, then add the public key to your seedbox.', { field: 'keySource' });
+        }
+        if (seedboxMode && choices.seedbox.keySource === 'keep') {
+          throw problem('INVALID_CHOICES', 'Create a key or choose a key file for a new setup.', { field: 'keySource' });
+        }
+        if (seedboxMode) assertSeedboxTested(choices.seedbox);
         const plan = assertPlan(wanted);
         await assertDockerReady();
         // On a retry the ports may be held by the apps from the first attempt.
         if (!(await install.readInstall(choices.installDir))) {
-          const [busy] = await busyPorts(choices.services, choices.qbtPort, wanted.bindAddress);
+          const [busy] = await busyPorts(choices.services, choices.qbtPort, wanted.bindAddress, choices.mode);
           if (busy) {
             throw problem(busy.id === 'qbittorrent' ? 'PORT_BUSY' : 'APP_PORT_BUSY', `Port ${busy.port}, needed by ${busy.plainName}, is taken.`);
           }
@@ -361,7 +530,7 @@ function createBackend({
         report('files', 'active');
         const written = await install.writeInstall({ installDir: choices.installDir, templateDir, choices: wanted, homedir });
         const dir = written.installDir;
-        settings.update({ installDir: dir, provider: choices.vpn.provider });
+        settings.update(seedboxMode ? { installDir: dir } : { installDir: dir, provider: choices.vpn.provider });
         await rememberSecretsIn(dir);
         report('files', 'done');
 
@@ -381,8 +550,14 @@ function createBackend({
           throw error;
         }
         const result = await verifyStage(dir, report);
+        if (seedboxMode) {
+          pendingKey = null;
+          pendingSeedboxTest = null;
+        }
         return {
-          ...result, installDir: dir, warnings: written.warnings, temporaryPassword: await temporaryPassword(dir),
+          ...result, mode: choices.mode, installDir: dir, warnings: written.warnings,
+          temporaryPassword: seedboxMode ? null : await temporaryPassword(dir),
+          seedbox: seedboxMode ? { ...choices.seedbox, api: parseQbtUrl(choices.seedbox.qbtUrl) } : null,
         };
       });
     },
@@ -401,8 +576,13 @@ function createBackend({
       const checked = await verify(found.installDir, 1);
       return {
         ...checked,
-        vpn: describeVpn({ settings: found.settings, checks: checked.verification.checks, now: clock() }),
-        portAdvice: portAdvice(getProvider(found.settings.provider), found.settings.forwardedPort),
+        mode: found.mode,
+        pullStatus: found.pullStatus,
+        seedbox: found.mode === 'seedbox' ? { ...found.settings.seedbox, api: parseQbtUrl(found.settings.seedbox.qbtUrl) } : null,
+        vpn: found.mode === 'seedbox' ? null : describeVpn({ settings: found.settings, checks: checked.verification.checks, now: clock() }),
+        portAdvice: found.mode === 'seedbox'
+          ? { task: false, port: null, text: '' }
+          : portAdvice(getProvider(found.settings.provider), found.settings.forwardedPort),
         health,
         installDir: found.installDir,
         settings: found.settings,
@@ -444,7 +624,10 @@ function createBackend({
 
     async changeServices({ services }) {
       const found = await requireInstall();
-      const choices = { services, qbtPort: found.settings.qbtPort };
+      const choices = {
+        services, qbtPort: found.settings.qbtPort, mode: found.mode,
+        ...(found.mode === 'seedbox' ? { seedbox: found.settings.seedbox } : {}),
+      };
       const plan = assertPlan(choices);
       return exclusive('changeServices', async (report) => {
         report('settings', 'active');
@@ -482,7 +665,7 @@ function createBackend({
      * copied before the first change, so a refusal leaves them as they were.
      */
     async changeProvider({ vpn }) {
-      const found = await requireInstall();
+      const found = await requireVpnInstall();
       const { installDir } = found;
       remember(...secretsIn(vpn));
       assertVpn(vpn, { qbtPort: found.settings.qbtPort });
@@ -495,8 +678,38 @@ function createBackend({
       });
     },
 
+    async changeSeedbox({ seedbox }) {
+      const found = await requireInstall();
+      if (found.mode !== 'seedbox') throw problem('INVALID_REQUEST', 'This setup does not use a seedbox.');
+      assertSeedbox(seedbox);
+      if (seedbox.keySource === 'generated' && !pendingKey) {
+        throw problem('INVALID_CHOICES', 'Create a key first, then add the public key to your seedbox.', { field: 'keySource' });
+      }
+      const saved = found.settings.seedbox;
+      const unchanged = seedbox.host === saved.host && Number(seedbox.port) === Number(saved.port)
+        && seedbox.user === saved.user && seedbox.remoteDir === saved.remoteDir;
+      assertSeedboxTested(seedbox, { unchanged });
+      return exclusive('changeSeedbox', async (report) => {
+        report('settings', 'active');
+        await install.writeInstall({
+          installDir: found.installDir, templateDir, homedir,
+          choices: {
+            mode: 'seedbox', seedbox,
+            seedboxKeyPrivate: seedbox.keySource === 'generated' ? pendingKey.privateKey : undefined,
+            seedboxKeyPath: seedbox.keySource === 'existing' ? seedbox.keyPath : undefined,
+            knownHosts: sameSeedboxTarget(pendingKnownHostsFor, seedbox) ? pendingKnownHosts ?? undefined : undefined,
+          },
+        });
+        pendingKey = null;
+        pendingSeedboxTest = null;
+        report('settings', 'done');
+        await startStage(found.installDir, ['--force-recreate', 'seedbox-pull'], report);
+        return verifyStage(found.installDir, report);
+      });
+    },
+
     async changeLogin({ username, password }) {
-      const { installDir } = await requireInstall();
+      const { installDir } = await requireVpnInstall();
       remember(password);
       return exclusive('changeLogin', async (report) => {
         report('settings', 'active');
@@ -510,7 +723,7 @@ function createBackend({
     },
 
     async getTemporaryPassword() {
-      const { installDir } = await requireInstall();
+      const { installDir } = await requireVpnInstall();
       return { password: await temporaryPassword(installDir) };
     },
 
@@ -585,6 +798,7 @@ function createBackend({
     presets: Object.fromEntries(Object.entries(config.PRESETS).map(([id, list]) => [id, [...list]])),
     stages: STAGES,
     providers: providersForWindow(),
+    seedboxProviders: SEEDBOX_PROVIDERS.map((p) => ({ ...p })),
     lastProvider: isDemo() ? null : settings.get().provider,
     defaults: { installDir: defaultInstallDir, dataDir: path.join(defaultInstallDir, 'data'), qbtPort: 8080 },
   });

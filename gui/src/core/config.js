@@ -29,6 +29,15 @@ const SERVICES = Object.freeze([
     optional: false,
   },
   {
+    id: 'seedbox-pull',
+    appName: 'seedbox-pull',
+    plainName: 'Copy from seedbox',
+    outcome: 'Copies finished downloads from your seedbox to this computer.',
+    port: null,
+    optional: false,
+    seedboxOnly: true,
+  },
+  {
     id: 'prowlarr',
     appName: 'Prowlarr',
     plainName: 'Search sources',
@@ -116,11 +125,16 @@ const SERVICES = Object.freeze([
 ].map((s) => Object.freeze({
   internal: false,
   dockerSocketWarning: false,
+  seedboxOnly: false,
   ...s,
   profile: s.optional ? s.id : null,
 })));
 
-const ALWAYS_ON = Object.freeze(SERVICES.filter((s) => !s.optional).map((s) => s.id));
+// The always-on apps differ by download mode: qBittorrent behind the VPN here,
+// or the pull service copying from a seedbox where qBittorrent runs instead.
+const ALWAYS_ON = Object.freeze(['qbittorrent', 'gluetun']);
+const SEEDBOX_ALWAYS_ON = Object.freeze(['seedbox-pull']);
+const alwaysOnFor = (mode) => (mode === 'seedbox' ? SEEDBOX_ALWAYS_ON : ALWAYS_ON);
 const OPTIONAL = Object.freeze(SERVICES.filter((s) => s.optional).map((s) => s.id));
 // Same meaning as the "all" profile in the compose files: never watchtower, and
 // not plex, because jellyfin already does that job.
@@ -168,6 +182,8 @@ module.exports = {
   MARKER_FILENAME,
   SERVICES,
   ALWAYS_ON,
+  SEEDBOX_ALWAYS_ON,
+  alwaysOnFor,
   OPTIONAL,
   PRESETS,
   getService,

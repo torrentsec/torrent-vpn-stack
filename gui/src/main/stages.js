@@ -8,7 +8,7 @@ const LABELS = Object.freeze({
   backup: 'Backing up your settings',
   download: 'Downloading apps',
   start: 'Starting apps',
-  verify: 'Checking VPN protection',
+  verify: 'Checking everything works',
   stop: 'Stopping apps',
   remove: 'Removing files',
 });
@@ -21,6 +21,7 @@ const ORDER = {
   changePort: ['settings', 'start', 'verify'],
   changeProvider: ['backup', 'settings', 'start', 'verify'],
   changeLogin: ['settings', 'start', 'verify'],
+  changeSeedbox: ['settings', 'start', 'verify'],
   uninstall: ['stop', 'remove'],
 };
 

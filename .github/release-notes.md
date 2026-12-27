@@ -1,7 +1,10 @@
 **Stack Setup** is a desktop app that installs and looks after the
-qBittorrent + VPN + media stack in this repository, without using a terminal.
-It works with six VPN providers: ProtonVPN, AirVPN, Private Internet Access,
-Windscribe, Mullvad and IVPN.
+qBittorrent and media stack in this repository, without using a terminal.
+Downloads happen either on your computer behind a VPN — ProtonVPN, Private
+Internet Access, AirVPN, Windscribe, Mullvad or IVPN — or on a seedbox, with
+finished files copied home over an encrypted SSH connection. Six seedbox
+providers are compared in the app, best fit first. Jellyfin and Plex are both
+offered as the media player; pick either, both or neither.
 
 > [!WARNING]
 > **This repository is no longer maintained.** The app is provided as-is and
@@ -23,9 +26,11 @@ Windscribe, Mullvad and IVPN.
   the file came from. The [app README](../blob/main/gui/README.md#get-the-app)
   explains each warning and how to get past it.
 - **You still need Docker** (Docker Desktop includes Compose; the app links to
-  Docker's instructions but does not install it) **and a paid VPN plan** from
-  one of the six providers. No free privacy-first VPN offers the incoming
-  connections that seeding needs.
+  Docker's instructions but does not install it) **and either a paid VPN plan**
+  from one of the six providers **or a seedbox** with SSH key sign-in and
+  qBittorrent. No free privacy-first VPN offers the incoming connections that
+  seeding needs, and a seedbox provider can see your torrent traffic and files.
 - **The app has not been tested against a live stack.** Its tests use a
-  simulated Docker. Connecting the *arr apps to each other is still manual.
-  See [Limitations](../blob/main/gui/README.md#limitations).
+  simulated Docker and a simulated `ssh`; no real VPN account, seedbox or Plex
+  server has been tested with it. Connecting the *arr apps to each other is
+  still manual. See [Limitations](../blob/main/gui/README.md#limitations).

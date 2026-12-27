@@ -14,7 +14,7 @@ const { VALIDATORS } = require('./validate');
 
 const INDEX = path.join(__dirname, '../renderer/index.html');
 const INDEX_URL = pathToFileURL(INDEX).href;
-const SCREENSHOT_VIEWS = ['welcome', 'providers', 'services', 'dashboard', 'done'];
+const SCREENSHOT_VIEWS = ['welcome', 'mode', 'providers', 'seedbox-providers', 'seedbox', 'services', 'dashboard', 'done'];
 
 const screenshotDir = app.commandLine.getSwitchValue('screenshot');
 const forcedDemo = Boolean(screenshotDir) || process.env.STACK_SETUP_DEMO === '1' || app.commandLine.hasSwitch('demo');
@@ -47,6 +47,12 @@ const ui = {
     while (!fs.existsSync(start) && path.dirname(start) !== start) start = path.dirname(start);
     const result = await dialog.showOpenDialog(mainWindow, {
       title, defaultPath: start, buttonLabel: 'Choose this folder', properties: ['openDirectory', 'createDirectory'],
+    });
+    return result.canceled ? null : result.filePaths[0] ?? null;
+  },
+  async pickFile() {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose your SSH key file', buttonLabel: 'Choose this key', properties: ['openFile'],
     });
     return result.canceled ? null : result.filePaths[0] ?? null;
   },

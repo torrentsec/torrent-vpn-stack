@@ -30,6 +30,20 @@ function assessProtection({ verdict, checks, provider: id = null }, { demo = fal
       confirmed: false, limited: false, headline: 'Demo: sample results only', detail: 'No VPN is in use and nothing was checked.', nextSteps: [],
     };
   }
+  if (verdict === 'seedbox-running' || verdict === 'seedbox-unverified') {
+    const ok = verdict === 'seedbox-running';
+    const failedChecks = checks.filter((c) => !c.ok && !c.expected);
+    return {
+      confirmed: ok, limited: false,
+      headline: ok ? 'Running: downloads happen on your seedbox' : 'Running, but copying from your seedbox is not confirmed yet',
+      detail: ok
+        ? 'Downloads happen on your seedbox, and finished files are copied here over an encrypted SSH connection.'
+        : 'Downloads happen on your seedbox. The copy home has not been confirmed yet.',
+      nextSteps: failedChecks.map((c) => (c.id === 'seedbox-pull'
+        ? 'Check the seedbox details and key, then look at the Copy from seedbox activity log.'
+        : 'Open the dashboard and look for an app that is stopped or needs attention.')),
+    };
+  }
   const provider = getProvider(id);
   const find = (checkId) => checks.find((c) => c.id === checkId);
   const pageOpens = Boolean(find('qbittorrent-web')?.ok);

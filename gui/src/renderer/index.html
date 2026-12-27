@@ -21,8 +21,8 @@
 
   <div class="layout" id="layout">
     <nav class="steps" id="steps" aria-label="Setup steps">
-      <p class="step-count" id="step-count">Step 1 of 7</p>
-      <progress id="step-progress" max="7" value="1" aria-labelledby="step-count"></progress>
+      <p class="step-count" id="step-count">Step 1 of 8</p>
+      <progress id="step-progress" max="8" value="1" aria-labelledby="step-count"></progress>
       <ol id="step-list"></ol>
     </nav>
     <nav class="back-nav" id="back-nav" aria-label="Dashboard" hidden>
@@ -33,7 +33,7 @@
       <!-- 1 -->
       <section data-view="welcome">
         <h1 tabindex="-1">Private downloads, set up for you</h1>
-        <p class="lead">This app sets up a downloads app that can only reach the internet through your VPN. You can add TV, film and music apps too.</p>
+        <p class="lead">This app sets up downloads through a VPN on this computer, or on a seedbox. You can add TV, film and music apps too.</p>
         <div id="welcome-existing" class="notice notice-ok" hidden>
           <p><strong>You already have a setup on this computer.</strong></p>
           <p class="path" id="welcome-existing-path"></p>
@@ -41,7 +41,7 @@
         <div id="welcome-needs">
           <h2>What you need</h2>
           <ul class="plain-list">
-            <li><strong>A paid VPN plan.</strong> No free privacy-first VPN offers the incoming connections that seeding needs. You can compare six VPNs in a later step.</li>
+            <li><strong>A paid VPN plan or a seedbox.</strong> No free privacy-first VPN offers the incoming connections that seeding needs. You can compare six of each in a later step.</li>
             <li><strong>Docker.</strong> A free program that runs the apps. The next step helps you get it.</li>
             <li><strong>About 10 minutes,</strong> plus time for the apps to download.</li>
           </ul>
@@ -66,6 +66,145 @@
           <button type="button" class="button" id="check-again">Check again</button>
           <button type="button" class="button button-quiet" data-go="welcome">Back</button>
         </div>
+      </section>
+
+
+      <!-- Where downloads happen -->
+      <section data-view="mode" hidden>
+        <h1 tabindex="-1">Where should downloads happen?</h1>
+        <p class="lead">Both end in the same library on this computer. They differ in where the torrenting happens.</p>
+        <form id="mode-form" novalidate>
+          <div class="error-summary" id="mode-errors" role="alert" tabindex="-1" hidden></div>
+          <fieldset class="cards">
+            <legend>Choose one. You can change later only by setting up again.</legend>
+            <p class="field-error" id="mode-error" hidden></p>
+            <label class="card" for="mode-vpn">
+              <input type="radio" id="mode-vpn" name="mode" value="vpn">
+              <span class="card-title">On this computer, through a VPN</span>
+              <span class="card-text">qBittorrent runs here, forced through a VPN. Files are already here when they finish, storage is your own disks, and a VPN plan costs roughly €3–6 a month.</span>
+              <span class="card-text">Seeding depends on the VPN offering incoming connections. Seeding uses your home upload, and stops when this computer is off. Behind CGNAT it may not work well.</span>
+              <span class="card-text"><strong>Choose this if</strong> you want everything on your own hardware and this computer is on most of the time.</span>
+            </label>
+            <label class="card" for="mode-seedbox">
+              <input type="radio" id="mode-seedbox" name="mode" value="seedbox">
+              <span class="card-title">On a seedbox (rented server)</span>
+              <span class="card-text">qBittorrent runs on the seedbox, which seeds fully and keeps working while this computer is off. Finished files are copied here over an encrypted SSH connection. Your home address never appears in a torrent, and CGNAT at home does not matter.</span>
+              <span class="card-text">It costs roughly €5–15 a month with a storage cap, everything transfers twice so files arrive later, and the provider can see your torrent traffic and files.</span>
+              <span class="card-text"><strong>Choose this if</strong> seeding matters, your upload is slow, or you do not want torrent traffic on your home connection.</span>
+            </label>
+          </fieldset>
+          <div class="actions">
+            <button type="submit" class="button button-primary">Continue</button>
+            <button type="button" class="button button-quiet" data-go="check">Back</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Seedbox providers -->
+      <section data-view="seedbox-providers" hidden>
+        <h1 tabindex="-1">Choose your seedbox</h1>
+        <p class="lead">Choose the one you already pay for, or compare them here. The best fit for this setup comes first. Prices were checked in December 2026 and change.</p>
+        <form id="seedbox-providers-form" novalidate>
+          <div class="error-summary" id="seedbox-providers-errors" role="alert" tabindex="-1" hidden></div>
+          <fieldset class="cards">
+            <legend>Which seedbox will you use?</legend>
+            <p class="field-error" id="seedbox-provider-error" hidden></p>
+            <div id="seedbox-provider-cards"></div>
+          </fieldset>
+          <div class="actions">
+            <button type="submit" class="button button-primary">Continue</button>
+            <button type="button" class="button button-quiet" data-go="mode">Back</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Seedbox details, and "Change seedbox details" from the dashboard -->
+      <section data-view="seedbox" hidden>
+        <h1 tabindex="-1" id="seedbox-title">Connect your seedbox</h1>
+        <p class="lead" id="seedbox-lead">Get these details from your seedbox provider. They are saved only on this computer. The qBittorrent password is never asked for or stored; you enter it in Sonarr and Radarr yourself.</p>
+        <p class="hint" id="seedbox-api-hint"></p>
+        <ol class="instructions">
+          <li>On the seedbox, set qBittorrent’s Default Save Path to a completed-downloads folder, keep incomplete torrents in a folder outside it, and add categories <code>tv</code>, <code>movies</code> and <code>music</code> with save paths inside the completed folder.</li>
+          <li>Create a key below (or choose one you have) and add the public key to <code>~/.ssh/authorized_keys</code> on the seedbox.</li>
+          <li>Test the connection. The first test records the seedbox’s identity; compare the fingerprint it shows with your provider’s if you can.</li>
+        </ol>
+        <form id="seedbox-form" novalidate>
+          <div class="error-summary" id="seedbox-errors" role="alert" tabindex="-1" hidden></div>
+          <div class="field">
+            <label for="seedbox-host">Seedbox address</label>
+            <p class="hint" id="seedbox-host-hint">The host name your provider gave you, like seedbox.example.com.</p>
+            <p class="field-error" id="seedbox-host-error" hidden></p>
+            <input type="text" id="seedbox-host" name="seedbox-host" autocomplete="off" aria-describedby="seedbox-host-hint seedbox-host-error">
+          </div>
+          <div class="field">
+            <label for="seedbox-port">SSH port</label>
+            <p class="hint" id="seedbox-port-hint">Most seedboxes use 22.</p>
+            <p class="field-error" id="seedbox-port-error" hidden></p>
+            <input type="text" inputmode="numeric" class="short" id="seedbox-port" name="seedbox-port" autocomplete="off" aria-describedby="seedbox-port-hint seedbox-port-error">
+          </div>
+          <div class="field">
+            <label for="seedbox-user">Username</label>
+            <p class="field-error" id="seedbox-user-error" hidden></p>
+            <input type="text" id="seedbox-user" name="seedbox-user" autocomplete="off" aria-describedby="seedbox-user-error">
+          </div>
+          <div class="field">
+            <label for="seedbox-remote-dir">Completed folder on the seedbox</label>
+            <p class="hint" id="seedbox-remote-dir-hint">The full path, like /downloads/completed. Only finished files should land here.</p>
+            <p class="field-error" id="seedbox-remote-dir-error" hidden></p>
+            <input type="text" id="seedbox-remote-dir" name="seedbox-remote-dir" autocomplete="off" aria-describedby="seedbox-remote-dir-hint seedbox-remote-dir-error">
+          </div>
+          <div class="field">
+            <label for="seedbox-qbt-url">qBittorrent address</label>
+            <p class="hint" id="seedbox-qbt-url-hint">The https web address of qBittorrent on the seedbox. Sonarr and Radarr use it to send downloads.</p>
+            <p class="field-error" id="seedbox-qbt-url-error" hidden></p>
+            <input type="text" id="seedbox-qbt-url" name="seedbox-qbt-url" autocomplete="off" aria-describedby="seedbox-api-hint seedbox-qbt-url-hint seedbox-qbt-url-error">
+          </div>
+          <div class="field">
+            <label for="seedbox-qbt-username">qBittorrent username</label>
+            <p class="field-error" id="seedbox-qbt-username-error" hidden></p>
+            <input type="text" id="seedbox-qbt-username" name="seedbox-qbt-username" autocomplete="off" aria-describedby="seedbox-qbt-username-error">
+          </div>
+          <fieldset class="cards">
+            <legend>SSH key</legend>
+            <p class="field-error" id="seedbox-key-error" hidden></p>
+            <label class="card" for="seedbox-key-generated">
+              <input type="radio" id="seedbox-key-generated" name="seedbox-key" value="generated">
+              <span class="card-title">Create a key for me</span>
+              <span class="card-text">The private half stays on this computer. You add the public half to the seedbox.</span>
+            </label>
+            <label class="card" for="seedbox-key-existing">
+              <input type="radio" id="seedbox-key-existing" name="seedbox-key" value="existing">
+              <span class="card-title">Use a key file I have</span>
+              <span class="card-text">It is copied into the install folder. It must not need a passphrase.</span>
+            </label>
+            <label class="card" for="seedbox-key-keep" id="seedbox-key-keep-card" hidden>
+              <input type="radio" id="seedbox-key-keep" name="seedbox-key" value="keep">
+              <span class="card-title">Keep the key already set up</span>
+              <span class="card-text">Nothing about the key changes.</span>
+            </label>
+          </fieldset>
+          <div class="field" id="seedbox-public-key-box" hidden>
+            <label for="seedbox-public-key">Public key to add to the seedbox</label>
+            <p class="hint">Add this line to <code>~/.ssh/authorized_keys</code> on the seedbox.</p>
+            <div class="input-row">
+              <input type="text" id="seedbox-public-key" readonly>
+              <button type="button" class="button" id="copy-public-key">Copy<span class="visually-hidden"> public key</span></button>
+            </div>
+          </div>
+          <div class="field" id="seedbox-key-file-box" hidden>
+            <label for="seedbox-key-path">Key file</label>
+            <div class="input-row">
+              <input type="text" id="seedbox-key-path" readonly>
+              <button type="button" class="button" id="pick-key-file">Choose<span class="visually-hidden"> key file</span></button>
+            </div>
+          </div>
+          <div id="seedbox-test-result" role="status"></div>
+          <div class="actions">
+            <button type="button" class="button" id="test-seedbox">Test connection</button>
+            <button type="submit" class="button button-primary" id="seedbox-submit">Continue</button>
+            <button type="button" class="button button-quiet" id="seedbox-back">Back</button>
+          </div>
+        </form>
       </section>
 
       <!-- 3, and "Change VPN provider" from the dashboard -->
@@ -287,6 +426,7 @@
               <button type="button" class="button" id="copy-password">Copy<span class="visually-hidden"> temporary password</span></button></dd></div>
           </dl>
         </div>
+        <div id="todo-qbittorrent">
         <h2>Finish in qBittorrent</h2>
         <p>This app cannot do or check these steps for you. In qBittorrent, open <strong>Tools</strong>, then <strong>Options</strong>. Tick each one off as you go.</p>
         <div class="checklist">
@@ -312,6 +452,13 @@
           </div>
         </div>
         <p class="summary-line" id="todo-port-note"></p>
+        </div>
+        <div id="todo-seedbox" hidden>
+          <h2>Connect Sonarr and Radarr to the seedbox</h2>
+          <p>This app cannot do or check these steps for you. In each app, under <strong>Settings → Download Clients</strong>, add qBittorrent with:</p>
+          <dl class="review" id="seedbox-wiring"></dl>
+          <p>Then add a <strong>Remote Path Mapping</strong> with the same host, the completed folder as qBittorrent shows it as the remote path, and <code>/data/torrents/</code> as the local path. Enter the qBittorrent password there; it is not stored here. Finished files are copied home every few minutes, then imported.</p>
+        </div>
         <div id="todo-plex" hidden>
           <h2>Finish in Plex</h2>
           <p>Open Plex from the dashboard, sign in with your Plex account and add your libraries from <code>/data/media</code>. This app cannot do or check that for you.</p>
@@ -338,8 +485,15 @@
             <button type="button" class="button button-quiet" id="dash-refresh">Refresh</button>
           </div>
           <div id="vpn-alert"></div>
-          <h2>Your VPN</h2>
-          <ul class="status-list" id="vpn-rows" aria-label="Your VPN"></ul>
+          <div id="vpn-section">
+            <h2>Your VPN</h2>
+            <ul class="status-list" id="vpn-rows" aria-label="Your VPN"></ul>
+          </div>
+          <div id="seedbox-section" hidden>
+            <h2>Your seedbox</h2>
+            <ul class="status-list" id="seedbox-rows" aria-label="Your seedbox"></ul>
+            <dl class="review" id="seedbox-wiring-dashboard"></dl>
+          </div>
           <h2>Your apps</h2>
           <ul class="status-list" id="service-rows" aria-label="Your apps"></ul>
           <details id="dashboard-checks-details">
@@ -351,9 +505,10 @@
         <ul class="tasks">
           <li><button type="button" class="button" data-go="change-services">Change your apps</button><span>Add or remove apps.</span></li>
           <li id="task-port" hidden><button type="button" class="button" data-go="port">Update forwarded port</button><span>Enter a new port from your VPN provider.</span></li>
-          <li><button type="button" class="button" data-go="vpn">Change VPN details</button><span>Use a new key or password, or connect somewhere else.</span></li>
-          <li><button type="button" class="button" data-go="change-provider">Change VPN provider</button><span>Your current settings are backed up first.</span></li>
-          <li><button type="button" class="button" data-go="login">Save qBittorrent sign-in</button><span id="task-login-text">Lets the VPN pass its port number to your downloads.</span></li>
+          <li id="task-seedbox" hidden><button type="button" class="button" data-go="seedbox-change">Change seedbox details</button><span>Address, folder, key or qBittorrent address.</span></li>
+          <li id="task-vpn-details"><button type="button" class="button" data-go="vpn">Change VPN details</button><span>Use a new key or password, or connect somewhere else.</span></li>
+          <li id="task-change-provider"><button type="button" class="button" data-go="change-provider">Change VPN provider</button><span>Your current settings are backed up first.</span></li>
+          <li id="task-login"><button type="button" class="button" data-go="login">Save qBittorrent sign-in</button><span id="task-login-text">Lets the VPN pass its port number to your downloads.</span></li>
           <li><button type="button" class="button" data-go="update">Update your apps</button><span>Your settings are backed up first.</span></li>
           <li><button type="button" class="button" id="dash-backup">Back up settings</button><span>Saves a copy to a folder you choose.</span></li>
           <li><button type="button" class="button" data-go="logs">View activity log</button><span>See problems in plain words first.</span></li>

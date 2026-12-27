@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {
-  APP_NAME, APP_VERSION, MARKER_FILENAME, SERVICES, ALWAYS_ON, getService, normaliseSelection, parseProfiles, serviceUrl,
+  APP_NAME, APP_VERSION, MARKER_FILENAME, SERVICES, ALWAYS_ON, alwaysOnFor, getService, normaliseSelection, parseProfiles, serviceUrl,
 } = require('./config');
 const {
   buildEnvValues, defaultsForPlatform, parseEnv, serializeEnv, validateWireGuardKey,
@@ -13,16 +13,19 @@ const {
   DEFAULT_PROVIDER, portCheck, portVerdict, providerFromEnv, validateProviderChoices, validateProviderEnv, warningsForChoices,
 } = require('./providers');
 const { parseComposePs } = require('./docker');
+const { parsePullStatus, validateSeedbox } = require('./seedbox');
 
 // Same layout as scripts/setup.sh.
-const CONFIG_FOLDERS = Object.freeze(['qbittorrent', 'prowlarr', 'sonarr', 'radarr', 'lidarr', 'bazarr', 'jellyfin', 'plex', 'seerr']);
+const CONFIG_FOLDERS = Object.freeze(['qbittorrent', 'prowlarr', 'sonarr', 'radarr', 'lidarr', 'bazarr', 'jellyfin', 'plex', 'seerr', 'seedbox-pull']);
 const DATA_FOLDERS = Object.freeze([
   'torrents/incomplete', 'torrents/tv', 'torrents/movies', 'torrents/music',
   'media/tv', 'media/movies', 'media/music',
 ]);
 // Only these are ever removed from services/, so files people add are safe.
 const TEMPLATE_FILES = Object.freeze([
-  'compose.yaml', 'services/_base.yaml', ...SERVICES.map((s) => `services/${s.id}.yaml`),
+  'compose.yaml', 'compose.seedbox.yaml', 'services/_base.yaml',
+  ...SERVICES.map((s) => `services/${s.id}.yaml`),
+  'scripts/seedbox-pull.sh',
 ]);
 
 const fsp = fs.promises;
@@ -80,12 +83,13 @@ const readEnvText = (dir, fsImpl = fsp) => unlessMissing(fsImpl.readFile(path.jo
 
 /** Work out what an install involves without touching the disk. */
 function planInstall(choices = {}) {
+  const mode = choices.mode === 'seedbox' ? 'seedbox' : 'vpn';
   const selected = normaliseSelection(choices.services);
-  const services = [...ALWAYS_ON, ...selected];
-  const errors = validateProviderChoices(choices);
-  const warnings = warningsForChoices(choices);
+  const services = [...alwaysOnFor(mode), ...selected];
+  const errors = mode === 'seedbox' ? validateSeedbox(choices.seedbox ?? {}) : validateProviderChoices(choices);
+  const warnings = mode === 'seedbox' ? [] : warningsForChoices(choices);
 
-  if (choices.qbtPort !== undefined) {
+  if (mode === 'vpn' && choices.qbtPort !== undefined) {
     const port = Number(choices.qbtPort);
     if (!Number.isInteger(port) || port < 1024 || port > 65535) {
       errors.push({ field: 'qbtPort', message: 'Choose a port number between 1024 and 65535.' });
@@ -140,8 +144,14 @@ async function writeInstall({
 
   const envText = await readEnvText(dir, fsImpl);
   const user = process.platform === 'win32' ? {} : { uid: process.getuid(), gid: process.getgid() };
-  const env = buildEnvValues(choices, parseEnv(envText), defaultsForPlatform(user));
-  const [providerError] = validateProviderEnv(env);
+  const flat = choices.seedbox ? {
+    ...choices,
+    seedboxHost: choices.seedbox.host, seedboxPort: choices.seedbox.port, seedboxUser: choices.seedbox.user,
+    seedboxRemoteDir: choices.seedbox.remoteDir, seedboxQbtUrl: choices.seedbox.qbtUrl ?? '',
+    seedboxQbtUsername: choices.seedbox.qbtUsername ?? '',
+  } : choices;
+  const env = buildEnvValues(flat, parseEnv(envText), defaultsForPlatform(user));
+  const [providerError] = choices.mode === 'seedbox' ? [] : validateProviderEnv(env);
   if (providerError) {
     const protonKey = providerFromEnv(env)?.id === DEFAULT_PROVIDER && providerError.envKey === 'WIREGUARD_PRIVATE_KEY';
     throw Object.assign(fail(protonKey ? 'INVALID_WIREGUARD_KEY' : 'INVALID_CHOICES', providerError.message), { field: providerError.field });
@@ -150,13 +160,16 @@ async function writeInstall({
 
   // The marker goes first so a half-finished install can be retried or removed.
   await fsImpl.mkdir(path.join(dir, 'services'), { recursive: true });
+  await fsImpl.mkdir(path.join(dir, 'scripts'), { recursive: true });
   const now = new Date().toISOString();
+  const mode = env.DOWNLOAD_MODE === 'seedbox' ? 'seedbox' : 'vpn';
   const marker = {
     app: APP_NAME,
     version: APP_VERSION,
+    mode,
     createdAt: previous?.createdAt ?? now,
     updatedAt: now,
-    services: [...ALWAYS_ON, ...parseProfiles(env.COMPOSE_PROFILES)],
+    services: [...alwaysOnFor(mode), ...parseProfiles(env.COMPOSE_PROFILES)],
   };
   await fsImpl.writeFile(path.join(dir, MARKER_FILENAME), `${JSON.stringify(marker, null, 2)}\n`);
 
@@ -180,6 +193,23 @@ async function writeInstall({
   ];
   for (const folder of folders) await fsImpl.mkdir(folder, { recursive: true });
 
+  if (mode === 'seedbox') {
+    const stateDir = path.join(configDir, 'seedbox-pull');
+    await fsImpl.mkdir(stateDir, { recursive: true });
+    if (choices.seedboxKeyPrivate) {
+      const keyFile = path.join(stateDir, 'id_ed25519');
+      await fsImpl.writeFile(keyFile, choices.seedboxKeyPrivate, { mode: 0o600 });
+      await fsImpl.chmod(keyFile, 0o600).catch(() => {});
+    } else if (choices.seedboxKeyPath) {
+      const keyFile = path.join(stateDir, 'id_ed25519');
+      await fsImpl.copyFile(choices.seedboxKeyPath, keyFile);
+      await fsImpl.chmod(keyFile, 0o600).catch(() => {});
+    }
+    if (choices.knownHosts) {
+      await fsImpl.writeFile(path.join(stateDir, 'known_hosts'), choices.knownHosts);
+    }
+  }
+
   const warnings = [...plan.warnings];
   if (process.platform === 'linux') {
     const { uid } = await fsImpl.stat(dataDir);
@@ -197,10 +227,17 @@ async function readInstall(installDir) {
   if (!marker) return null;
   const env = parseEnv(await readEnvText(dir));
   const provider = providerFromEnv(env);
+  const mode = env.DOWNLOAD_MODE === 'seedbox' || marker.mode === 'seedbox' ? 'seedbox' : 'vpn';
+  const { configDir } = storageDirs(dir, env);
+  const pullStatus = mode === 'seedbox'
+    ? parsePullStatus(await unlessMissing(fs.promises.readFile(path.join(configDir, 'seedbox-pull', 'status'), 'utf8'), ''))
+    : null;
   return {
     installDir: dir,
     marker,
-    services: [...ALWAYS_ON, ...parseProfiles(env.COMPOSE_PROFILES)],
+    mode,
+    pullStatus,
+    services: [...alwaysOnFor(mode), ...parseProfiles(env.COMPOSE_PROFILES)],
     settings: {
       serverCountries: env.SERVER_COUNTRIES || '',
       serverCities: env.SERVER_CITIES || '',
@@ -209,6 +246,11 @@ async function readInstall(installDir) {
       forwardedPort: env.FORWARDED_PORT || '',
       forwardedPortExpires: env.FORWARDED_PORT_EXPIRES || '',
       qbtPort: Number(env.QBT_WEBUI_PORT) || 8080,
+      seedbox: {
+        host: env.SEEDBOX_HOST || '', port: Number(env.SEEDBOX_PORT) || 22, user: env.SEEDBOX_USER || '',
+        remoteDir: env.SEEDBOX_REMOTE_DIR || '', qbtUrl: env.SEEDBOX_QBT_URL || '',
+        qbtUsername: env.SEEDBOX_QBT_USERNAME || '',
+      },
       timeZone: env.TZ || 'Etc/UTC',
       bindAddress: env.BIND_ADDRESS || '127.0.0.1',
       ...storageDirs(dir, env),
@@ -254,6 +296,54 @@ async function isReachable(url, fetchImpl) {
 }
 
 /**
+ * Check a seedbox install. The verdict is never "protected": downloads happen
+ * on the seedbox, and files are copied here over an encrypted SSH connection.
+ */
+async function verifySeedboxInstall({ docker, installDir, sleepImpl, attempts }) {
+  const env = parseEnv(await readEnvText(installDir));
+  const expected = [...alwaysOnFor('seedbox'), ...parseProfiles(env.COMPOSE_PROFILES)];
+  const { configDir } = storageDirs(path.resolve(installDir), env);
+  let result;
+  for (let attempt = 1; attempt <= Math.max(1, attempts); attempt += 1) {
+    if (attempt > 1) await sleepImpl(5000);
+    let entries = [];
+    try {
+      const ps = await docker.compose(installDir, ['ps', '--all', '--format', 'json']);
+      if (ps.ok) entries = parseComposePs(ps.stdout);
+    } catch { /* no evidence yet */ }
+    const running = (id) => entries.find((e) => e.service === id)?.state === 'running';
+    const missing = expected.filter((id) => !running(id)).map((id) => getService(id).plainName);
+    const status = parsePullStatus(await unlessMissing(
+      fs.promises.readFile(path.join(configDir, 'seedbox-pull', 'status'), 'utf8'), '',
+    ));
+    const pullOk = running('seedbox-pull') && status?.result === 'ok';
+    const checks = [
+      {
+        id: 'services', label: 'Apps are running', ok: missing.length === 0,
+        detail: missing.length ? `Not running yet: ${missing.join(', ')}.` : 'Every app you chose is running.',
+      },
+      {
+        id: 'seedbox-pull', label: 'Copying from your seedbox works', ok: pullOk,
+        detail: pullOk
+          ? `Last checked ${status.lastRun}. ${status.totalPulled} files copied so far.`
+          : status?.lastError
+            ? `The last check failed: ${status.lastError}`
+            : 'No successful check yet. The first one can take a few minutes.',
+      },
+    ];
+    result = {
+      checks,
+      verdict: pullOk && missing.length === 0 ? 'seedbox-running' : 'seedbox-unverified',
+      provider: null,
+      pfType: 'seedbox',
+      pullStatus: status,
+    };
+    if (checks.every((c) => c.ok)) break;
+  }
+  return result;
+}
+
+/**
  * Check a started install, retrying while it comes up. The verdict is
  * "protected" only with Gluetun healthy, qBittorrent running, and a port:
  *   auto               Gluetun's logs show a forwarded port
@@ -270,6 +360,7 @@ async function verifyInstall({
   now = new Date(),
 }) {
   const env = parseEnv(await readEnvText(installDir));
+  if (env.DOWNLOAD_MODE === 'seedbox') return verifySeedboxInstall({ docker, installDir, sleepImpl, attempts });
   const provider = providerFromEnv(env);
   // An unknown provider gets the strictest treatment: evidence from the logs.
   const pfType = provider?.pfType ?? 'auto';
@@ -456,13 +547,15 @@ async function uninstall(options) {
     removed.push(target);
   }
   // Only succeeds when nothing of the user's is left in it.
-  const servicesDir = path.join(installDir, 'services');
-  if ((await lstat(servicesDir))?.isDirectory()) {
-    try {
-      await fsp.rmdir(servicesDir);
-      removed.push(servicesDir);
-    } catch {
-      kept.push(servicesDir);
+  for (const name of ['services', 'scripts']) {
+    const folder = path.join(installDir, name);
+    if ((await lstat(folder))?.isDirectory()) {
+      try {
+        await fsp.rmdir(folder);
+        removed.push(folder);
+      } catch {
+        kept.push(folder);
+      }
     }
   }
   return { removed, kept };

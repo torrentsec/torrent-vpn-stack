@@ -41,17 +41,19 @@ A modular Docker Compose stack with a desktop app to install and look after it:
 - **Two download modes:** qBittorrent on this computer behind a VPN (the
   default, described next), or qBittorrent on a rented server, with finished
   files copied here. The second is [seedbox mode](#seedbox-mode).
-- **Always on:** qBittorrent, with all of its traffic forced through a VPN by
-  [Gluetun](https://github.com/qdm12/gluetun). ProtonVPN is the default, and
-  [five others](#vpn-providers) can be used instead. With ProtonVPN and Private
-  Internet Access, the forwarded port is synced into qBittorrent automatically.
+- **In VPN mode, always on:** qBittorrent, with all of its traffic forced
+  through a VPN by [Gluetun](https://github.com/qdm12/gluetun). ProtonVPN is
+  the default, and [five others](#vpn-providers) can be used instead. With
+  ProtonVPN and Private Internet Access, the forwarded port is synced into
+  qBittorrent automatically. In seedbox mode, the always-on app here is the
+  service that copies finished files home.
 - **Optional:** Prowlarr, FlareSolverr, Sonarr, Radarr, Lidarr, Bazarr,
   Jellyfin, Plex, Seerr and Watchtower.
 - **Two ways to set it up:** the [desktop app](#desktop-app-guided-setup),
   which guides you step by step without a terminal, or the
   [terminal quick start](#quick-start-terminal) below, editing `.env` yourself.
-  Both produce the same stack, and you can switch between them later. Seedbox
-  mode is set up in the terminal only.
+  Both produce the same stack, and you can switch between them later. Either
+  download mode can be set up either way.
 
 ## Contents
 
@@ -73,17 +75,22 @@ A modular Docker Compose stack with a desktop app to install and look after it:
 
 [`gui/`](gui/README.md) contains **Stack Setup**, a desktop app for people who
 would rather not use a terminal. It checks Docker is ready, helps you choose
-one of the [six VPN providers](#vpn-providers) and enter its details, asks
-which apps you want and where files should live, then downloads, starts and
+between VPN mode and seedbox mode, then compare the
+[six VPN providers](#vpn-providers) or
+[six seedbox providers](#seedbox-providers) and enter the details for the one
+you use. For a seedbox it can create an SSH key, test the sign-in and completed
+folder, and record the seedbox's identity. It asks which apps you want — Jellyfin,
+Plex, both or neither — and where files should live, then downloads, starts and
 checks everything. Afterwards its dashboard shows the stack's health in plain
-words and lets you start, stop, update, back up, change VPN provider and
-uninstall. A demo mode with sample data lets you look around first; it installs
-nothing.
+words, including the last seedbox copy check in seedbox mode, and lets you start,
+stop, update, back up, change provider or seedbox details and uninstall. A demo
+mode with sample data lets you look around first; it installs nothing.
 
 ![Choosing a VPN provider in Stack Setup](gui/docs/images/providers.png)
 
 You still need Docker (the app links to Docker's instructions but does not
-install it for you) and a **paid** VPN plan. Two honest limits:
+install it for you) and either a **paid** VPN plan or a seedbox. Two honest
+limits:
 
 - **Installers are unsigned.** Download one from the
   [Releases page](https://github.com/torrentsec/torrent-vpn-stack/releases)
@@ -92,7 +99,8 @@ install it for you) and a **paid** VPN plan. Two honest limits:
   They are not signed or notarised, so your system may warn you before opening
   one; the [app README](gui/README.md#get-the-app) explains each warning.
 - **The app has not been tested against a live stack.** Its tests use a
-  simulated Docker, and connecting the *arr apps to each other is still manual.
+  simulated Docker; no real VPN account or seedbox has been tested with it, and
+  connecting the *arr apps to each other is still manual.
   [Limitations](gui/README.md#limitations) lists the rest.
 
 ## Quick start (terminal)
@@ -242,6 +250,17 @@ you are comfortable with.
 You need a seedbox with qBittorrent, SSH or SFTP sign-in **with a
 key**, and a qBittorrent address you can reach from home.
 
+The [desktop app](#desktop-app-guided-setup) can do the local half: choose
+**On a seedbox**, pick your provider, arrange the folders in step 1 below, then
+enter the address, user, completed folder and qBittorrent address. It can create
+a key for you or copy in a key file you choose, tests the connection before
+installing, records the seedbox's identity from that first test, and shows the
+fingerprint to compare with your provider's. That first recording is
+trust-on-first-use: if the fingerprint does not match what your provider
+publishes, do not continue. The app never asks for or stores the qBittorrent
+password; you enter that in Sonarr and Radarr yourself. The terminal steps
+below do the same job by hand.
+
 1. **Arrange the folders on the seedbox.** In the seedbox's qBittorrent, under
    **Tools → Options → Downloads**:
    - Set **Default Save Path** to a folder for completed downloads only, for
@@ -314,9 +333,12 @@ including the root folders, stays the same.
 | Sonarr/Radarr/Lidarr | Settings → Download Clients → qBittorrent | The seedbox's qBittorrent host, port, username and password. Turn on **Use SSL** if its address starts with `https`, and put any path after the host in **URL Base**. Category `tv` / `movies` / `music`. |
 | Sonarr/Radarr/Lidarr | Settings → Download Clients → Remote Path Mappings | **Host:** the same host as above. **Remote Path:** the completed folder as qBittorrent shows it, such as `/downloads/completed/`. **Local Path:** `/data/torrents/` |
 
-`SEEDBOX_QBT_URL` and `SEEDBOX_QBT_USERNAME` in `.env` are only a place to note
-that address and user. Nothing reads them. Use an `https` address, because the
-password is sent over the internet.
+`SEEDBOX_QBT_URL` and `SEEDBOX_QBT_USERNAME` in `.env` are only a note of that
+address and user for the desktop app's wiring guidance; Compose and the pull
+service do not use them, and the password is not stored. Use an `https` address,
+because the password is sent over the internet. The desktop app checks only
+that the address answers, without signing in, so it cannot prove the username
+or password works.
 
 ### How pulling works
 

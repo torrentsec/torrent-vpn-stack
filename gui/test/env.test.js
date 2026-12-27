@@ -15,8 +15,8 @@ test('parseEnv: last wins, quotes stripped, comments ignored', () => {
 
 test('known keys match .env.example', () => {
   const example = env.parseEnv(fs.readFileSync(path.join(REPO_ROOT, '.env.example'), 'utf8'));
-  // The app only sets up the stack with a VPN, so it leaves the seedbox keys alone.
-  const keys = Object.keys(example).filter((key) => key !== 'DOWNLOAD_MODE' && !key.startsWith('SEEDBOX_'));
+  // COMPOSE_FILE is commented out in .env.example, so it does not parse.
+  const keys = [...Object.keys(example), 'COMPOSE_FILE'];
   assert.deepEqual(env.ENV_KEYS.map((k) => k.key).sort(), keys.sort());
 });
 

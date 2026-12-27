@@ -25,7 +25,7 @@ function serviceState(entry) {
   return 'attention'; // restarting, paused, dead or something new
 }
 
-function summary(services) {
+function summary(services, core = ALWAYS_ON) {
   const inState = (state) => services.filter((s) => s.state === state);
   const names = (list) => list.map((s) => s.plainName).join(', ');
   const stopped = inState('stopped');
@@ -38,7 +38,7 @@ function summary(services) {
   if (attention.length) {
     return ['needs-attention', 'Something needs attention', `Check: ${names(attention)}.`, 'attention'];
   }
-  if (stopped.some((s) => ALWAYS_ON.includes(s.id))) {
+  if (stopped.some((s) => core.includes(s.id))) {
     return ['downloads-stopped', 'Downloads are stopped', `Not running: ${names(stopped)}.`, 'stopped'];
   }
   if (stopped.length) {
@@ -55,12 +55,13 @@ function summary(services) {
  * "Running" does not mean the VPN was verified; verifyInstall answers that.
  */
 function summariseHealth(psEntries, selectedServices = []) {
-  const ids = [...ALWAYS_ON, ...normaliseSelection(selectedServices.filter((id) => !ALWAYS_ON.includes(id)))];
+  const core = selectedServices.includes('seedbox-pull') ? ['seedbox-pull'] : ALWAYS_ON;
+  const ids = [...core, ...normaliseSelection(selectedServices.filter((id) => !core.includes(id) && !ALWAYS_ON.includes(id)))];
   const services = ids.map((id) => {
     const state = serviceState(psEntries.find((e) => e.service === id));
     return { id, plainName: getService(id).plainName, state, ...STATES[state] };
   });
-  const [verdict, headline, detail, state] = summary(services);
+  const [verdict, headline, detail, state] = summary(services, core);
   return { verdict, headline, detail, icon: STATES[state].icon, services };
 }
 

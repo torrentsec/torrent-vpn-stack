@@ -9,7 +9,19 @@ const {
 
 // Order and comments used when writing a new .env.
 const ENV_KEYS = Object.freeze([
+  { key: 'DOWNLOAD_MODE', comment: 'vpn = downloads on this computer. seedbox = downloads on a rented server.' },
+  { key: 'COMPOSE_FILE', comment: 'Seedbox mode only: compose.seedbox.yaml. Empty in VPN mode.' },
   { key: 'COMPOSE_PROFILES', comment: 'Optional services to run, comma-separated.' },
+  { key: 'SEEDBOX_HOST', comment: 'Seedbox mode only. The server, user and completed-downloads folder.' },
+  { key: 'SEEDBOX_PORT' },
+  { key: 'SEEDBOX_USER' },
+  { key: 'SEEDBOX_REMOTE_DIR' },
+  { key: 'SEEDBOX_KEY_FILE', comment: 'SSH key used to copy files home. The matching public key goes on the seedbox.' },
+  { key: 'SEEDBOX_PULL_INTERVAL', comment: 'Seconds between checks for finished files.' },
+  { key: 'SEEDBOX_BW_LIMIT', comment: 'Optional copy speed limit, for example 10M. Empty means no limit.' },
+  { key: 'SEEDBOX_REMOTE_CLEANUP_DAYS', comment: 'Empty means files are never deleted from the seedbox.' },
+  { key: 'SEEDBOX_QBT_URL', comment: 'Note of the seedbox qBittorrent address and user, for wiring the apps. The password is not stored.' },
+  { key: 'SEEDBOX_QBT_USERNAME' },
   { key: 'VPN_PROVIDER', comment: 'VPN provider and connection type. These five settings belong together.' },
   { key: 'VPN_TYPE' },
   { key: 'VPN_PORT_FORWARDING' },
@@ -135,7 +147,19 @@ function generateApiKey() {
 function defaultsForPlatform({ platform = process.platform, uid, gid, timeZone } = {}) {
   const id = (n) => (platform !== 'win32' && Number.isInteger(n) && n > 0 ? String(n) : '1000');
   return {
+    DOWNLOAD_MODE: 'vpn',
+    COMPOSE_FILE: '',
     COMPOSE_PROFILES: '',
+    SEEDBOX_HOST: '',
+    SEEDBOX_PORT: '22',
+    SEEDBOX_USER: '',
+    SEEDBOX_REMOTE_DIR: '',
+    SEEDBOX_KEY_FILE: './config/seedbox-pull/id_ed25519',
+    SEEDBOX_PULL_INTERVAL: '300',
+    SEEDBOX_BW_LIMIT: '',
+    SEEDBOX_REMOTE_CLEANUP_DAYS: '',
+    SEEDBOX_QBT_URL: '',
+    SEEDBOX_QBT_USERNAME: '',
     ...Object.fromEntries(PROVIDER_FIELD_KEYS.map((key) => [key, ''])),
     GSP_GTN_API_KEY: '',
     QBT_WEBUI_PORT: '8080',
@@ -155,6 +179,12 @@ function defaultsForPlatform({ platform = process.platform, uid, gid, timeZone }
 
 const CHOICE_TO_KEY = Object.freeze({
   ...PROVIDER_CHOICES,
+  seedboxHost: 'SEEDBOX_HOST',
+  seedboxPort: 'SEEDBOX_PORT',
+  seedboxUser: 'SEEDBOX_USER',
+  seedboxRemoteDir: 'SEEDBOX_REMOTE_DIR',
+  seedboxQbtUrl: 'SEEDBOX_QBT_URL',
+  seedboxQbtUsername: 'SEEDBOX_QBT_USERNAME',
   apiKey: 'GSP_GTN_API_KEY',
   qbtPort: 'QBT_WEBUI_PORT',
   qbtUsername: 'QBT_USERNAME',
@@ -220,6 +250,12 @@ function buildEnvValues(choices = {}, existing = {}, defaults = defaultsForPlatf
   }
   if (choices.services !== undefined) {
     values.COMPOSE_PROFILES = normaliseSelection(choices.services).join(',');
+  }
+  if (choices.mode !== undefined) {
+    const seedbox = choices.mode === 'seedbox';
+    values.DOWNLOAD_MODE = seedbox ? 'seedbox' : 'vpn';
+    values.COMPOSE_FILE = seedbox ? 'compose.seedbox.yaml' : '';
+    if (!values.SEEDBOX_KEY_FILE) values.SEEDBOX_KEY_FILE = defaults.SEEDBOX_KEY_FILE;
   }
   if (!values.GSP_GTN_API_KEY) values.GSP_GTN_API_KEY = generateApiKey();
   return values;
