@@ -13,6 +13,7 @@ const { summariseHealth } = require('../core/health');
 const install = require('../core/install');
 const { getProvider } = require('../core/providers');
 const { SEEDBOX_PROVIDERS, generateSeedboxKey, parseQbtUrl, validateSeedbox } = require('../core/seedbox');
+const { wireApps } = require('../core/wiring');
 const { createDemoHandlers } = require('./demo');
 const { describeProblem, problem, technicalText } = require('./problems');
 const { assessProtection } = require('./protection');
@@ -296,6 +297,39 @@ function createBackend({
     return found;
   }
 
+  /**
+   * Connect the apps to each other. Never fails the operation around it:
+   * each app reports separately, and the dashboard can run it again.
+   */
+  async function runWiring(found, { seedboxQbtPassword = '' } = {}) {
+    try {
+      const env = parseEnv(await fs.promises.readFile(path.join(found.installDir, '.env'), 'utf8').catch(() => ''));
+      if (seedboxQbtPassword) {
+        env.SEEDBOX_QBT_PASSWORD = seedboxQbtPassword;
+        remember(seedboxQbtPassword);
+      }
+      if (found.mode !== 'seedbox' && !env.QBT_PASSWORD) {
+        // First run: the temporary password from the logs signs in once, so
+        // folders and categories can be set before a permanent one exists.
+        const temporary = await temporaryPassword(found.installDir).catch(() => null);
+        if (temporary) {
+          env.QBT_USERNAME = env.QBT_USERNAME || 'admin';
+          env.QBT_PASSWORD = temporary;
+        }
+      }
+      return await wireApps({
+        mode: found.mode,
+        services: found.services,
+        configDir: found.settings.configDir,
+        env,
+        qbtPort: found.settings.qbtPort,
+        fetchImpl,
+      });
+    } catch (error) {
+      return [{ app: 'qbittorrent', action: 'Connect your apps', status: 'failed', detail: 'Connecting did not finish. Run it again from the dashboard.' }];
+    }
+  }
+
   async function temporaryPassword(dir) {
     const result = await docker.compose(dir, ['logs', '--no-color', '--no-log-prefix', 'qbittorrent']).catch(() => null);
     const password = result?.ok ? install.extractQbtTempPassword(cleanLine(result.stdout)) : null;
@@ -550,12 +584,16 @@ function createBackend({
           throw error;
         }
         const result = await verifyStage(dir, report);
+        report('connect', 'active');
+        const found = await install.readInstall(dir);
+        const wiring = found ? await runWiring(found) : [];
+        report('connect', 'done');
         if (seedboxMode) {
           pendingKey = null;
           pendingSeedboxTest = null;
         }
         return {
-          ...result, mode: choices.mode, installDir: dir, warnings: written.warnings,
+          ...result, wiring, mode: choices.mode, installDir: dir, warnings: written.warnings,
           temporaryPassword: seedboxMode ? null : await temporaryPassword(dir),
           seedbox: seedboxMode ? { ...choices.seedbox, api: parseQbtUrl(choices.seedbox.qbtUrl) } : null,
         };
@@ -639,7 +677,23 @@ function createBackend({
         report('settings', 'done');
         await download(found.installDir, plan.services.length, report);
         await startStage(found.installDir, ['--remove-orphans'], report);
-        return verifyStage(found.installDir, report);
+        const result = await verifyStage(found.installDir, report);
+        report('connect', 'active');
+        const updated = await install.readInstall(found.installDir);
+        const wiring = updated ? await runWiring(updated) : [];
+        report('connect', 'done');
+        return { ...result, wiring };
+      });
+    },
+
+    /** Connect the apps to each other again. Safe to re-run. */
+    async wireApps({ seedboxQbtPassword }) {
+      const found = await requireInstall();
+      return exclusive('wireApps', async (report) => {
+        report('connect', 'active');
+        const wiring = await runWiring(found, { seedboxQbtPassword });
+        report('connect', 'done');
+        return { wiring };
       });
     },
 

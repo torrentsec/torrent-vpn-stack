@@ -9,14 +9,16 @@ const LABELS = Object.freeze({
   download: 'Downloading apps',
   start: 'Starting apps',
   verify: 'Checking everything works',
+  connect: 'Connecting your apps',
   stop: 'Stopping apps',
   remove: 'Removing files',
 });
 
 const ORDER = {
-  install: ['check', 'files', 'folders', 'download', 'start', 'verify'],
+  install: ['check', 'files', 'folders', 'download', 'start', 'verify', 'connect'],
   update: ['backup', 'download', 'start', 'verify'],
-  changeServices: ['settings', 'download', 'start', 'verify'],
+  changeServices: ['settings', 'download', 'start', 'verify', 'connect'],
+  wireApps: ['connect'],
   changeVpn: ['settings', 'start', 'verify'],
   changePort: ['settings', 'start', 'verify'],
   changeProvider: ['backup', 'settings', 'start', 'verify'],

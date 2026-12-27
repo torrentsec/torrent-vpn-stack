@@ -147,6 +147,12 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
     if (mode !== 'new' && request.provider !== vpn.provider) throw problem('INVALID_REQUEST', 'These details are for a different VPN provider from the one in use.');
   }
 
+  const demoWiring = () => [
+    { app: 'qbittorrent', action: 'Download folders and categories', status: 'done', detail: 'Sample: downloads save to the right folders.' },
+    { app: 'sonarr', action: 'Torrent downloads', status: 'done', detail: 'Sample: connected to qBittorrent.' },
+    { app: 'prowlarr', action: 'Choose search sources', status: 'manual', detail: 'Sample: add the indexers you use in Prowlarr.' },
+  ];
+
   const handlers = {
     async getState() {
       return { install: installed ? summary() : null };
@@ -219,7 +225,7 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
           stopped.clear();
           installed = true;
           return {
-            ...(await verified()), mode, installDir, warnings: [], temporaryPassword: null,
+            ...(await verified()), wiring: demoWiring(), mode, installDir, warnings: [], temporaryPassword: null,
             seedbox: { ...seedbox, api: parseQbtUrl(seedbox.qbtUrl) },
           };
         });
@@ -230,7 +236,7 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
         mode = 'vpn';
         applyVpn(request);
         installed = true;
-        return { ...(await verified()), mode, installDir, warnings: [], temporaryPassword: DEMO_PASSWORD };
+        return { ...(await verified()), wiring: demoWiring(), mode, installDir, warnings: [], temporaryPassword: DEMO_PASSWORD };
       });
     },
 
@@ -340,6 +346,8 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
     async openDocker() {
       return { opened: false };
     },
+
+    wireApps: () => play('wireApps', async () => ({ wiring: demoWiring() })),
 
     async backup() {
       await wait();

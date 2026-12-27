@@ -194,6 +194,10 @@ const VALIDATORS = Object.freeze({
   },
   openDocker: nothing,
   backup: nothing,
+  wireApps(v) {
+    shape(v, ['seedboxQbtPassword']);
+    return { seedboxQbtPassword: text(v.seedboxQbtPassword ?? '', { field: 'seedboxQbtPassword', max: 200 }) };
+  },
   uninstall(v) {
     shape(v, ['keepData', 'confirm']);
     if (v.confirm !== UNINSTALL_TOKEN) throw invalid('Tick the confirmation box first.', 'confirm');

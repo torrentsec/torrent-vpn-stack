@@ -104,6 +104,7 @@
     location: renderLocation,
     review: renderReview,
     dashboard: () => refreshDashboard(),
+    wiring: renderWiring,
     vpn: renderVpn,
     port: renderPort,
     login: renderLogin,
@@ -964,7 +965,34 @@
     show('done');
   }
 
-  function renderDone({ verification, protection, portAdvice, temporaryPassword, warnings = [], mode, seedbox }) {
+  const wiringRows = (wiring = []) => wiring.map((row) => statusRow({
+    status: { done: 'passed', already: 'passed', failed: 'failed', manual: 'note' }[row.status] ?? 'note',
+    label: `${service(row.app)?.plainName ?? row.app}: ${row.action}`,
+    detail: row.detail,
+    text: { done: 'Done', already: 'Already set', failed: 'Did not finish', manual: 'Your turn' }[row.status] ?? row.status,
+  }));
+
+  async function renderWiring() {
+    const settings = await ensureSettings();
+    $('wiring-seedbox-password').hidden = (dashboard?.mode ?? state.install?.mode) !== 'seedbox';
+    $('wiring-message').replaceChildren();
+  }
+
+  async function startWiring() {
+    const button = $('start-wiring');
+    setBusy(button, true, 'Connecting…');
+    const result = await ask('wireApps', { seedboxQbtPassword: $('wiring-qbt-password').value });
+    $('wiring-qbt-password').value = '';
+    setBusy(button, false);
+    if (!result.ok) {
+      $('wiring-message').replaceChildren(problemBox(result.error, { fixLabel: 'Try again', onFix: startWiring, primary: false }));
+      return;
+    }
+    $('wiring-rows').replaceChildren(...wiringRows(result.data.wiring));
+    $('wiring-message').replaceChildren(notice('ok', `${state.demo ? 'Demo: ' : ''}Connecting finished. Anything marked “Your turn” needs you; the rest is done.`));
+  }
+
+  function renderDone({ verification, protection, portAdvice, temporaryPassword, warnings = [], mode, seedbox, wiring = [] }) {
     const notRunning = verification.verdict === 'not-running';
     if (state.demo) {
       $('done-title').textContent = 'Demo finished — nothing was installed';
@@ -984,6 +1012,8 @@
     }
     $('done-warnings').replaceChildren(...warnings.map((w) => notice('warn', w)));
     $('done-checks').replaceChildren(...checkRows(verification));
+    $('done-wiring').hidden = !wiring.length;
+    $('done-wiring-rows').replaceChildren(...wiringRows(wiring));
     $('done-next').hidden = state.demo || settled(protection);
     $('done-next-list').replaceChildren(...protection.nextSteps.map((s) => h('li', {}, s)));
     $('todo-qbittorrent').hidden = mode === 'seedbox';
@@ -1487,6 +1517,7 @@
       button.addEventListener('click', () => act(button.dataset.serviceAction, 'all'));
     }
     click('dash-backup', backUp);
+    click('start-wiring', startWiring);
     click('start-update', () => startUpdate());
     $('vpn-form').addEventListener('submit', submitVpn);
     $('port-form').addEventListener('submit', submitPort);

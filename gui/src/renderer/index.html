@@ -417,6 +417,10 @@
         <div id="done-warnings"></div>
         <h2>What was checked</h2>
         <ul class="status-list" id="done-checks" aria-label="Checks"></ul>
+        <div id="done-wiring" hidden>
+          <h2>Connecting your apps</h2>
+          <ul class="status-list" id="done-wiring-rows" aria-label="Connecting your apps"></ul>
+        </div>
         <div id="done-next" hidden>
           <h2>What to try</h2>
           <ul class="plain-list" id="done-next-list"></ul>
@@ -509,6 +513,7 @@
         <h2>Look after your setup</h2>
         <ul class="tasks">
           <li><button type="button" class="button" data-go="change-services">Change your apps</button><span>Add or remove apps.</span></li>
+          <li><button type="button" class="button" data-go="wiring">Connect my apps</button><span>Link downloads, search and libraries together. Safe to run again.</span></li>
           <li id="task-port" hidden><button type="button" class="button" data-go="port">Update forwarded port</button><span>Enter a new port from your VPN provider.</span></li>
           <li id="task-seedbox" hidden><button type="button" class="button" data-go="seedbox-change">Change seedbox details</button><span>Address, folder, key or qBittorrent address.</span></li>
           <li id="task-vpn-details"><button type="button" class="button" data-go="vpn">Change VPN details</button><span>Use a new key or password, or connect somewhere else.</span></li>
@@ -519,6 +524,24 @@
           <li><button type="button" class="button" data-go="logs">View activity log</button><span>See problems in plain words first.</span></li>
           <li><button type="button" class="button button-danger-outline" data-go="uninstall">Uninstall</button><span>Remove the apps. You choose what happens to your files.</span></li>
         </ul>
+      </section>
+
+      <section data-view="wiring" hidden>
+        <h1 tabindex="-1">Connect my apps</h1>
+        <p class="lead">This links your apps together: download folders, download clients, library folders and shared search sources. Anything already connected is left as it is, so it is safe to run again.</p>
+        <div id="wiring-seedbox-password" hidden>
+          <div class="field">
+            <label for="wiring-qbt-password">Seedbox qBittorrent password</label>
+            <p class="hint" id="wiring-qbt-password-hint">Used once to connect the apps, then forgotten. It is never stored. Leave it empty to skip the seedbox categories.</p>
+            <input type="password" id="wiring-qbt-password" autocomplete="off" aria-describedby="wiring-qbt-password-hint">
+          </div>
+        </div>
+        <div id="wiring-message" role="status"></div>
+        <ul class="status-list" id="wiring-rows" aria-label="Connecting your apps"></ul>
+        <div class="actions">
+          <button type="button" class="button button-primary" id="start-wiring">Connect my apps</button>
+          <button type="button" class="button button-quiet" data-go="dashboard">Back to dashboard</button>
+        </div>
       </section>
 
       <section data-view="update" hidden>

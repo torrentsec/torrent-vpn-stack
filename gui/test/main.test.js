@@ -149,7 +149,7 @@ test('install writes settings, starts the apps and reports each stage', async (t
   assert.equal(s.env().DATA_DIR, './data');
   assert.deepEqual(s.docker.commands().slice(0, 2), ['pull', 'up -d --remove-orphans']);
   const progress = s.events.filter(([c]) => c === 'install:progress').map(([, e]) => e);
-  assert.deepEqual(progress.filter((e) => e.status === 'done').map((e) => e.stage), ['check', 'files', 'folders', 'download', 'start', 'verify']);
+  assert.deepEqual(progress.filter((e) => e.status === 'done').map((e) => e.stage), ['check', 'files', 'folders', 'download', 'start', 'verify', 'connect']);
   assert.ok(progress.some((e) => e.stage === 'download' && e.percent === 100));
   assert.ok(!JSON.stringify(s.events).includes(s.key));
 
