@@ -39,6 +39,13 @@ jobs:
           docker compose --profile all config --format json > all.json
           jq -e '.services | has("jellyfin") and (has("plex") | not)' all.json
 
+      - name: SABnzbd, Recyclarr and Autoheal are opt-in and not part of "all"
+        run: |
+          docker compose --profile sabnzbd --profile recyclarr --profile autoheal config --format json > extra.json
+          jq -e '.services | has("sabnzbd") and has("recyclarr") and has("autoheal")' extra.json
+          jq -e '.services.sabnzbd.ports[0].published == "8085" and .services.sabnzbd.ports[0].target == 8080' extra.json
+          jq -e '.services | has("sabnzbd") or has("recyclarr") or has("autoheal") | not' all.json
+
       # Compose requires only GSP_GTN_API_KEY. It does not check VPN credentials,
       # because which ones are needed depends on the provider.
       - name: A missing GSP_GTN_API_KEY is rejected
@@ -183,6 +190,13 @@ jobs:
             and any(.volumes[]; .target == "/data/media" and .read_only)' plex.json
           docker compose --profile all config --format json > all.json
           jq -e '.services | has("jellyfin") and (has("plex") | not)' all.json
+
+      - name: SABnzbd, Recyclarr and Autoheal are opt-in and not part of "all"
+        run: |
+          docker compose --profile sabnzbd --profile recyclarr --profile autoheal config --format json > extra.json
+          jq -e '.services | has("sabnzbd") and has("recyclarr") and has("autoheal")' extra.json
+          jq -e '.services.sabnzbd.ports[0].published == "8085" and .services.sabnzbd.ports[0].target == 8080' extra.json
+          jq -e '.services | has("sabnzbd") or has("recyclarr") or has("autoheal") | not' all.json
 
       - name: Remote cleanup is off by default
         run: |

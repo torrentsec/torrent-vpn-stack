@@ -230,7 +230,7 @@ test('no provider is chosen in advance and the no-port warning has a tick box', 
 
 test('the app chooser is even-handed about media players and says what presets include', () => {
   const text = words(views.get('services'));
-  assert.match(text, /play your library with Jellyfin\. To use Plex, both or neither, pick “Choose myself”/);
+  assert.match(text, /play your library with Jellyfin. To use Plex, both or neither — or to add Usenet downloads or quality profiles — pick “Choose myself”/);
   assert.match(text, /Pick either, both or neither/);
   assert.ok(PRESETS.everything.includes('jellyfin') && !PRESETS.everything.includes('plex'));
   assert.match(read('app.js'), /s\.tradeoff \? h\('span', \{ class: 'card-text' \}, s\.tradeoff\)/);

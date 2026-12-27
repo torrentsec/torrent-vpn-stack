@@ -1,0 +1,27 @@
+# SABnzbd: downloads from Usenet. Toggle: add "sabnzbd" to COMPOSE_PROFILES
+# in .env. Deliberately not part of "all": it does nothing without a paid
+# Usenet provider account and an indexer, so turning it on should be a choice.
+#
+# SABnzbd does not go through the VPN. Usenet traffic is SSL-encrypted between
+# SABnzbd and your provider, so only torrent traffic needs the tunnel.
+services:
+  sabnzbd:
+    extends: { file: services/_base.yaml, service: lsio }
+    image: lscr.io/linuxserver/sabnzbd:latest
+    container_name: sabnzbd
+    profiles: [sabnzbd]
+    ports:
+      # 8080 inside the container; 8085 on the host because qBittorrent
+      # already uses 8080 there. Other containers use sabnzbd:8080.
+      - ${BIND_ADDRESS:-127.0.0.1}:8085:8080
+    volumes:
+      - ${CONFIG_DIR:-./config}/sabnzbd:/config
+      # Whole data tree: one mount so imports are instant hardlinks, not
+      # copies. Set the tv/movies/music categories to /data/torrents/tv etc.
+      # (the desktop app's wiring does this for you).
+      - ${DATA_DIR:-./data}:/data
+    healthcheck:
+      test: [CMD, curl, -fsS, -o, /dev/null, http://localhost:8080/]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s

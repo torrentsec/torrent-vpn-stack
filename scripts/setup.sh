@@ -30,7 +30,7 @@ pgid="$(env_get PGID)"; pgid="${pgid:-1000}"
 # Layout recommended by the TRaSH guides: torrents and media side by side
 # under one root, so the *arr apps can hardlink instead of copying.
 dirs=(
-  "$config_dir"/{qbittorrent,prowlarr,sonarr,radarr,lidarr,bazarr,jellyfin,plex,seerr,seedbox-pull}
+  "$config_dir"/{qbittorrent,prowlarr,sonarr,radarr,lidarr,bazarr,jellyfin,plex,seerr,sabnzbd,recyclarr,seedbox-pull}
   "$data_dir"/torrents/{incomplete,tv,movies,music}
   "$data_dir"/media/{tv,movies,music}
 )
@@ -39,6 +39,12 @@ if [[ "$download_mode" == seedbox ]]; then
   dirs+=("$config_dir/seedbox-pull")
 fi
 mkdir -p "${dirs[@]}"
+
+# Recyclarr starter config: copy the template once, never overwrite edits.
+if [[ ! -f "$config_dir/recyclarr/recyclarr.yml" && -f config-templates/recyclarr.yml ]]; then
+  cp config-templates/recyclarr.yml "$config_dir/recyclarr/recyclarr.yml"
+  echo "Created $config_dir/recyclarr/recyclarr.yml from the template (add your API keys before enabling recyclarr)"
+fi
 
 # Docker would create missing folders as root; hand them to PUID:PGID.
 if [[ "$(stat -c '%u:%g' "$data_dir" 2>/dev/null || stat -f '%u:%g' "$data_dir")" != "$puid:$pgid" ]]; then

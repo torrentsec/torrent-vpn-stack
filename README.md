@@ -48,7 +48,7 @@ A modular Docker Compose stack with a desktop app to install and look after it:
   qBittorrent automatically. In seedbox mode, the always-on app here is the
   service that copies finished files home.
 - **Optional:** Prowlarr, FlareSolverr, Sonarr, Radarr, Lidarr, Bazarr,
-  Jellyfin, Plex, Seerr and Watchtower.
+  Jellyfin, Plex, Seerr, SABnzbd (Usenet), Recyclarr, Autoheal and Watchtower.
 - **Two ways to set it up:** the [desktop app](#desktop-app-guided-setup),
   which guides you step by step without a terminal, or the
   [terminal quick start](#quick-start-terminal) below, editing `.env` yourself.
@@ -374,11 +374,12 @@ List the ones you want, comma-separated, in `.env`:
 COMPOSE_PROFILES=prowlarr,flaresolverr,sonarr,radarr,jellyfin,seerr
 ```
 
-`COMPOSE_PROFILES=all` turns on everything except Plex and Watchtower. Plex is
-left out because `all` already includes Jellyfin, and few people want two media
-servers. To run both, use `all,plex`. To use Plex instead, list the services you
-want by name. After changing the list, run
-`docker compose up -d --remove-orphans`.
+`COMPOSE_PROFILES=all` turns on everything except Plex, SABnzbd, Recyclarr,
+Autoheal and Watchtower. Each of those is opt-in for a reason: `all` already
+includes Jellyfin and few people want two media servers (use `all,plex` for
+both); SABnzbd does nothing without a paid Usenet provider; Recyclarr
+overwrites quality profiles; Autoheal and Watchtower mount the Docker socket.
+After changing the list, run `docker compose up -d --remove-orphans`.
 
 | Profile        | What it does                                       | Web UI |
 |----------------|----------------------------------------------------|--------|
@@ -392,7 +393,23 @@ want by name. After changing the list, run
 | `jellyfin`     | Media server. See [Jellyfin or Plex](#jellyfin-or-plex). | `:8096` |
 | `plex`         | Media server. Not part of `all`.                   | `:32400/web` |
 | `seerr`        | Request portal that sends requests to Sonarr and Radarr | `:5055` |
+| `sabnzbd`      | Usenet downloads. Not part of `all`; needs a paid Usenet provider and an indexer. Does not use the VPN (Usenet is SSL-encrypted to the provider). | `:8085` |
+| `recyclarr`    | Syncs TRaSH Guides quality profiles into Sonarr/Radarr, **overwriting** those profiles. Not part of `all`. | none |
+| `autoheal`     | Restarts containers whose healthcheck fails. Mounts the Docker socket, so it is opt-in only. | none |
 | `watchtower`   | Nightly automatic image updates. Mounts the Docker socket, so it is opt-in only. | none |
+
+**Usenet (SABnzbd).** An alternative to torrents: downloads come from a paid
+Usenet provider over SSL, so SABnzbd does not go through the VPN. You also need
+an indexer (Prowlarr can feed it). This project does not recommend providers.
+Set its `tv`/`movies`/`music` categories to `/data/torrents/tv` and so on, so
+imports hardlink like torrent downloads; the desktop app's wiring does this.
+
+**Quality profiles (Recyclarr).** Syncs the TRaSH Guides profiles into Sonarr
+and Radarr on a schedule, so automation grabs sensible releases. It
+**overwrites** the profiles it manages: edits you make to them in Sonarr/Radarr
+will be undone. `scripts/setup.sh` and the desktop app create
+`config/recyclarr/recyclarr.yml` from `config-templates/recyclarr.yml`; add your
+API keys there before enabling it.
 
 Readarr isn't included because the project has been retired.
 
@@ -480,6 +497,7 @@ qBittorrent, which you reach through **`gluetun`**. In seedbox mode, see
 | In                  | Add                                    | Address |
 |---------------------|----------------------------------------|---------|
 | Sonarr/Radarr/Lidarr | Download client → qBittorrent         | Host `gluetun`, port `8080`, category `tv` / `movies` / `music` |
+| Sonarr/Radarr/Lidarr | Download client → SABnzbd (if enabled) | Host `sabnzbd`, port `8080`, category `tv` / `movies` / `music` |
 | Sonarr/Radarr/Lidarr | Root folder                           | `/data/media/tv`, `/data/media/movies`, `/data/media/music` |
 | Prowlarr            | Settings → Apps → Sonarr, Radarr, …    | `http://sonarr:8989`, `http://radarr:7878`, … (Prowlarr server: `http://prowlarr:9696`) |
 | Prowlarr            | Settings → Indexers → FlareSolverr     | `http://flaresolverr:8191`, then tag the indexers that need it |

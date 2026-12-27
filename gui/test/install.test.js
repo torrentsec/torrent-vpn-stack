@@ -282,7 +282,7 @@ test('backupConfig copies settings and does not follow links', async (t) => {
   const options = { installDir, destDir: path.join(root, 'backups'), now: new Date('2026-01-02T03:04:05Z') };
   const result = await install.backupConfig(options);
   assert.equal(path.basename(result.path), 'stack-setup-backup-20260102-030405');
-  assert.equal(result.fileCount, 2);
+  assert.equal(result.fileCount, 3); // .env, the sonarr db, recyclarr.yml
   assert.equal(result.complete, true);
   assert.equal(read(result.path, 'config/sonarr/app.db'), 'db');
   assert.equal(read(result.path, '.env'), read(installDir, '.env'));

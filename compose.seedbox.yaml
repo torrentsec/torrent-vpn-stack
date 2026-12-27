@@ -8,8 +8,8 @@
 # complete on its own and leaves out gluetun and qbittorrent on purpose.
 #
 # seedbox-pull always runs; every other service is off until you name it (or
-# `all`) in COMPOSE_PROFILES in your .env file. `all` leaves out plex and
-# watchtower.
+# `all`) in COMPOSE_PROFILES in your .env file. `all` leaves out plex, sabnzbd,
+# recyclarr, autoheal and watchtower.
 
 include:
   # Core: always on
@@ -26,5 +26,9 @@ include:
   - { path: services/jellyfin.yaml, project_directory: . }
   - { path: services/plex.yaml, project_directory: . }
   - { path: services/seerr.yaml, project_directory: . }
+  # Usenet and quality profiles
+  - { path: services/sabnzbd.yaml, project_directory: . }
+  - { path: services/recyclarr.yaml, project_directory: . }
   # Maintenance
   - { path: services/watchtower.yaml, project_directory: . }
+  - { path: services/autoheal.yaml, project_directory: . }

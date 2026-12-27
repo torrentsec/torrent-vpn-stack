@@ -1,0 +1,25 @@
+# Recyclarr starter config: TRaSH Guides quality profiles for Sonarr/Radarr.
+#
+# Recyclarr OVERWRITES the quality profiles named here on every sync. Edits
+# you make to those profiles in Sonarr/Radarr will be undone. Only enable the
+# recyclarr profile if you want that.
+#
+# Fill in the API keys (Sonarr/Radarr: Settings -> General -> API Key), or let
+# the desktop app's wiring fill them in. Delete a whole section if you do not
+# run that app. Template names are Recyclarr v8 names; if a sync fails with
+# "Unable to find include template", regenerate this file's includes with
+# `recyclarr config create` inside the container and compare.
+
+sonarr:
+  tv:
+    base_url: http://sonarr:8989
+    api_key: PUT-YOUR-SONARR-API-KEY-HERE
+    include:
+      - template: sonarr-remux-web-1080p
+
+radarr:
+  movies:
+    base_url: http://radarr:7878
+    api_key: PUT-YOUR-RADARR-API-KEY-HERE
+    include:
+      - template: radarr-remux-web-1080p

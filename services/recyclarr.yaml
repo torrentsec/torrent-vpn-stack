@@ -1,0 +1,22 @@
+# Recyclarr: syncs TRaSH Guides quality profiles and custom formats into
+# Sonarr and Radarr, so automation grabs sensible releases instead of whatever
+# the defaults pick. Toggle: add "recyclarr" to COMPOSE_PROFILES in .env.
+# Deliberately not part of "all": it OVERWRITES quality profiles in Sonarr and
+# Radarr on its schedule. Only turn it on if you want that.
+#
+# It reads config/recyclarr/recyclarr.yml. scripts/setup.sh and the desktop
+# app create that file from config-templates/recyclarr.yml if it is missing;
+# fill in your Sonarr/Radarr API keys there. No web UI, so no ports and no
+# healthcheck: it runs on a schedule inside the container and logs each sync.
+services:
+  recyclarr:
+    extends: { file: services/_base.yaml, service: base }
+    image: ghcr.io/recyclarr/recyclarr:latest
+    container_name: recyclarr
+    profiles: [recyclarr]
+    environment:
+      # Recyclarr runs as this user so its config stays editable.
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+    volumes:
+      - ${CONFIG_DIR:-./config}/recyclarr:/config

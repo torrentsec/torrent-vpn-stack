@@ -296,7 +296,7 @@
               <span class="card-text">Pick each app from a list.</span>
             </label>
           </fieldset>
-          <p class="hint">“Downloads + TV &amp; films” and “Everything” play your library with Jellyfin. To use Plex, both or neither, pick “Choose myself”.</p>
+          <p class="hint">“Downloads + TV &amp; films” and “Everything” play your library with Jellyfin. To use Plex, both or neither — or to add Usenet downloads or quality profiles — pick “Choose myself”.</p>
           <div id="custom-services" hidden>
             <fieldset class="cards">
               <legend>Apps to add</legend>
@@ -304,14 +304,19 @@
               <div class="card-grid" id="service-cards"></div>
             </fieldset>
             <fieldset class="cards">
-              <legend>Automatic updates</legend>
+              <legend>Automatic updates and restarts</legend>
               <label class="card" for="service-watchtower">
-                <input type="checkbox" id="service-watchtower" name="service" value="watchtower" aria-describedby="watchtower-risk">
+                <input type="checkbox" id="service-watchtower" name="service" value="watchtower" aria-describedby="docker-socket-risk">
                 <span class="card-title">Update my apps every night</span>
                 <span class="card-text">Watchtower · No web page</span>
               </label>
-              <div class="notice notice-warn" id="watchtower-risk">
-                <p><strong>Risk: this gives one app full control of Docker.</strong> It needs access to the Docker socket, which is as powerful as an administrator account on this computer. Leave it off unless you accept that.</p>
+              <label class="card" for="service-autoheal">
+                <input type="checkbox" id="service-autoheal" name="service" value="autoheal" aria-describedby="docker-socket-risk">
+                <span class="card-title">Restart apps that stop responding</span>
+                <span class="card-text">Autoheal · No web page</span>
+              </label>
+              <div class="notice notice-warn" id="docker-socket-risk">
+                <p><strong>Risk: this gives an app full control of Docker.</strong> It needs access to the Docker socket, which is as powerful as an administrator account on this computer. Leave these off unless you accept that.</p>
               </div>
             </fieldset>
           </div>

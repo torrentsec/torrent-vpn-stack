@@ -774,7 +774,7 @@
         },
       }, 'Change', h('span', { class: 'visually-hidden' }, ` ${name}`))))));
     const warnings = choices.mode === 'seedbox' ? [] : choices.vpn.warnings.map((w) => notice('warn', w));
-    if (choices.services.some((id) => service(id).dockerSocketWarning)) warnings.push(notice('warn', 'Nightly updates are on. That app will have full control of Docker on this computer.'));
+    if (choices.services.some((id) => service(id).dockerSocketWarning)) warnings.push(notice('warn', 'Automatic updates or restarts are on. That app will have full control of Docker on this computer.'));
     if (choices.allowNetwork) warnings.push(notice('warn', 'Anyone on your network will be able to open these apps. Set a password in each one.'));
     $('review-warnings').replaceChildren(...warnings);
     $('review-lead').textContent = state.demo ? 'This is the demo, so nothing will be installed.' : 'Nothing is installed until you choose Install.';

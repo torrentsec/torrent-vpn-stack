@@ -15,6 +15,9 @@ services:
       # Only containers carrying this label are touched by the optional
       # watchtower module.
       com.centurylinklabs.watchtower.enable: "true"
+      # Only containers carrying this label are touched by the optional
+      # autoheal module.
+      autoheal: "true"
   # LinuxServer.io images: run as your user so files stay editable.
   lsio:
     extends: base

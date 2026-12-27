@@ -114,6 +114,33 @@ const SERVICES = Object.freeze([
     optional: true,
   },
   {
+    id: 'sabnzbd',
+    appName: 'SABnzbd',
+    plainName: 'Usenet downloads',
+    outcome: 'Downloads from Usenet instead of torrents.',
+    tradeoff: 'Needs a paid Usenet provider and an indexer. Usenet is encrypted to the provider, so it does not use the VPN.',
+    port: 8085,
+    optional: true,
+  },
+  {
+    id: 'recyclarr',
+    appName: 'Recyclarr',
+    plainName: 'Recommended quality',
+    outcome: 'Keeps TV and film quality settings at the recommended levels.',
+    tradeoff: 'Overwrites the quality profiles it manages in Sonarr and Radarr. Edits you make to them will be undone.',
+    port: null,
+    optional: true,
+  },
+  {
+    id: 'autoheal',
+    appName: 'Autoheal',
+    plainName: 'Automatic restarts',
+    outcome: 'Restarts an app automatically if it stops responding.',
+    port: null,
+    optional: true,
+    dockerSocketWarning: true,
+  },
+  {
     id: 'watchtower',
     appName: 'Watchtower',
     plainName: 'Automatic updates',
@@ -136,9 +163,11 @@ const ALWAYS_ON = Object.freeze(['qbittorrent', 'gluetun']);
 const SEEDBOX_ALWAYS_ON = Object.freeze(['seedbox-pull']);
 const alwaysOnFor = (mode) => (mode === 'seedbox' ? SEEDBOX_ALWAYS_ON : ALWAYS_ON);
 const OPTIONAL = Object.freeze(SERVICES.filter((s) => s.optional).map((s) => s.id));
-// Same meaning as the "all" profile in the compose files: never watchtower, and
-// not plex, because jellyfin already does that job.
-const ALL_PROFILE = Object.freeze(OPTIONAL.filter((id) => !['plex', 'watchtower'].includes(id)));
+// Same meaning as the "all" profile in the compose files: never the
+// Docker-socket apps, not plex (jellyfin already does that job), not sabnzbd
+// (useless without a paid Usenet provider) and not recyclarr (it overwrites
+// quality profiles).
+const ALL_PROFILE = Object.freeze(OPTIONAL.filter((id) => !['plex', 'sabnzbd', 'recyclarr', 'autoheal', 'watchtower'].includes(id)));
 
 const PRESETS = Object.freeze({
   'just-downloads': Object.freeze([]),

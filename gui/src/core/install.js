@@ -16,7 +16,7 @@ const { parseComposePs } = require('./docker');
 const { parsePullStatus, validateSeedbox } = require('./seedbox');
 
 // Same layout as scripts/setup.sh.
-const CONFIG_FOLDERS = Object.freeze(['qbittorrent', 'prowlarr', 'sonarr', 'radarr', 'lidarr', 'bazarr', 'jellyfin', 'plex', 'seerr', 'seedbox-pull']);
+const CONFIG_FOLDERS = Object.freeze(['qbittorrent', 'prowlarr', 'sonarr', 'radarr', 'lidarr', 'bazarr', 'jellyfin', 'plex', 'seerr', 'sabnzbd', 'recyclarr', 'seedbox-pull']);
 const DATA_FOLDERS = Object.freeze([
   'torrents/incomplete', 'torrents/tv', 'torrents/movies', 'torrents/music',
   'media/tv', 'media/movies', 'media/music',
@@ -98,7 +98,13 @@ function planInstall(choices = {}) {
     }
   }
   if (selected.some((id) => getService(id).dockerSocketWarning)) {
-    warnings.push('Automatic updates can control everything Docker runs on this computer. Only turn them on if you accept that.');
+    warnings.push('Automatic updates and automatic restarts can control everything Docker runs on this computer. Only turn them on if you accept that.');
+  }
+  if (selected.includes('recyclarr')) {
+    warnings.push('Quality profiles will be overwritten in Sonarr and Radarr. Edits you make to them will be undone.');
+  }
+  if (selected.includes('sabnzbd')) {
+    warnings.push('Usenet downloads need a paid Usenet provider and an indexer. They do not go through the VPN.');
   }
   if (choices.bindAddress && choices.bindAddress !== '127.0.0.1') {
     warnings.push('Other devices on your network will be able to open these apps. Set a password in each one.');
@@ -192,6 +198,16 @@ async function writeInstall({
     ...DATA_FOLDERS.map((f) => path.join(dataDir, f)),
   ];
   for (const folder of folders) await fsImpl.mkdir(folder, { recursive: true });
+
+  // Recyclarr starter config: copy the template once, never overwrite edits
+  // (the wiring step fills in API keys).
+  const recyclarrConfig = path.join(configDir, 'recyclarr', 'recyclarr.yml');
+  if (!(await lstat(recyclarrConfig, fsImpl))) {
+    const templateText = await unlessMissing(
+      fsImpl.readFile(path.join(templateDir, 'config-templates', 'recyclarr.yml'), 'utf8'), null,
+    );
+    if (templateText !== null) await fsImpl.writeFile(recyclarrConfig, templateText);
+  }
 
   if (mode === 'seedbox') {
     const stateDir = path.join(configDir, 'seedbox-pull');

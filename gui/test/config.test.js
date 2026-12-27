@@ -25,9 +25,9 @@ test('catalogue matches the compose files', () => {
   }
 });
 
-test('core services are always on and only watchtower warns about Docker access', () => {
+test('core services are always on and only socket apps warn about Docker access', () => {
   assert.deepEqual(config.ALWAYS_ON, ['qbittorrent', 'gluetun']);
-  assert.deepEqual(config.SERVICES.filter((s) => s.dockerSocketWarning).map((s) => s.id), ['watchtower']);
+  assert.deepEqual(config.SERVICES.filter((s) => s.dockerSocketWarning).map((s) => s.id), ['autoheal', 'watchtower']);
 });
 
 test('presets', () => {
@@ -35,7 +35,7 @@ test('presets', () => {
   assert.deepEqual(config.getPreset('tv-and-films'), ['prowlarr', 'flaresolverr', 'sonarr', 'radarr', 'bazarr', 'jellyfin']);
   const everything = config.getPreset('everything');
   assert.ok(!everything.includes('watchtower'));
-  assert.deepEqual(config.OPTIONAL.filter((id) => !everything.includes(id)), ['plex', 'watchtower']);
+  assert.deepEqual(config.OPTIONAL.filter((id) => !everything.includes(id)), ['plex', 'sabnzbd', 'recyclarr', 'autoheal', 'watchtower']);
   assert.throws(() => config.getPreset('constructor'));
 });
 
@@ -86,4 +86,21 @@ test('Plex starts without special hardware and cannot change the library', () =>
   assert.doesNotMatch(yaml, /devices|\/dev\/dri/);
   assert.match(yaml, /\/media:\/data\/media:ro$/m);
   assert.match(yaml, /BIND_ADDRESS:-127\.0\.0\.1\}:32400:32400$/m);
+});
+
+test('SABnzbd, Recyclarr and Autoheal are opt-in with plain warnings', () => {
+  const everything = config.getPreset('everything');
+  for (const id of ['sabnzbd', 'recyclarr', 'autoheal']) assert.ok(!everything.includes(id), id);
+  assert.equal(config.getService('sabnzbd').port, 8085);
+  assert.match(config.getService('sabnzbd').tradeoff, /paid Usenet provider/);
+  assert.match(config.getService('sabnzbd').tradeoff, /does not use the VPN/);
+  assert.match(config.getService('recyclarr').tradeoff, /Overwrites/);
+  assert.equal(config.getService('autoheal').dockerSocketWarning, true);
+  const sab = fs.readFileSync(path.join(REPO_ROOT, 'services/sabnzbd.yaml'), 'utf8');
+  assert.match(sab, /BIND_ADDRESS:-127\.0\.0\.1\}:8085:8080$/m);
+  assert.doesNotMatch(sab, /network_mode/); // Usenet does not go through the VPN
+  const autoheal = fs.readFileSync(path.join(REPO_ROOT, 'services/autoheal.yaml'), 'utf8');
+  assert.match(autoheal, /root-equivalent/);
+  const base = fs.readFileSync(path.join(REPO_ROOT, 'services/_base.yaml'), 'utf8');
+  assert.match(base, /autoheal: "true"/);
 });

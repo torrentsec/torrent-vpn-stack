@@ -2,7 +2,8 @@
 #
 # Each service lives in its own file under services/. gluetun and qbittorrent
 # always run; every other service is off until you name it (or `all`) in
-# COMPOSE_PROFILES in your .env file. `all` leaves out plex and watchtower.
+# COMPOSE_PROFILES in your .env file. `all` leaves out plex, sabnzbd, recyclarr, autoheal
+# and watchtower.
 #
 # project_directory: . makes relative paths inside every module resolve from
 # this folder, so ./config and ./data mean the same thing everywhere.
@@ -23,5 +24,9 @@ include:
   - { path: services/jellyfin.yaml, project_directory: . }
   - { path: services/plex.yaml, project_directory: . }
   - { path: services/seerr.yaml, project_directory: . }
+  # Usenet and quality profiles
+  - { path: services/sabnzbd.yaml, project_directory: . }
+  - { path: services/recyclarr.yaml, project_directory: . }
   # Maintenance
   - { path: services/watchtower.yaml, project_directory: . }
+  - { path: services/autoheal.yaml, project_directory: . }

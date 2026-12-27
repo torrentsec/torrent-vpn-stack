@@ -1,0 +1,20 @@
+# Autoheal: restarts containers whose healthcheck reports unhealthy, so a
+# wedged app recovers without you. Toggle: add "autoheal" to COMPOSE_PROFILES
+# in .env. Deliberately not part of "all".
+#
+# It needs the Docker socket, which is root-equivalent on the host: only turn
+# it on if you accept that (the same trade-off as Watchtower). It only touches
+# containers carrying the autoheal label, which services/_base.yaml puts on
+# every service in this stack.
+services:
+  autoheal:
+    extends: { file: services/_base.yaml, service: base }
+    image: willfarrell/autoheal:latest
+    container_name: autoheal
+    profiles: [autoheal]
+    environment:
+      AUTOHEAL_CONTAINER_LABEL: autoheal
+      AUTOHEAL_INTERVAL: "30"
+      AUTOHEAL_START_PERIOD: "120"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
