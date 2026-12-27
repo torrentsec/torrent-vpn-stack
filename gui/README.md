@@ -64,8 +64,10 @@ to open them. Only go past a warning if you trust where the file came from.
    gives you. You can also choose where the VPN connects. With Mullvad or IVPN you
    must confirm that seeding will be slower.
 5. **Choose what to install.** Pick *Just downloads*, *Downloads + TV & films* or
-   *Everything*, or choose each app. Nightly automatic updates are only under
-   *Choose myself*, because they need full control of Docker.
+   *Everything*, or choose each app. The last two presets play your library with
+   Jellyfin. Pick *Choose myself* for [Plex](#jellyfin-or-plex), both or neither.
+   Nightly automatic updates are only there too, because they need full control of
+   Docker.
 6. **Choose where files live.** The suggested folders suit most people. Under
    Advanced you can change the qBittorrent port, or let other devices on your
    network open the apps. Both are easiest to set now: the app can't change them
@@ -95,6 +97,25 @@ then **Show temporary password**.
 If you added apps such as Sonarr, Radarr or Prowlarr, connect them to each other
 yourself using
 [Wiring the apps together](../README.md#wiring-the-apps-together).
+
+#### Jellyfin or Plex
+
+Both play your library on your TV, phone or computer. You can install either, both
+or neither, and change your mind later with **Change your apps**.
+
+- **Jellyfin** is free and open source and needs no account. Its apps are less
+  polished than Plex's on some devices.
+- **Plex** has polished apps on almost every device. It needs a Plex account, is
+  not open source, and some features need a paid Plex Pass.
+
+The app can't sign in to Plex for you. Choose **Open** beside it on the dashboard,
+sign in, then add libraries from `/data/media/tv`, `/data/media/movies` and
+`/data/media/music`. If Plex doesn't offer to set up your server, the
+[main README](../README.md#jellyfin-or-plex) explains how to use a claim token.
+
+Watching Plex away from home needs a port forward to 32400 on your router and
+network access turned on during setup. It doesn't go through the VPN, and the VPN's
+forwarded port can't be used for it.
 
 ### Dashboard
 
@@ -232,7 +253,7 @@ All six cost money. The app shows prices and drawbacks as they were in December
 - The app only sets up the stack with a VPN. [Seedbox mode](../README.md#seedbox-mode)
   is set up by hand.
 - Setting up qBittorrent after the first sign-in is partly manual.
-- Connecting the *arr apps to each other is manual.
+- Connecting the *arr apps to each other is manual, and so is signing in to Plex.
 - The protection check relies on what the VPN container and qBittorrent report. It
   does not compare IP addresses. The main README shows
   [how to check that yourself](../README.md#everyday-commands).

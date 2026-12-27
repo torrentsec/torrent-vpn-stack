@@ -36,11 +36,12 @@ const ENV_KEYS = Object.freeze([
   { key: 'BIND_ADDRESS', comment: '127.0.0.1 = this computer only. 0.0.0.0 = every device on your network.' },
   { key: 'CONFIG_DIR', comment: 'App settings.' },
   { key: 'DATA_DIR', comment: 'Downloads and media. Keep it on one drive.' },
+  { key: 'PLEX_CLAIM', comment: 'Optional: links a new Plex server to your account on its first start. Normally empty.' },
   { key: 'WATCHTOWER_SCHEDULE', comment: 'When automatic updates run, if enabled (6-field cron).' },
 ]);
 
 const SECRET_KEYS = Object.freeze([
-  'WIREGUARD_PRIVATE_KEY', 'WIREGUARD_PRESHARED_KEY', 'OPENVPN_PASSWORD', 'GSP_GTN_API_KEY', 'QBT_PASSWORD',
+  'WIREGUARD_PRIVATE_KEY', 'WIREGUARD_PRESHARED_KEY', 'OPENVPN_PASSWORD', 'GSP_GTN_API_KEY', 'QBT_PASSWORD', 'PLEX_CLAIM',
 ]);
 
 const LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=(.*)$/;
@@ -147,6 +148,7 @@ function defaultsForPlatform({ platform = process.platform, uid, gid, timeZone }
     BIND_ADDRESS: '127.0.0.1',
     CONFIG_DIR: './config',
     DATA_DIR: './data',
+    PLEX_CLAIM: '',
     WATCHTOWER_SCHEDULE: '0 0 4 * * *',
   };
 }

@@ -15,6 +15,7 @@ const {
 const { assessProtection } = require('../src/main/protection');
 const { createSettings } = require('../src/main/settings');
 const { VALIDATORS } = require('../src/main/validate');
+const { SERVICES, serviceUrl } = require('../src/core/config');
 const { parseEnv } = require('../src/core/env');
 const { REPO_ROOT, sampleKey, tempDir } = require('./helpers');
 
@@ -517,4 +518,25 @@ test('the demo shows a provider other than ProtonVPN and follows the choice', as
   const next = ok(await s.call('getDashboard'));
   assert.equal(next.vpn.id, 'windscribe');
   assert.equal(next.protection.confirmed, false);
+});
+
+test('Plex can be added, opened, restarted and read like other apps', async (t) => {
+  const s = setUp(t);
+  ok(await s.call('install', s.choices({ services: ['plex'] })));
+  assert.equal(s.env().COMPOSE_PROFILES, 'plex');
+  assert.ok(fs.existsSync(path.join(s.installDir, 'config/plex')));
+  const row = ok(await s.call('getDashboard')).services.find((x) => x.id === 'plex');
+  assert.deepEqual([row.state, row.hasPage, row.appName], ['running', true, 'Plex']);
+  s.docker.calls.length = 0;
+  ok(await s.call('serviceAction', { action: 'restart', service: 'plex' }));
+  assert.deepEqual(s.docker.commands(), ['restart plex']);
+  assert.equal(ok(await s.call('getLogs', { service: 'plex' })).service, 'plex');
+  ok(await s.call('openApp', { service: 'plex' }));
+  assert.deepEqual(s.opened, ['http://127.0.0.1:32400/web']);
+});
+
+test('the desktop part may open every app page and no other address', () => {
+  const pattern = new RegExp(/openUrl\(url\) \{\s*if \(!\/(.+)\/\.test\(url\)\)/.exec(source('main.js'))[1]);
+  for (const { id, port } of SERVICES) if (port) assert.match(serviceUrl(id), pattern, id);
+  for (const url of ['http://127.0.0.1:32400/web/../x', 'http://127.0.0.1:32400/other', 'http://example.com:32400/web', 'https://127.0.0.1:32400/web']) assert.doesNotMatch(url, pattern);
 });

@@ -123,3 +123,9 @@ test('redactSecrets handles overlapping values and leaves plain messages alone',
   const message = 'required variable WIREGUARD_PRIVATE_KEY is missing a value\nQBT_PASSWORD=\nnext';
   assert.equal(env.redactSecrets(message), message);
 });
+
+test('a Plex claim token is optional, kept and hidden', () => {
+  assert.equal(env.buildEnvValues().PLEX_CLAIM, '');
+  assert.equal(env.buildEnvValues({ services: ['plex'] }, { PLEX_CLAIM: 'claim-sample' }).PLEX_CLAIM, 'claim-sample');
+  assert.ok(!env.redactSecrets('PLEX_CLAIM=claim-sample').includes('claim-sample'));
+});

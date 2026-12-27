@@ -9,7 +9,8 @@ const MARKER_FILENAME = '.stack-setup.json';
 
 // `plainName` and `outcome` are what people see first. `appName` is the real
 // name of the software, for secondary text. `port` is null when there is no
-// page to open in a browser.
+// page to open in a browser, and `path` is set when that page is not at "/".
+// `tradeoff` helps people choose between apps that do the same job.
 const SERVICES = Object.freeze([
   {
     id: 'qbittorrent',
@@ -79,9 +80,20 @@ const SERVICES = Object.freeze([
   {
     id: 'jellyfin',
     appName: 'Jellyfin',
-    plainName: 'Media player',
+    plainName: 'Jellyfin player',
     outcome: 'Plays your library on your TV, phone or computer.',
+    tradeoff: 'Free and open source, with no account needed. Its apps are less polished than Plex’s on some devices.',
     port: 8096,
+    optional: true,
+  },
+  {
+    id: 'plex',
+    appName: 'Plex',
+    plainName: 'Plex player',
+    outcome: 'Plays your library on your TV, phone or computer.',
+    tradeoff: 'Polished apps on almost every device. Needs a Plex account, is not open source, and some features cost money.',
+    port: 32400,
+    path: '/web',
     optional: true,
   },
   {
@@ -110,8 +122,9 @@ const SERVICES = Object.freeze([
 
 const ALWAYS_ON = Object.freeze(SERVICES.filter((s) => !s.optional).map((s) => s.id));
 const OPTIONAL = Object.freeze(SERVICES.filter((s) => s.optional).map((s) => s.id));
-// Same meaning as the "all" profile in the compose files: never watchtower.
-const ALL_PROFILE = Object.freeze(OPTIONAL.filter((id) => id !== 'watchtower'));
+// Same meaning as the "all" profile in the compose files: never watchtower, and
+// not plex, because jellyfin already does that job.
+const ALL_PROFILE = Object.freeze(OPTIONAL.filter((id) => !['plex', 'watchtower'].includes(id)));
 
 const PRESETS = Object.freeze({
   'just-downloads': Object.freeze([]),
@@ -146,7 +159,7 @@ function serviceUrl(id, { host = '127.0.0.1', qbtPort } = {}) {
   const service = getService(id);
   if (!service || service.port === null) return null;
   const port = id === 'qbittorrent' && qbtPort ? qbtPort : service.port;
-  return `http://${host}:${port}`;
+  return `http://${host}:${port}${service.path ?? ''}`;
 }
 
 module.exports = {

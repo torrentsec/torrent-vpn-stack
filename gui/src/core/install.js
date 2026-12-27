@@ -15,7 +15,7 @@ const {
 const { parseComposePs } = require('./docker');
 
 // Same layout as scripts/setup.sh.
-const CONFIG_FOLDERS = Object.freeze(['qbittorrent', 'prowlarr', 'sonarr', 'radarr', 'lidarr', 'bazarr', 'jellyfin', 'seerr']);
+const CONFIG_FOLDERS = Object.freeze(['qbittorrent', 'prowlarr', 'sonarr', 'radarr', 'lidarr', 'bazarr', 'jellyfin', 'plex', 'seerr']);
 const DATA_FOLDERS = Object.freeze([
   'torrents/incomplete', 'torrents/tv', 'torrents/movies', 'torrents/music',
   'media/tv', 'media/movies', 'media/music',

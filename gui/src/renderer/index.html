@@ -157,9 +157,11 @@
               <span class="card-text">Pick each app from a list.</span>
             </label>
           </fieldset>
+          <p class="hint">“Downloads + TV &amp; films” and “Everything” play your library with Jellyfin. To use Plex, both or neither, pick “Choose myself”.</p>
           <div id="custom-services" hidden>
             <fieldset class="cards">
               <legend>Apps to add</legend>
+              <p class="hint">Jellyfin and Plex do the same job. Pick either, both or neither.</p>
               <div class="card-grid" id="service-cards"></div>
             </fieldset>
             <fieldset class="cards">
@@ -310,6 +312,10 @@
           </div>
         </div>
         <p class="summary-line" id="todo-port-note"></p>
+        <div id="todo-plex" hidden>
+          <h2>Finish in Plex</h2>
+          <p>Open Plex from the dashboard, sign in with your Plex account and add your libraries from <code>/data/media</code>. This app cannot do or check that for you.</p>
+        </div>
         <div id="done-message" role="status"></div>
         <div class="actions">
           <button type="button" class="button button-primary" id="done-open">Open qBittorrent</button>

@@ -35,7 +35,7 @@ test('presets', () => {
   assert.deepEqual(config.getPreset('tv-and-films'), ['prowlarr', 'flaresolverr', 'sonarr', 'radarr', 'bazarr', 'jellyfin']);
   const everything = config.getPreset('everything');
   assert.ok(!everything.includes('watchtower'));
-  assert.equal(everything.length, config.OPTIONAL.length - 1);
+  assert.deepEqual(config.OPTIONAL.filter((id) => !everything.includes(id)), ['plex', 'watchtower']);
   assert.throws(() => config.getPreset('constructor'));
 });
 
@@ -50,5 +50,40 @@ test('selection and profile helpers', () => {
 test('service addresses', () => {
   assert.equal(config.serviceUrl('sonarr'), 'http://127.0.0.1:8989');
   assert.equal(config.serviceUrl('qbittorrent', { qbtPort: 9090 }), 'http://127.0.0.1:9090');
+  assert.equal(config.serviceUrl('plex'), 'http://127.0.0.1:32400/web');
   for (const id of ['gluetun', 'flaresolverr', 'watchtower']) assert.equal(config.serviceUrl(id), null);
+});
+
+test('Plex and Jellyfin are described even-handedly and can be combined freely', () => {
+  const [jellyfin, plex] = ['jellyfin', 'plex'].map(config.getService);
+  assert.equal(plex.port, 32400);
+  assert.equal(plex.outcome, jellyfin.outcome);
+  assert.notEqual(plex.plainName, jellyfin.plainName);
+  assert.match(jellyfin.tradeoff, /open source.*no account.*less polished/);
+  assert.match(plex.tradeoff, /Polished.*account.*not open source.*cost money/);
+  for (const ids of [[], ['jellyfin'], ['plex'], ['jellyfin', 'plex']]) {
+    assert.deepEqual(config.normaliseSelection(ids), ids);
+    assert.deepEqual(config.parseProfiles(ids.join(',')), ids);
+  }
+});
+
+test('"all" means the same in the app and the compose files, and leaves out Plex', () => {
+  const inAll = config.OPTIONAL.filter((id) => /profiles: \[.*\ball\b.*\]/.test(fs.readFileSync(path.join(REPO_ROOT, 'services', `${id}.yaml`), 'utf8')));
+  assert.deepEqual(config.parseProfiles('all'), inAll);
+  assert.ok(inAll.includes('jellyfin') && !inAll.includes('plex'));
+  assert.ok(config.parseProfiles('all,plex').includes('plex'));
+});
+
+test('both compose files offer every optional service', () => {
+  for (const file of ['compose.yaml', 'compose.seedbox.yaml']) {
+    const text = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
+    for (const id of config.OPTIONAL) assert.ok(text.includes(`path: services/${id}.yaml`), `${file}: ${id}`);
+  }
+});
+
+test('Plex starts without special hardware and cannot change the library', () => {
+  const yaml = fs.readFileSync(path.join(REPO_ROOT, 'services/plex.yaml'), 'utf8').replace(/^\s*#.*$/gm, '');
+  assert.doesNotMatch(yaml, /devices|\/dev\/dri/);
+  assert.match(yaml, /\/media:\/data\/media:ro$/m);
+  assert.match(yaml, /BIND_ADDRESS:-127\.0\.0\.1\}:32400:32400$/m);
 });

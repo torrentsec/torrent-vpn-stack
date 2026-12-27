@@ -61,3 +61,9 @@ test('demo stack can be stopped and started', async () => {
   await mock.compose('/x', ['up', '-d']);
   assert.equal((await mock.health()).verdict, 'running');
 });
+
+test('the demo treats Plex like any other app', async () => {
+  const mock = createMockBackend({ services: ['plex'] });
+  assert.deepEqual((await mock.health()).services.map((s) => [s.id, s.state]), [['qbittorrent', 'running'], ['gluetun', 'running'], ['plex', 'running']]);
+  assert.ok((await mock.install({ services: ['jellyfin', 'plex'] })).services.includes('plex'));
+});

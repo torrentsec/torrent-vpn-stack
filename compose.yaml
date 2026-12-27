@@ -2,7 +2,7 @@
 #
 # Each service lives in its own file under services/. gluetun and qbittorrent
 # always run; every other service is off until you name it (or `all`) in
-# COMPOSE_PROFILES in your .env file.
+# COMPOSE_PROFILES in your .env file. `all` leaves out plex and watchtower.
 #
 # project_directory: . makes relative paths inside every module resolve from
 # this folder, so ./config and ./data mean the same thing everywhere.
@@ -19,8 +19,9 @@ include:
   - { path: services/radarr.yaml, project_directory: . }
   - { path: services/lidarr.yaml, project_directory: . }
   - { path: services/bazarr.yaml, project_directory: . }
-  # Media server and requests
+  # Media servers and requests
   - { path: services/jellyfin.yaml, project_directory: . }
+  - { path: services/plex.yaml, project_directory: . }
   - { path: services/seerr.yaml, project_directory: . }
   # Maintenance
   - { path: services/watchtower.yaml, project_directory: . }

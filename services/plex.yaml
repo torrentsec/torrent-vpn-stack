@@ -1,0 +1,42 @@
+# Plex: media server that streams your library. An alternative to Jellyfin.
+# Needs a Plex account, and some features need a paid Plex Pass.
+# Toggle: add "plex" to COMPOSE_PROFILES in .env.
+# Deliberately not part of "all", which already turns on Jellyfin.
+services:
+  plex:
+    extends: { file: services/_base.yaml, service: base }
+    # latest, like the other images here. The "public" and "beta" tags are
+    # avoided because they download Plex again when the container starts.
+    image: plexinc/pms-docker:latest
+    container_name: plex
+    profiles: [plex]
+    environment:
+      # This image's own names for PUID and PGID.
+      PLEX_UID: ${PUID:-1000}
+      PLEX_GID: ${PGID:-1000}
+      # Use the Plex version that comes with the image.
+      VERSION: docker
+      # Only read on the first start, and optional. See .env.example.
+      PLEX_CLAIM: ${PLEX_CLAIM:-}
+    ports:
+      - ${BIND_ADDRESS:-127.0.0.1}:32400:32400
+    volumes:
+      - ${CONFIG_DIR:-./config}/plex:/config
+      - ${DATA_DIR:-./data}/media:/data/media:ro
+    # Temporary files made while converting video. Kept in memory so they never
+    # end up in backups of the config folder. If this computer is short of memory,
+    # replace these two lines with a volume such as /path/on/disk:/transcode.
+    tmpfs:
+      - /transcode
+    # Hardware transcoding is off, because the container cannot start on a
+    # computer without this device. On Linux with /dev/dri and a Plex Pass,
+    # remove the "# " from the next two lines, then turn it on in Plex.
+    # devices:
+    #   - /dev/dri:/dev/dri
+    healthcheck:
+      # Checks that the port answers, using only bash, so it does not rely on
+      # curl or wget being in the image.
+      test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/32400"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s

@@ -32,6 +32,9 @@ test('planInstall is pure and reports problems', () => {
   assert.equal(install.planInstall({ wireguardPrivateKey: 'nope' }).errors[0].field, 'wireguardPrivateKey');
   assert.equal(install.planInstall({ qbtPort: 8989, services: ['sonarr'] }).valid, false);
   assert.equal(install.planInstall({ qbtPort: 'abc' }).valid, false);
+  assert.deepEqual(install.planInstall({ services: ['plex', 'jellyfin'] }).ports, [8080, 8096, 32400]);
+  assert.equal(install.planInstall({ qbtPort: 32400, services: ['plex'] }).valid, false);
+  assert.equal(install.planInstall({ qbtPort: 32400, services: ['jellyfin'] }).valid, true);
 });
 
 test('writeInstall creates the marker, templates, .env and folders', async (t) => {
@@ -53,7 +56,7 @@ test('writeInstall creates the marker, templates, .env and folders', async (t) =
   assert.match(env.GSP_GTN_API_KEY, /^\w{32}$/);
   if (posix) assert.equal(fs.statSync(path.join(installDir, '.env')).mode & 0o777, 0o600);
 
-  for (const f of ['qbittorrent', 'prowlarr', 'sonarr', 'radarr', 'lidarr', 'bazarr', 'jellyfin', 'seerr']) assert.ok(exists(installDir, 'config', f), f);
+  for (const f of ['qbittorrent', 'prowlarr', 'sonarr', 'radarr', 'lidarr', 'bazarr', 'jellyfin', 'plex', 'seerr']) assert.ok(exists(installDir, 'config', f), f);
   for (const f of ['incomplete', 'tv', 'movies', 'music']) assert.ok(exists(installDir, 'data/torrents', f), f);
   for (const f of ['tv', 'movies', 'music']) assert.ok(exists(installDir, 'data/media', f), f);
 });
@@ -367,4 +370,9 @@ test('uninstall does not go through a linked parent folder', { skip: !posix }, a
   assert.ok(exists(outside, 'sub'));
   assert.ok(exists(installDir), 'a data folder equal to the install folder is not removed');
   assert.ok(kept.includes(path.join(installDir, 'jump/sub')));
+});
+
+test('the setup script creates the same settings folders', () => {
+  const [, list] = /"\$config_dir"\/\{([a-z,]+)\}/.exec(read(REPO_ROOT, 'scripts/setup.sh'));
+  assert.deepEqual(list.split(','), [...install.CONFIG_FOLDERS]);
 });

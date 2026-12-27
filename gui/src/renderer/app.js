@@ -396,6 +396,7 @@
         h('input', { type: 'checkbox', id: `service-${s.id}`, name: 'service', value: s.id }),
         h('span', { class: 'card-title' }, s.plainName),
         h('span', { class: 'card-text' }, s.outcome),
+        s.tradeoff ? h('span', { class: 'card-text' }, s.tradeoff) : null,
         h('span', { class: 'card-text' }, `${s.appName} · ${s.port ? `Port ${s.port}` : 'No web page'}`)))));
   }
 
@@ -756,6 +757,7 @@
     $('todo-port-value').textContent = portAdvice.port ?? '';
     $('todo-port-note').hidden = portAdvice.task;
     $('todo-port-note').textContent = portAdvice.text;
+    $('todo-plex').hidden = !state.install?.services.includes('plex');
     if (temporaryPassword) {
       $('done-password-value').textContent = temporaryPassword;
       $('done-password').hidden = false;

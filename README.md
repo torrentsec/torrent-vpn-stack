@@ -46,7 +46,7 @@ A modular Docker Compose stack with a desktop app to install and look after it:
   [five others](#vpn-providers) can be used instead. With ProtonVPN and Private
   Internet Access, the forwarded port is synced into qBittorrent automatically.
 - **Optional:** Prowlarr, FlareSolverr, Sonarr, Radarr, Lidarr, Bazarr,
-  Jellyfin, Seerr and Watchtower.
+  Jellyfin, Plex, Seerr and Watchtower.
 - **Two ways to set it up:** the [desktop app](#desktop-app-guided-setup),
   which guides you step by step without a terminal, or the
   [terminal quick start](#quick-start-terminal) below, editing `.env` yourself.
@@ -299,8 +299,11 @@ List the ones you want, comma-separated, in `.env`:
 COMPOSE_PROFILES=prowlarr,flaresolverr,sonarr,radarr,jellyfin,seerr
 ```
 
-`COMPOSE_PROFILES=all` turns on everything except Watchtower. After changing
-the list, run `docker compose up -d --remove-orphans`.
+`COMPOSE_PROFILES=all` turns on everything except Plex and Watchtower. Plex is
+left out because `all` already includes Jellyfin, and few people want two media
+servers. To run both, use `all,plex`. To use Plex instead, list the services you
+want by name. After changing the list, run
+`docker compose up -d --remove-orphans`.
 
 | Profile        | What it does                                       | Web UI |
 |----------------|----------------------------------------------------|--------|
@@ -311,11 +314,52 @@ the list, run `docker compose up -d --remove-orphans`.
 | `radarr`       | Movies                                             | `:7878` |
 | `lidarr`       | Music                                              | `:8686` |
 | `bazarr`       | Subtitles for Sonarr and Radarr                    | `:6767` |
-| `jellyfin`     | Media server                                       | `:8096` |
+| `jellyfin`     | Media server. See [Jellyfin or Plex](#jellyfin-or-plex). | `:8096` |
+| `plex`         | Media server. Not part of `all`.                   | `:32400/web` |
 | `seerr`        | Request portal that sends requests to Sonarr and Radarr | `:5055` |
 | `watchtower`   | Nightly automatic image updates. Mounts the Docker socket, so it is opt-in only. | none |
 
 Readarr isn't included because the project has been retired.
+
+### Jellyfin or Plex
+
+Both stream the same library to your TV, phone or browser. Choose either, both or
+neither. Both see your media read-only.
+
+| | Jellyfin | Plex |
+|---|----------|------|
+| **Cost** | Free, with nothing held back | Free to start. Some features need a paid Plex Pass, including hardware transcoding. |
+| **Account** | None; users are kept on your server | A Plex account is required |
+| **Software** | Open source | Proprietary |
+| **Apps** | On most devices, but they vary in polish | Polished, and on almost every device |
+
+**First run of Plex.** Signing in is up to you:
+
+1. Open <http://localhost:32400/web> on the computer that runs the stack, sign in
+   with your Plex account and follow the setup.
+2. Add libraries from `/data/media/tv`, `/data/media/movies` and
+   `/data/media/music`.
+3. If Plex doesn't offer to set up your server, stop it, put a token from
+   <https://www.plex.tv/claim> in `PLEX_CLAIM` in `.env`, and run
+   `docker compose up -d` right away. The token stops working after a few
+   minutes. Empty the setting afterwards.
+
+**On your TV and phone.** Set `BIND_ADDRESS=0.0.0.0`, which opens the other Web UIs
+to your network too. In Plex, under **Settings → Network → Custom server access
+URLs**, enter `http://` followed by this computer's network address and `:32400`,
+because Plex can't see that address from inside its container.
+
+**Away from home.** Plex doesn't go through the VPN; only torrent traffic does.
+Remote access needs `BIND_ADDRESS=0.0.0.0` and its own port forward on your
+router, from a public port to port 32400 on this computer. The VPN's forwarded
+port is for torrents and can't be used. Plex also charges for streaming your own
+video away from home, so check its current terms.
+
+**Hardware transcoding** is off, because the container won't start on a computer
+without the device. On Linux with `/dev/dri` and a Plex Pass, uncomment the
+`devices` lines in `services/plex.yaml`. The desktop app replaces that file when
+you change your setup, so you would need to do it again. Temporary transcoding
+files are kept in memory; the same file explains how to use a disk instead.
 
 ## How it fits together
 
@@ -332,6 +376,7 @@ qBittorrent, but uses the same folders.
                 │ docker network: reach qBittorrent at http://gluetun:8080
   ┌─────────┬───┴─────┬─────────┬─────────┬──────────┬────────┐
 prowlarr  sonarr   radarr    lidarr    bazarr   jellyfin   seerr
+                                                or plex
 ```
 
 - **Only torrent traffic goes through the VPN.** The other apps use your
@@ -345,7 +390,7 @@ prowlarr  sonarr   radarr    lidarr    bazarr   jellyfin   seerr
   ```text
   data/
   ├── torrents/{incomplete,tv,movies,music}   ← qBittorrent sees only this part
-  └── media/{tv,movies,music}                 ← libraries (Jellyfin: read-only)
+  └── media/{tv,movies,music}                 ← libraries (Jellyfin, Plex: read-only)
   ```
 
 - **Web UIs are private by default.** They're published on `127.0.0.1`. Set
@@ -364,8 +409,9 @@ qBittorrent, which you reach through **`gluetun`**. In seedbox mode, see
 | Prowlarr            | Settings → Apps → Sonarr, Radarr, …    | `http://sonarr:8989`, `http://radarr:7878`, … (Prowlarr server: `http://prowlarr:9696`) |
 | Prowlarr            | Settings → Indexers → FlareSolverr     | `http://flaresolverr:8191`, then tag the indexers that need it |
 | Bazarr              | Settings → Sonarr / Radarr             | Host `sonarr` / `radarr` |
-| Jellyfin            | Libraries                              | `/data/media/tv`, `/data/media/movies`, `/data/media/music` |
-| Seerr               | Jellyfin, Sonarr, Radarr               | `http://jellyfin:8096`, `sonarr`, `radarr` |
+| Jellyfin or Plex    | Libraries                              | `/data/media/tv`, `/data/media/movies`, `/data/media/music` |
+| Seerr               | Jellyfin or Plex                       | `http://jellyfin:8096`, or host `plex` and port `32400` |
+| Seerr               | Sonarr, Radarr                         | `sonarr`, `radarr` |
 
 Each app's API key is under **Settings → General** in that app.
 
@@ -403,6 +449,7 @@ All settings live in `.env`. The full list with comments is in
 | `BIND_ADDRESS` | `127.0.0.1` | Host address the Web UIs are published on. |
 | `CONFIG_DIR` | `./config` | Per-app settings and databases. Back this up. |
 | `DATA_DIR` | `./data` | Torrents and media. Must be one filesystem for hardlinks to work. |
+| `PLEX_CLAIM` | *(empty)* | Optional. Links a new Plex server to your account on its first start. Stops working within minutes. See [Jellyfin or Plex](#jellyfin-or-plex). |
 | `WATCHTOWER_SCHEDULE` | `0 0 4 * * *` | When Watchtower checks for updates (6-field cron). |
 
 In VPN mode, if `GSP_GTN_API_KEY` is empty, Compose stops with an error that names it. Compose

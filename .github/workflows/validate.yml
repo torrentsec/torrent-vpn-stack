@@ -24,6 +24,21 @@ jobs:
       - name: Every toggle on
         run: docker compose --profile '*' config --quiet
 
+      - name: Plex is a toggle of its own and not part of "all"
+        run: |
+          docker compose --profile plex config --format json > plex.json
+          jq -e '.services | has("plex") and (has("jellyfin") | not)' plex.json
+          jq -e '.services.plex
+            | .ports[0].published == "32400"
+            and .ports[0].host_ip == "127.0.0.1"
+            and .environment.PLEX_UID == "1000"
+            and .environment.PLEX_GID == "1000"
+            and .environment.PLEX_CLAIM == ""
+            and (has("devices") | not)
+            and any(.volumes[]; .target == "/data/media" and .read_only)' plex.json
+          docker compose --profile all config --format json > all.json
+          jq -e '.services | has("jellyfin") and (has("plex") | not)' all.json
+
       # Compose requires only GSP_GTN_API_KEY. It does not check VPN credentials,
       # because which ones are needed depends on the provider.
       - name: A missing GSP_GTN_API_KEY is rejected
@@ -153,6 +168,21 @@ jobs:
             and .SEEDBOX_BW_LIMIT == "10M"
             and .SEEDBOX_REMOTE_CLEANUP_DAYS == "30"' stack.json
           jq -e '.services["seedbox-pull"] | has("ports") | not' stack.json
+
+      - name: Plex is a toggle of its own and not part of "all"
+        run: |
+          docker compose --profile plex config --format json > plex.json
+          jq -e '.services | has("plex") and (has("jellyfin") | not)' plex.json
+          jq -e '.services.plex
+            | .ports[0].published == "32400"
+            and .ports[0].host_ip == "127.0.0.1"
+            and .environment.PLEX_UID == "1000"
+            and .environment.PLEX_GID == "1000"
+            and .environment.PLEX_CLAIM == ""
+            and (has("devices") | not)
+            and any(.volumes[]; .target == "/data/media" and .read_only)' plex.json
+          docker compose --profile all config --format json > all.json
+          jq -e '.services | has("jellyfin") and (has("plex") | not)' all.json
 
       - name: Remote cleanup is off by default
         run: |

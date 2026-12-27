@@ -52,7 +52,7 @@ const ui = {
   },
   // Only the backend calls this, with addresses it builds itself.
   async openUrl(url) {
-    if (!/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(url)) throw new Error('Address not allowed');
+    if (!/^http:\/\/127\.0\.0\.1:\d{1,5}(?:\/web)?$/.test(url)) throw new Error('Address not allowed');
     await shell.openExternal(url);
   },
   async openDocker() {
