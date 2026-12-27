@@ -3,33 +3,33 @@
     <summary >🌐 Language</summary>
     <div>
       <div align="center">
-        <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=en">English</a>
-        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=zh-CN">简体中文</a>
-        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=zh-TW">繁體中文</a>
-        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=ja">日本語</a>
-        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=ko">한국어</a>
-        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=hi">हिन्दी</a>
-        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=th">ไทย</a>
-        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=fr">Français</a>
-        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=de">Deutsch</a>
-        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=es">Español</a>
-        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=it">Italiano</a>
-        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=ru">Русский</a>
-        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=pt">Português</a>
-        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=nl">Nederlands</a>
-        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=pl">Polski</a>
-        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=ar">العربية</a>
-        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=fa">فارسی</a>
-        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=tr">Türkçe</a>
-        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=vi">Tiếng Việt</a>
-        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=id">Bahasa Indonesia</a>
-        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=qbittorrent-protonvpn-docker&lang=as">অসমীয়া</a>
+        <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=en">English</a>
+        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=zh-CN">简体中文</a>
+        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=zh-TW">繁體中文</a>
+        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=ja">日本語</a>
+        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=ko">한국어</a>
+        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=hi">हिन्दी</a>
+        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=th">ไทย</a>
+        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=fr">Français</a>
+        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=de">Deutsch</a>
+        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=es">Español</a>
+        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=it">Italiano</a>
+        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=ru">Русский</a>
+        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=pt">Português</a>
+        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=nl">Nederlands</a>
+        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=pl">Polski</a>
+        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=ar">العربية</a>
+        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=fa">فارسی</a>
+        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=tr">Türkçe</a>
+        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=vi">Tiếng Việt</a>
+        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=id">Bahasa Indonesia</a>
+        | <a href="https://openaitx.github.io/view.html?user=torrentsec&project=torrent-vpn-stack&lang=as">অসমীয়া</a>
       </div>
     </div>
   </details>
 </div>
 
-# qBittorrent + ProtonVPN + *arr stack in Docker
+# Torrent VPN stack: qBittorrent behind a VPN, plus *arr apps, in Docker
 
 > [!WARNING]
 > **This repository is no longer maintained.** It is provided as-is and will not
@@ -65,8 +65,8 @@ plan. The steps below use ProtonVPN, whose free plan has no port forwarding. For
 a different VPN, use [VPN providers](#vpn-providers) in place of step 1.
 
 ```sh
-git clone https://github.com/torrentsec/qbittorrent-protonvpn-docker.git
-cd qbittorrent-protonvpn-docker
+git clone https://github.com/torrentsec/torrent-vpn-stack.git
+cd torrent-vpn-stack
 ./scripts/setup.sh
 ```
 
