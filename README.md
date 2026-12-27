@@ -36,18 +36,23 @@
 > receive updates, fixes or support. Issues and pull requests may not be
 > answered. You're welcome to fork it and adapt it to your needs.
 
-A modular Docker Compose stack:
+A modular Docker Compose stack with a desktop app to install and look after it:
 
 - **Always on:** qBittorrent, with all of its traffic forced through a VPN by
   [Gluetun](https://github.com/qdm12/gluetun). ProtonVPN is the default, and
   [five others](#vpn-providers) can be used instead. With ProtonVPN and Private
   Internet Access, the forwarded port is synced into qBittorrent automatically.
-- **Optional, turned on in `.env`:** Prowlarr, FlareSolverr, Sonarr, Radarr,
-  Lidarr, Bazarr, Jellyfin, Seerr and Watchtower.
+- **Optional:** Prowlarr, FlareSolverr, Sonarr, Radarr, Lidarr, Bazarr,
+  Jellyfin, Seerr and Watchtower.
+- **Two ways to set it up:** the [desktop app](#desktop-app-guided-setup),
+  which guides you step by step without a terminal, or the
+  [terminal quick start](#quick-start-terminal) below, editing `.env` yourself.
+  Both produce the same stack, and you can switch between them later.
 
 ## Contents
 
-- [Quick start](#quick-start)
+- [Desktop app (guided setup)](#desktop-app-guided-setup)
+- [Quick start (terminal)](#quick-start-terminal)
 - [VPN providers](#vpn-providers)
 - [Choosing services](#choosing-services)
 - [How it fits together](#how-it-fits-together)
@@ -58,7 +63,34 @@ A modular Docker Compose stack:
 - [Upgrading from older versions](#upgrading-from-older-versions)
 - [Repository layout](#repository-layout)
 
-## Quick start
+## Desktop app (guided setup)
+
+[`gui/`](gui/README.md) contains **Stack Setup**, a desktop app for people who
+would rather not use a terminal. It checks Docker is ready, helps you choose
+one of the [six VPN providers](#vpn-providers) and enter its details, asks
+which apps you want and where files should live, then downloads, starts and
+checks everything. Afterwards its dashboard shows the stack's health in plain
+words and lets you start, stop, update, back up, change VPN provider and
+uninstall. A demo mode with sample data lets you look around first; it installs
+nothing.
+
+![Choosing a VPN provider in Stack Setup](gui/docs/images/providers.png)
+
+You still need Docker (the app links to Docker's instructions but does not
+install it for you) and a **paid** VPN plan. Two honest limits:
+
+- **No installer has been published yet.** There is nothing on the
+  [Releases page](https://github.com/torrentsec/torrent-vpn-stack/releases),
+  so for now you [build the app yourself](gui/README.md#build-an-installer)
+  (Windows `.exe`, macOS `.dmg`, Linux `.AppImage`). Installers are not signed
+  or notarised, so your system may warn you before opening one; the
+  [app README](gui/README.md#get-the-app) explains each warning. CI builds a
+  Linux AppImage on every change to `gui/` and attaches it to the workflow run.
+- **The app has not been tested against a live stack.** Its tests use a
+  simulated Docker, and connecting the *arr apps to each other is still manual.
+  [Limitations](gui/README.md#limitations) lists the rest.
+
+## Quick start (terminal)
 
 You need Docker with the Compose plugin, v2.24 or newer, and a **paid** VPN
 plan. The steps below use ProtonVPN, whose free plan has no port forwarding. For
@@ -100,14 +132,6 @@ anything, so you can re-run it safely.
      `/data/torrents/incomplete`.
    - **Connection** (AirVPN and Windscribe only): set the port for incoming
      connections to your `FORWARDED_PORT`, and turn off UPnP / NAT-PMP.
-
-## Desktop app (guided setup)
-
-If you'd rather not use a terminal, [`gui/`](gui/README.md) has a desktop app that
-installs the stack step by step with any of the [six VPN providers](#vpn-providers),
-then lets you start, stop, update and uninstall it. You still need Docker and a
-paid VPN plan. It is provided as-is like the
-rest of this repository, and you may have to build it yourself.
 
 ## VPN providers
 
@@ -282,6 +306,13 @@ docker logs gluetun 2>&1 | grep -i "port forwarded"     # ProtonVPN and Private 
 
 ## Upgrading from older versions
 
+This repository was previously called `qbittorrent-protonvpn-docker`, when
+ProtonVPN was the only provider and there was no desktop app. Old links
+redirect here. An existing ProtonVPN `.env` keeps working unchanged:
+`VPN_PROVIDER` defaults to `protonvpn`. To switch provider, see
+[VPN providers](#vpn-providers) or use the desktop app's dashboard, which backs
+up `.env` first.
+
 1. Stop the old stack from the old checkout: `docker compose down`, or
    `docker-compose down` if you used the old command.
 2. `git pull`, then run `./scripts/setup.sh`.
@@ -301,11 +332,15 @@ docker logs gluetun 2>&1 | grep -i "port forwarded"     # ProtonVPN and Private 
 ## Repository layout
 
 ```text
-compose.yaml          entry point: includes every module
-services/_base.yaml   shared defaults (restart, logging, TZ, PUID/PGID, labels)
-services/<name>.yaml  one file per service
-scripts/setup.sh      one-time setup (.env, API key, folders)
-.env.example          every setting, documented
+compose.yaml            entry point: includes every module
+services/_base.yaml     shared defaults (restart, logging, TZ, PUID/PGID, labels)
+services/<name>.yaml    one file per service
+scripts/setup.sh        one-time setup (.env, API key, folders)
+.env.example            every setting, documented
+gui/                    Stack Setup desktop app (see gui/README.md)
+gui/docs/UX.md          design rules behind the app, and which are not fully met
+.github/workflows/      Validate (Compose, incl. every VPN provider) and
+                        Desktop app (tests, Linux AppImage)
 ```
 
 To add your own service, create `services/<name>.yaml` that

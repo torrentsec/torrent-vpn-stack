@@ -25,6 +25,10 @@ in this repository, without using a terminal.
 Downloads can only reach the internet through the VPN. The other apps use your
 normal connection.
 
+![Choosing a VPN provider](docs/images/providers.png)
+
+![The dashboard](docs/images/dashboard.png)
+
 ### What you need
 
 - **A paid VPN plan** from one of six [providers](#vpn-providers). No free
