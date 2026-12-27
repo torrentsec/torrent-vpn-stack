@@ -47,10 +47,70 @@ if [[ "$(stat -c '%u:%g' "$data_dir" 2>/dev/null || stat -f '%u:%g' "$data_dir")
   fi
 fi
 
-if [[ -z "$(env_get WIREGUARD_PRIVATE_KEY)" ]]; then
+# List what the chosen VPN provider still needs. These are warnings only, so
+# setup can be run before the VPN details are at hand.
+provider="$(env_get VPN_PROVIDER | tr '[:upper:]' '[:lower:]')"; provider="${provider:-protonvpn}"
+problems=()
+required=()
+vpn_type=wireguard
+port_forwarding=off
+case "$provider" in
+  protonvpn)
+    required=(WIREGUARD_PRIVATE_KEY)
+    port_forwarding=on
+    ;;
+  mullvad | ivpn)
+    required=(WIREGUARD_PRIVATE_KEY WIREGUARD_ADDRESSES)
+    ;;
+  airvpn)
+    required=(WIREGUARD_PRIVATE_KEY WIREGUARD_PRESHARED_KEY WIREGUARD_ADDRESSES FORWARDED_PORT)
+    ;;
+  windscribe)
+    required=(WIREGUARD_PRIVATE_KEY WIREGUARD_ADDRESSES)
+    ;;
+  "private internet access")
+    required=(OPENVPN_USER OPENVPN_PASSWORD)
+    vpn_type=openvpn
+    port_forwarding=on
+    ;;
+  *)
+    vpn_type=""
+    problems+=("VPN_PROVIDER is '$provider', which is not one of those listed in .env.example")
+    ;;
+esac
+
+if [[ -n "$vpn_type" ]]; then
+  for key in "${required[@]}"; do
+    [[ -n "$(env_get "$key")" ]] || problems+=("$key is empty")
+  done
+
+  # Same defaults as services/gluetun.yaml.
+  value="$(env_get VPN_TYPE)"
+  [[ "${value:-wireguard}" == "$vpn_type" ]] || problems+=("VPN_TYPE should be $vpn_type")
+  value="$(env_get VPN_PORT_FORWARDING)"
+  [[ "${value:-on}" == "$port_forwarding" ]] || problems+=("VPN_PORT_FORWARDING should be $port_forwarding")
+  if [[ "$port_forwarding" == off ]]; then
+    value="$(env_get PORT_FORWARD_ONLY)"
+    [[ "${value:-on}" == off ]] || problems+=("PORT_FORWARD_ONLY should be off")
+    # A missing line means the default mod; an empty one turns it off.
+    if ! grep -q '^PORT_SYNC_MOD=' .env || [[ -n "$(env_get PORT_SYNC_MOD)" ]]; then
+      problems+=("PORT_SYNC_MOD should be present and empty")
+    fi
+  fi
+fi
+
+forwarded_port="$(env_get FORWARDED_PORT)"
+webui_port="$(env_get QBT_WEBUI_PORT)"
+if [[ -n "$forwarded_port" && "$forwarded_port" == "${webui_port:-8080}" ]]; then
+  problems+=("FORWARDED_PORT must differ from QBT_WEBUI_PORT, or the Web UI is open to the internet")
+fi
+
+if ((${#problems[@]})); then
   echo
-  echo "Next: put your ProtonVPN WireGuard private key in .env (WIREGUARD_PRIVATE_KEY),"
-  echo "choose services in COMPOSE_PROFILES, then run: docker compose up -d"
+  echo "Still to do in .env for the VPN provider '$provider':"
+  printf '  - %s\n' "${problems[@]}"
+  echo "See the comments in .env.example. Then choose services in COMPOSE_PROFILES"
+  echo "and run: docker compose up -d"
 else
   echo
   echo "Ready. Start with: docker compose up -d"

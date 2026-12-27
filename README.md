@@ -38,15 +38,17 @@
 
 A modular Docker Compose stack:
 
-- **Always on:** qBittorrent, with all of its traffic forced through ProtonVPN
-  (WireGuard) by [Gluetun](https://github.com/qdm12/gluetun). The VPN's
-  forwarded port is synced into qBittorrent automatically.
+- **Always on:** qBittorrent, with all of its traffic forced through a VPN by
+  [Gluetun](https://github.com/qdm12/gluetun). ProtonVPN is the default, and
+  [five others](#vpn-providers) can be used instead. With ProtonVPN and Private
+  Internet Access, the forwarded port is synced into qBittorrent automatically.
 - **Optional, turned on in `.env`:** Prowlarr, FlareSolverr, Sonarr, Radarr,
   Lidarr, Bazarr, Jellyfin, Seerr and Watchtower.
 
 ## Contents
 
 - [Quick start](#quick-start)
+- [VPN providers](#vpn-providers)
 - [Choosing services](#choosing-services)
 - [How it fits together](#how-it-fits-together)
 - [Wiring the apps together](#wiring-the-apps-together)
@@ -59,7 +61,8 @@ A modular Docker Compose stack:
 ## Quick start
 
 You need Docker with the Compose plugin, v2.24 or newer, and a **paid**
-ProtonVPN plan. Port forwarding isn't available on the free plan.
+ProtonVPN plan. Port forwarding isn't available on the free plan. To use a
+different VPN, read [VPN providers](#vpn-providers) before step 1.
 
 ```sh
 git clone https://github.com/torrentsec/qbittorrent-protonvpn-docker.git
@@ -102,6 +105,37 @@ installs the stack step by step, then lets you start, stop, update and uninstall
 it. You still need Docker and a paid ProtonVPN plan. It is provided as-is like the
 rest of this repository, and you may have to build it yourself.
 
+## VPN providers
+
+No free privacy-first VPN offers port forwarding, and all six of these cost
+money. Without a forwarded port, downloads work but seeding is slower, because
+other people can't connect to you. Prices and claims were checked in
+December 2026.
+
+| Provider | Incoming connections | Price | Privacy | Drawbacks |
+|----------|----------------------|-------|---------|-----------|
+| **ProtonVPN** (default) | Automatic | Paid plan needed | – | No port forwarding on the free plan; the key must be made with NAT-PMP on |
+| **AirVPN** | A port you reserve once and keep | About €2.75/month on the 3-year plan; three-day pass €2 | Open-source client, RAM-only servers | Italy (14 Eyes), no independent no-logs audit, small network, not sold to residents of Italy |
+| **Private Internet Access** | Automatic, outside the US only | About $2/month long-term; renews at about $57/year | No-logs claim audited by Deloitte | US company owned by Kape Technologies, email required |
+| **Windscribe** | A port you replace every 7 days (Pro), or keep with a static IP ($24/year) | Build-A-Plan from $3/month; Pro $69/year | Open-source clients, RAM-only servers | Canada (5 Eyes), no dedicated no-logs audit, keeps a 30-day data counter and last-activity time |
+| **Mullvad** | **None** (removed in 2023) | €5/month | No email, cash or Monero, RAM-only servers, published audits | Slower seeding |
+| **IVPN** | **None** (removed in September 2023) | $6/month or $60/year | No email, cash or Monero, open-source apps, annual Cure53 audits, Gibraltar | Slower seeding |
+
+To use one of the others:
+
+1. In `.env`, set `VPN_PROVIDER` and the four settings below it to match your
+   provider's row in the comments, then fill in the fields listed for it.
+   Clear any server filters left over from another provider.
+2. Run `./scripts/setup.sh` again. It lists anything that is missing.
+3. **AirVPN and Windscribe:** get a port on the provider's website and put it in
+   `FORWARDED_PORT`. Once the stack is running, enter the same number in
+   qBittorrent under **Tools → Options → Connection**, as the port used for
+   incoming connections. Do both again whenever the port changes.
+4. Run `docker compose up -d`.
+
+Private Internet Access uses OpenVPN here, because Gluetun doesn't support its
+WireGuard servers.
+
 ## Choosing services
 
 Each optional service is a [Compose profile](https://docs.docker.com/compose/how-tos/profiles/).
@@ -134,7 +168,7 @@ Readarr isn't included because the project has been retired.
 ```text
              internet
                 ▲
-                │ WireGuard tunnel (kill switch)
+                │ VPN tunnel (kill switch)
           ┌─────┴─────┐
           │  gluetun  │◄── qbittorrent (shares gluetun's network)
           └─────┬─────┘
@@ -185,8 +219,15 @@ All settings live in `.env`. The full list with comments is in
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `COMPOSE_PROFILES` | *(empty)* | Optional services to run. |
-| `WIREGUARD_PRIVATE_KEY` | required | ProtonVPN WireGuard key with NAT-PMP enabled. |
-| `SERVER_COUNTRIES` / `SERVER_CITIES` | any | Server filters, comma-separated. |
+| `VPN_PROVIDER` | `protonvpn` | See [VPN providers](#vpn-providers). |
+| `VPN_TYPE` | `wireguard` | `openvpn` for Private Internet Access. |
+| `VPN_PORT_FORWARDING` / `PORT_FORWARD_ONLY` | `on` / `on` | Both `off` unless the provider forwards a port automatically. |
+| `PORT_SYNC_MOD` | the port-sync mod | Passes an automatic port to qBittorrent. Set it to empty to turn it off. |
+| `WIREGUARD_PRIVATE_KEY` | *(empty)* | Needed by every provider except Private Internet Access. For ProtonVPN, made with NAT-PMP enabled. |
+| `WIREGUARD_ADDRESSES` / `WIREGUARD_PRESHARED_KEY` | *(empty)* | From the provider's config file. ProtonVPN needs neither. |
+| `OPENVPN_USER` / `OPENVPN_PASSWORD` | *(empty)* | Private Internet Access sign-in. |
+| `SERVER_COUNTRIES` / `SERVER_CITIES` / `SERVER_REGIONS` | any | Server filters, comma-separated. Only use the ones your provider has. |
+| `FORWARDED_PORT` / `FORWARDED_PORT_EXPIRES` | *(empty)* | Port from AirVPN or Windscribe, and its last day. |
 | `GSP_GTN_API_KEY` | required | Shared secret between Gluetun and the port-sync mod. |
 | `QBT_WEBUI_PORT` | `8080` | qBittorrent Web UI port. |
 | `QBT_USERNAME` / `QBT_PASSWORD` | *(empty)* | Optional qBittorrent login for the port-sync mod. |
@@ -197,8 +238,9 @@ All settings live in `.env`. The full list with comments is in
 | `DATA_DIR` | `./data` | Torrents and media. Must be one filesystem for hardlinks to work. |
 | `WATCHTOWER_SCHEDULE` | `0 0 4 * * *` | When Watchtower checks for updates (6-field cron). |
 
-If you leave a required value empty, Compose stops with an error that names
-the variable.
+If `GSP_GTN_API_KEY` is empty, Compose stops with an error that names it. Compose
+doesn't check the VPN sign-in, because each provider needs different values.
+`scripts/setup.sh` lists what is missing, and Gluetun won't start without it.
 
 ## Everyday commands
 
@@ -213,8 +255,8 @@ docker compose down                     # stop (data and config are kept)
 Check that the VPN is working:
 
 ```sh
-docker exec qbittorrent curl -s https://ipinfo.io/ip    # should be a ProtonVPN IP, not yours
-docker logs gluetun 2>&1 | grep -i "port forwarded"     # the port ProtonVPN forwarded
+docker exec qbittorrent curl -s https://ipinfo.io/ip    # should be the VPN's IP, not yours
+docker logs gluetun 2>&1 | grep -i "port forwarded"     # ProtonVPN and Private Internet Access only
 ```
 
 ## Troubleshooting
@@ -222,8 +264,9 @@ docker logs gluetun 2>&1 | grep -i "port forwarded"     # the port ProtonVPN for
 | Symptom | Things to check |
 |---------|-----------------|
 | `required variable ... is missing a value` | That variable is empty in `.env`. |
-| Gluetun keeps restarting or stays unhealthy | Run `docker logs gluetun`. Usually the key is wrong, or no port-forwarding server matches your country or city filter. |
-| No forwarded port in Gluetun's logs | The WireGuard config was made without **NAT-PMP**. Generate a new one and update the key. |
+| Gluetun keeps restarting or stays unhealthy | Run `docker logs gluetun`. Usually the key or password is wrong, a setting is left over from another provider, or no port-forwarding server matches your filters. |
+| No forwarded port in Gluetun's logs | **ProtonVPN:** the WireGuard config was made without **NAT-PMP**. Generate a new one and update the key. **Private Internet Access:** choose a region outside the US. **Others:** this is normal. |
+| Seeding stopped on Windscribe | The port ran out. Get a new one, then update `FORWARDED_PORT` and qBittorrent. |
 | qBittorrent's port never updates | Check the port-sync messages in `docker logs qbittorrent`. A 401 from Gluetun means `GSP_GTN_API_KEY` doesn't match. A qBittorrent auth error means localhost bypass is off and `QBT_USERNAME`/`QBT_PASSWORD` aren't set. |
 | Sonarr or Radarr can't reach qBittorrent | Use host `gluetun`, not `qbittorrent`. |
 | Imports are copies, not hardlinks | `DATA_DIR` spans more than one filesystem, or an app has a different mount. Use the paths in [Wiring](#wiring-the-apps-together). |

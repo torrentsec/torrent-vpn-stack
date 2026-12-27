@@ -109,6 +109,13 @@ test('redactSecrets hides values and assignments', () => {
   assert.match(result, /TZ=Etc\/UTC/);
 });
 
+test('redactSecrets covers every provider secret', () => {
+  const text = 'OPENVPN_PASSWORD=pa ss\nWIREGUARD_PRESHARED_KEY: abc=\nOPENVPN_USER=p123';
+  assert.equal(env.redactSecrets(text), 'OPENVPN_PASSWORD=[hidden]\nWIREGUARD_PRESHARED_KEY: [hidden]\nOPENVPN_USER=p123');
+  const psk = sampleKey();
+  assert.equal(env.redactSecrets(`key ${psk}`, [psk]), 'key [hidden]');
+});
+
 test('redactSecrets handles overlapping values and leaves plain messages alone', () => {
   assert.equal(env.redactSecrets('x secret-long y', ['secret', 'secret-long']), 'x [hidden] y');
   const message = 'required variable WIREGUARD_PRIVATE_KEY is missing a value\nQBT_PASSWORD=\nnext';

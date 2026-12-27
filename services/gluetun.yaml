@@ -9,13 +9,26 @@ services:
     cap_add: [NET_ADMIN]
     devices: [/dev/net/tun:/dev/net/tun]
     environment:
-      VPN_SERVICE_PROVIDER: protonvpn
-      VPN_TYPE: wireguard
-      WIREGUARD_PRIVATE_KEY: ${WIREGUARD_PRIVATE_KEY:?set WIREGUARD_PRIVATE_KEY in .env}
+      # The defaults are for ProtonVPN. .env.example lists what each provider needs.
+      VPN_SERVICE_PROVIDER: ${VPN_PROVIDER:-protonvpn}
+      VPN_TYPE: ${VPN_TYPE:-wireguard}
+      # Compose does not reject empty credentials, because which ones are needed
+      # depends on the provider: PIA uses the OPENVPN_ pair, the others a
+      # WireGuard key. The desktop app and scripts/setup.sh check them, and
+      # Gluetun refuses to start without them.
+      WIREGUARD_PRIVATE_KEY: ${WIREGUARD_PRIVATE_KEY:-}
+      WIREGUARD_PRESHARED_KEY: ${WIREGUARD_PRESHARED_KEY:-}
+      WIREGUARD_ADDRESSES: ${WIREGUARD_ADDRESSES:-}
+      OPENVPN_USER: ${OPENVPN_USER:-}
+      OPENVPN_PASSWORD: ${OPENVPN_PASSWORD:-}
       SERVER_COUNTRIES: ${SERVER_COUNTRIES:-}
       SERVER_CITIES: ${SERVER_CITIES:-}
-      PORT_FORWARD_ONLY: "on" # only P2P servers that support port forwarding
-      VPN_PORT_FORWARDING: "on"
+      SERVER_REGIONS: ${SERVER_REGIONS:-}
+      PORT_FORWARD_ONLY: ${PORT_FORWARD_ONLY:-on} # only servers that support port forwarding
+      VPN_PORT_FORWARDING: ${VPN_PORT_FORWARDING:-on} # ask the provider for a port
+      # A port you reserved yourself (AirVPN, Windscribe). Empty means none;
+      # Gluetun does not start if this is 0.
+      FIREWALL_VPN_INPUT_PORTS: ${FORWARDED_PORT:-}
       # Gluetun >= 3.40 requires auth on its control server. The port-sync
       # mod in qbittorrent uses this key over localhost; port 8000 is never
       # published.

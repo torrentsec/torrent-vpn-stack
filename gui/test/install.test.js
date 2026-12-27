@@ -157,6 +157,102 @@ test('verifyInstall retries until everything is ready, then stops', async (t) =>
   assert.equal(sleeps, 2);
 });
 
+const ADDRESS = { wireguardAddresses: '10.64.0.2/32' };
+
+/** Install with a provider, then check it against a stand-in for Docker. */
+async function verifyWith(t, choices, docker = {}, options = {}) {
+  const s = await setUp(t, choices);
+  const calls = [];
+  let sleeps = 0;
+  const fake = fakeDocker(docker);
+  const result = await install.verifyInstall({
+    installDir: s.installDir,
+    attempts: 3,
+    docker: { compose: (dir, args) => { calls.push(args[0]); return fake.compose(dir, args); } },
+    fetchImpl: async () => ({ status: 200 }),
+    sleepImpl: async () => { sleeps += 1; },
+    ...options,
+  });
+  return { ...s, result, calls, sleeps, incoming: result.checks[2] };
+}
+
+test('verifyInstall: no port forwarding is never "protected"', async (t) => {
+  for (const provider of ['mullvad', 'ivpn']) {
+    // Even a port in the logs does not count.
+    const { result, sleeps, incoming } = await verifyWith(t, { provider, ...ADDRESS });
+    assert.equal(result.verdict, 'running-no-port-forwarding');
+    assert.match(result.headline, /protected by the VPN.*seeding is limited/);
+    assert.equal(incoming.ok, false);
+    assert.equal(sleeps, 0, 'nothing to wait for');
+  }
+  assert.equal((await verifyWith(t, { provider: 'mullvad', ...ADDRESS }, { gluetun: 'unhealthy' })).result.verdict, 'running-unverified');
+  assert.equal((await verifyWith(t, { provider: 'mullvad', ...ADDRESS }, { qbittorrent: 'exited' })).result.verdict, 'not-running');
+});
+
+test('verifyInstall: an entered port is named but not claimed as tested', async (t) => {
+  const airvpn = { provider: 'airvpn', ...ADDRESS, wireguardPresharedKey: sampleKey(), forwardedPort: '45678' };
+  const { result, calls, incoming } = await verifyWith(t, airvpn, { logs: '' });
+  assert.equal(result.verdict, 'protected');
+  assert.equal(result.pfType, 'static');
+  assert.match(incoming.detail, /45678, which you entered. It has not been tested/);
+  assert.match(result.detail, /45678.*not been tested/);
+  assert.doesNotMatch(incoming.detail, /opened|Proton/);
+  assert.ok(!calls.includes('logs'));
+  assert.equal((await verifyWith(t, airvpn, { gluetun: 'starting' })).result.verdict, 'running-unverified');
+});
+
+test('verifyInstall: a missing or expired Windscribe port is not "protected"', async (t) => {
+  const windscribe = { provider: 'windscribe', ...ADDRESS };
+  const missing = await verifyWith(t, windscribe);
+  assert.equal(missing.result.verdict, 'running-unverified');
+  assert.match(missing.incoming.detail, /not set/);
+  const dated = { ...windscribe, forwardedPort: '40000', forwardedPortExpires: '2099-01-03' };
+  const current = await verifyWith(t, dated, {}, { now: new Date(2099, 0, 3, 23) });
+  assert.equal(current.result.verdict, 'protected');
+  assert.match(current.incoming.detail, /runs out on 2099-01-03/);
+  const expired = await verifyWith(t, dated, {}, { now: new Date(2099, 0, 4) });
+  assert.equal(expired.result.verdict, 'running-unverified');
+  assert.match(expired.incoming.detail, /expired on 2099-01-03/);
+});
+
+test('verifyInstall: PIA needs evidence of a port, like ProtonVPN', async (t) => {
+  const pia = { provider: 'pia', wireguardPrivateKey: '', openvpnUser: 'p1', openvpnPassword: 'secret99' };
+  const { result, incoming, installDir } = await verifyWith(t, pia);
+  assert.equal(result.verdict, 'protected');
+  assert.equal(incoming.detail, 'Private Internet Access opened port 51234 for you.');
+  assert.equal((await verifyWith(t, pia, { logs: '' })).result.verdict, 'running-unverified');
+  const summary = await install.readInstall(installDir);
+  assert.equal(summary.settings.provider, 'pia');
+  assert.equal(summary.hasVpnCredentials, true);
+  assert.equal(summary.hasWireGuardKey, false);
+  assert.ok(!JSON.stringify(summary).includes('secret99'));
+});
+
+test('an install from before other providers were supported still works', async (t) => {
+  const { installDir, key, write } = await setUp(t);
+  const old = `WIREGUARD_PRIVATE_KEY=${key}\nGSP_GTN_API_KEY=abc\nCOMPOSE_PROFILES=\n`;
+  fs.writeFileSync(path.join(installDir, '.env'), old);
+  const summary = await install.readInstall(installDir);
+  assert.equal(summary.settings.provider, 'protonvpn');
+  assert.equal(summary.hasVpnCredentials, true);
+  const result = await install.verifyInstall({ installDir, docker: fakeDocker(), attempts: 1, fetchImpl: async () => ({ status: 200 }) });
+  assert.equal(result.verdict, 'protected');
+  await write({ services: ['sonarr'] });
+  const env = parseEnv(read(installDir, '.env'));
+  assert.equal(env.WIREGUARD_PRIVATE_KEY, key);
+  assert.equal(env.GSP_GTN_API_KEY, 'abc');
+  assert.equal(env.VPN_PROVIDER, 'protonvpn');
+});
+
+test('writeInstall names the setting a provider still needs', async (t) => {
+  const { installDir, write } = await setUp(t);
+  const before = read(installDir, '.env');
+  await assert.rejects(write({ provider: 'mullvad', wireguardPrivateKey: sampleKey() }), { code: 'INVALID_CHOICES', field: 'wireguardAddresses' });
+  await assert.rejects(write({ provider: 'mullvad', ...ADDRESS }), { code: 'INVALID_CHOICES', field: 'wireguardPrivateKey' });
+  await assert.rejects(write({ provider: 'nope' }), { code: 'INVALID_CHOICES' });
+  assert.equal(read(installDir, '.env'), before);
+});
+
 test('findForwardedPort uses only current evidence', () => {
   const find = install.findForwardedPort;
   assert.equal(find(FORWARDED), 51234);

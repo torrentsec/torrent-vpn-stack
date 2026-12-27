@@ -13,7 +13,9 @@ services:
     environment:
       WEBUI_PORT: ${QBT_WEBUI_PORT:-8080}
       # Keeps qBittorrent's listening port equal to the forwarded VPN port.
-      DOCKER_MODS: ghcr.io/t-anc/gsp-qbittorent-gluetun-sync-port-mod:main
+      # Only for providers where Gluetun gets the port. "-" rather than ":-" is
+      # deliberate: PORT_SYNC_MOD= (empty) turns the mod off.
+      DOCKER_MODS: ${PORT_SYNC_MOD-ghcr.io/t-anc/gsp-qbittorent-gluetun-sync-port-mod:main}
       GSP_GTN_API_KEY: ${GSP_GTN_API_KEY:?set GSP_GTN_API_KEY in .env}
       # Optional. Leave empty to use "Bypass authentication for clients on
       # localhost" in qBittorrent instead.

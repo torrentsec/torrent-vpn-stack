@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { DEMO_BANNER, createMockBackend } = require('../src/core/mock');
+const { DEMO_BANNER, DEMO_OTHER_PROVIDER, createMockBackend } = require('../src/core/mock');
 const { createDockerClient, parseComposePs } = require('../src/core/docker');
 const { findForwardedPort } = require('../src/core/install');
 
@@ -39,6 +39,18 @@ test('demo results have the same fields as real ones', async () => {
   const ps = await mock.compose('/x', ['ps']);
   assert.deepEqual(parseComposePs(ps.stdout).map((e) => e.service), ['qbittorrent', 'gluetun', 'sonarr']);
   assert.equal(findForwardedPort((await mock.logs()).lines.join('\n')), 54321);
+});
+
+test('the demo can show a provider without port forwarding', async () => {
+  const mock = createMockBackend(DEMO_OTHER_PROVIDER);
+  const result = await mock.verify();
+  assert.equal(result.verdict, 'running-no-port-forwarding');
+  assert.equal(result.provider, 'mullvad');
+  assert.match(result.headline, /^Demo: .*seeding is limited/);
+  assert.equal(findForwardedPort((await mock.logs()).lines.join('\n')), null);
+  await mock.install({ provider: 'airvpn' });
+  assert.equal((await mock.verify()).verdict, 'protected');
+  assert.throws(() => createMockBackend({ provider: 'nope' }), /Unknown VPN provider/);
 });
 
 test('demo stack can be stopped and started', async () => {

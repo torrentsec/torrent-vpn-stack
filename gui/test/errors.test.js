@@ -26,6 +26,24 @@ const CASES = {
   'port-sync-key-mismatch': ['qbittorrent | Gluetun control server returned 401', 'HTTP 401 from http://localhost:8000/v1/portforward'],
   'qbittorrent-login': ['qBittorrent authentication failed', 'could not log in: qbittorrent returned 403 Forbidden'],
   'permission-denied': ["mkdir: cannot create directory '/config/x': Permission denied", Object.assign(new Error('open'), { code: 'EACCES' })],
+  'vpn-credentials': [
+    'gluetun | ERROR [openvpn] AUTH: Received control message: AUTH_FAILED', 'Your credentials might be wrong',
+    'ERROR VPN settings: OpenVPN settings: user is empty', 'port forwarding password is empty',
+  ],
+  'wireguard-address-missing': ['ERROR VPN settings: Wireguard settings: interface address is not set'],
+  'preshared-key': ['ERROR Wireguard settings: pre-shared key is not set', 'Wireguard settings: pre-shared key is not valid: wgtypes: incorrect key size: 3'],
+  'forwarded-port-expired': [
+    'Forwarded port 40000 expired on 2027-01-03.', 'The forwarded port is not set.', 'ERROR firewall settings: VPN input ports: cannot have a zero port',
+  ],
+  'region-no-port-forwarding': [
+    'ERROR [vpn] finding a VPN server: no server found: for VPN openvpn; protocol udp; region us east; port forwarding only',
+    'no server found: for VPN openvpn; protocol udp; regions us east, us west; port forwarding only',
+  ],
+  'provider-settings-mismatch': [
+    'ERROR port forwarding settings: port forwarding cannot be enabled: value is not one of the possible choices',
+    'for VPN service provider mullvad: port forwarding only filter is not supported',
+    'for VPN service provider private internet access: the country specified is not valid: no choice',
+  ],
   'no-forwarded-port': [
     'No forwarded port', 'ERROR [vpn] starting port forwarding service: connection refused', 'NAT-PMP request timed out',
   ],
@@ -47,6 +65,19 @@ for (const [id, inputs] of Object.entries(CASES)) {
     }
   });
 }
+
+test('port forwarding advice fits the provider', () => {
+  const text = 'ERROR [vpn] starting port forwarding service: refused';
+  assert.match(translateError(text).whatHappened, /ProtonVPN/);
+  assert.deepEqual(translateError(text, { provider: 'protonvpn' }), translateError(text));
+  const [pia] = translateLogLines([text], { provider: 'pia' });
+  assert.equal(pia.id, 'no-forwarded-port');
+  assert.match(pia.whatHappened, /Private Internet Access/);
+  assert.match(pia.why, /outside the US/);
+  assert.doesNotMatch(JSON.stringify(pia), /Proton|NAT-PMP/);
+  // PIA renews its port by itself; this is not a problem.
+  assert.deepEqual(translateLogLines(['WARN [port forwarding] Forwarded port data expired on Mon, 04 Jan 2027 00:00:00 UTC, getting another one']), []);
+});
 
 test('translateError reads stderr from failed commands', () => {
   assert.equal(translateError({ code: 1, stderr: 'no space left on device' }).id, 'disk-full');

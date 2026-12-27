@@ -1,5 +1,7 @@
 'use strict';
 
+const { DEFAULT_PROVIDER, getProvider } = require('./providers');
+
 const FAILED = '(?:fail|error|refused|time(?:d )?out|not supported|unsupported)';
 const re = (source) => new RegExp(source, 'i');
 
@@ -47,7 +49,7 @@ const RULES = [
     test: /required variable \S+ is missing a value/i,
     title: 'A setting is missing',
     whatHappened: 'One of the required settings is empty.',
-    why: 'The VPN key and the internal access key must both be filled in before anything can start.',
+    why: 'Your VPN sign-in and the internal access key must be filled in before anything can start.',
     fixLabel: 'Review settings',
     fixAction: 'open-settings',
   },
@@ -115,6 +117,61 @@ const RULES = [
     fixAction: 'open-permissions-help',
   },
   {
+    id: 'vpn-credentials',
+    test: /AUTH_FAILED|credentials might be wrong|(?:openvpn|port forwarding).*(?:user(?:name)?|password) is empty/i,
+    title: 'The VPN did not accept your sign-in',
+    whatHappened: 'The VPN provider refused the username or password.',
+    why: 'One of them is missing or mistyped, or your subscription has ended.',
+    fixLabel: 'Check VPN settings',
+    fixAction: 'open-vpn-settings',
+  },
+  {
+    id: 'wireguard-address-missing',
+    test: /interface address is not set|WIREGUARD_ADDRESSES\b.*(?:missing|not set|empty)/i,
+    title: 'The VPN address is missing',
+    whatHappened: 'The VPN could not start, because no address was entered.',
+    why: 'This provider needs the Address value from the same config file as your key.',
+    fixLabel: 'Enter the address',
+    fixAction: 'open-vpn-settings',
+  },
+  {
+    id: 'preshared-key',
+    test: /pre-?shared[ _]key\b.*(?:not set|not valid|missing|empty)/i,
+    title: 'The preshared key is missing or wrong',
+    whatHappened: 'The VPN could not start with the preshared key it was given.',
+    why: 'AirVPN always needs the PresharedKey value from the config file. Windscribe needs it if the file has one.',
+    fixLabel: 'Enter the preshared key',
+    fixAction: 'open-vpn-settings',
+  },
+  {
+    // The first two are this app's own words; providers drop a port silently.
+    id: 'forwarded-port-expired',
+    test: /forwarded port (?:\d+ )?(?:has )?expired|forwarded port is not set|VPN input ports: cannot have a zero port/i,
+    title: 'Your forwarded port needs replacing',
+    whatHappened: 'The port for incoming connections has run out, or none was entered.',
+    why: 'You get this port on your VPN provider\'s website. Some ports, such as Windscribe\'s 7-day ones, stop working and must be replaced.',
+    fixLabel: 'Enter a new port',
+    fixAction: 'open-vpn-settings',
+  },
+  {
+    id: 'region-no-port-forwarding',
+    test: /no server found.*\bregions? (?:.*, )?(?:us\b|united states).*port forwarding only/i,
+    title: 'This region has no port forwarding',
+    whatHappened: 'No suitable VPN server was found in the US region you chose.',
+    why: 'Private Internet Access does not offer port forwarding on its US servers.',
+    fixLabel: 'Choose a region outside the US',
+    fixAction: 'open-vpn-settings',
+  },
+  {
+    id: 'provider-settings-mismatch',
+    test: /port forwarding cannot be enabled|port forwarding only filter is not supported|the (?:country|region|city) specified is not valid/i,
+    title: 'Some settings do not suit your VPN provider',
+    whatHappened: 'The VPN could not start, because a setting does not work with the provider you chose.',
+    why: 'Providers differ in port forwarding and in how they name places. This can happen when settings are left over from another provider.',
+    fixLabel: 'Check VPN settings',
+    fixAction: 'open-vpn-settings',
+  },
+  {
     id: 'no-forwarded-port',
     test: re(`no forwarded port|(?:nat-?pmp|port.forward\\w*).*${FAILED}|${FAILED}.*(?:nat-?pmp|port.forward)`),
     title: 'Incoming connections are not set up',
@@ -157,18 +214,34 @@ function toText(input) {
   return [input.message, input.code, input.stderr].filter(Boolean).join('\n');
 }
 
-/** Explain a Docker, Compose or log error in plain words. */
-function translateError(textOrError) {
+// The advice in RULES is for ProtonVPN; its key options do not exist elsewhere.
+function forProvider(message, id) {
+  const provider = getProvider(id);
+  if (message.id !== 'no-forwarded-port' || !provider || provider.id === DEFAULT_PROVIDER) return message;
+  return {
+    ...message,
+    whatHappened: `${provider.displayName} did not open a port for your downloads.`,
+    why: provider.warnings[0],
+    fixLabel: 'Check VPN settings',
+    fixAction: 'open-vpn-settings',
+  };
+}
+
+/**
+ * Explain a Docker, Compose or log error in plain words. Give the id of the
+ * VPN provider, if known, for advice that fits it.
+ */
+function translateError(textOrError, { provider } = {}) {
   const text = toText(textOrError);
   const { test, ...message } = RULES.find((rule) => rule.test.test(text)) ?? UNKNOWN;
-  return message;
+  return forProvider(message, provider);
 }
 
 /** Recognised problems in a set of log lines, each listed once. */
-function translateLogLines(lines = []) {
+function translateLogLines(lines = [], options = {}) {
   const found = new Map();
   for (const line of lines) {
-    const message = translateError(line);
+    const message = translateError(line, options);
     if (message.id !== 'unknown' && !found.has(message.id)) found.set(message.id, message);
   }
   return [...found.values()];

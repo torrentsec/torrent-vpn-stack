@@ -24,12 +24,107 @@ jobs:
       - name: Every toggle on
         run: docker compose --profile '*' config --quiet
 
-      - name: Missing secrets are rejected
+      # Compose requires only GSP_GTN_API_KEY. It does not check VPN credentials,
+      # because which ones are needed depends on the provider.
+      - name: A missing GSP_GTN_API_KEY is rejected
         run: |
-          if docker compose --env-file .env.example config --quiet 2>/dev/null; then
-            echo "Expected an error for empty WIREGUARD_PRIVATE_KEY / GSP_GTN_API_KEY" >&2
+          if docker compose --env-file .env.example config --quiet 2>error.txt; then
+            echo "Expected an error for an empty GSP_GTN_API_KEY" >&2
             exit 1
           fi
+          grep GSP_GTN_API_KEY error.txt
+
+  # Checks that each provider's settings reach the containers. The credentials
+  # are made up, so this does not show that a VPN connection works.
+  providers:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { provider: protonvpn, type: wireguard, forwarding: "on", only: "on", fields: key }
+          - { provider: mullvad, type: wireguard, forwarding: "off", only: "off", fields: key address }
+          - { provider: ivpn, type: wireguard, forwarding: "off", only: "off", fields: key address }
+          - { provider: airvpn, type: wireguard, forwarding: "off", only: "off", fields: key address preshared port }
+          - { provider: private internet access, type: openvpn, forwarding: "on", only: "true", fields: login }
+          - { provider: windscribe, type: wireguard, forwarding: "off", only: "off", fields: key address port expiry }
+    env:
+      PROVIDER: ${{ matrix.provider }}
+      TYPE: ${{ matrix.type }}
+      FORWARDING: ${{ matrix.forwarding }}
+      ONLY: ${{ matrix.only }}
+      FIELDS: ${{ matrix.fields }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create a test .env
+        run: |
+          cp .env.example .env
+          set_value() { sed -i "s|^$1=.*|$1=$2|" .env; }
+          set_value GSP_GTN_API_KEY dummy
+          set_value VPN_PROVIDER "$PROVIDER"
+          set_value VPN_TYPE "$TYPE"
+          set_value VPN_PORT_FORWARDING "$FORWARDING"
+          set_value PORT_FORWARD_ONLY "$ONLY"
+          if [ "$FORWARDING" = off ]; then set_value PORT_SYNC_MOD ""; fi
+          for field in $FIELDS; do
+            case "$field" in
+              key) set_value WIREGUARD_PRIVATE_KEY "$(head -c 32 /dev/urandom | base64)" ;;
+              preshared) set_value WIREGUARD_PRESHARED_KEY "$(head -c 32 /dev/urandom | base64)" ;;
+              address) set_value WIREGUARD_ADDRESSES 10.64.0.2/32 ;;
+              login) set_value OPENVPN_USER p0000000; set_value OPENVPN_PASSWORD dummy ;;
+              port) set_value FORWARDED_PORT 51234 ;;
+              expiry) set_value FORWARDED_PORT_EXPIRES 2030-01-31 ;;
+            esac
+          done
+
+      - name: Core services only
+        run: docker compose config --quiet
+
+      - name: Every toggle on
+        run: docker compose --profile '*' config --quiet
+
+      - name: Settings reach the containers
+        run: |
+          docker compose config --format json > stack.json
+          expect() {
+            actual="$(jq -r "$1" stack.json)"
+            if [ "$actual" != "$2" ]; then
+              echo "$1: expected '$2', got '$actual'" >&2
+              exit 1
+            fi
+          }
+          gluetun=.services.gluetun.environment
+          expect "$gluetun.VPN_SERVICE_PROVIDER" "$PROVIDER"
+          expect "$gluetun.VPN_TYPE" "$TYPE"
+          expect "$gluetun.VPN_PORT_FORWARDING" "$FORWARDING"
+          expect "$gluetun.PORT_FORWARD_ONLY" "$ONLY"
+          case " $FIELDS " in *" port "*) port=51234 ;; *) port="" ;; esac
+          expect "$gluetun.FIREWALL_VPN_INPUT_PORTS" "$port"
+          if [ "$FORWARDING" = on ]; then sync=true; else sync=false; fi
+          expect '.services.qbittorrent.environment.DOCKER_MODS != ""' "$sync"
+
+      - name: Setup script finds nothing missing
+        run: |
+          ./scripts/setup.sh | tee setup.txt
+          grep '^Ready' setup.txt
+
+  # An .env from before other providers were supported has none of the new keys.
+  existing-env:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: An older ProtonVPN .env still gives the same settings
+        run: |
+          printf '%s\n' 'WIREGUARD_PRIVATE_KEY=dummy' 'SERVER_COUNTRIES=' 'SERVER_CITIES=' 'GSP_GTN_API_KEY=dummy' > .env
+          docker compose config --format json | jq -e '
+            .services.gluetun.environment as $vpn
+            | $vpn.VPN_SERVICE_PROVIDER == "protonvpn"
+            and $vpn.VPN_TYPE == "wireguard"
+            and $vpn.VPN_PORT_FORWARDING == "on"
+            and $vpn.PORT_FORWARD_ONLY == "on"
+            and $vpn.FIREWALL_VPN_INPUT_PORTS == ""
+            and (.services.qbittorrent.environment.DOCKER_MODS | startswith("ghcr.io/t-anc/"))'
 
   shell:
     runs-on: ubuntu-latest

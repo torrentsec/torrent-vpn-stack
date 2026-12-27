@@ -2,13 +2,29 @@
 
 const crypto = require('node:crypto');
 const { normaliseSelection } = require('./config');
+const { validateWireGuardKey } = require('./fields');
+const {
+  DERIVED_KEYS, PROVIDER_CHOICES, PROVIDER_FIELD_KEYS, cleanChoice, derivedEnv, envFor, getProvider, providerFromEnv, usesKey,
+} = require('./providers');
 
 // Order and comments used when writing a new .env.
 const ENV_KEYS = Object.freeze([
   { key: 'COMPOSE_PROFILES', comment: 'Optional services to run, comma-separated.' },
-  { key: 'WIREGUARD_PRIVATE_KEY', comment: 'ProtonVPN WireGuard key, created with NAT-PMP (Port Forwarding) on. Keep it secret.' },
+  { key: 'VPN_PROVIDER', comment: 'VPN provider and connection type. These five settings belong together.' },
+  { key: 'VPN_TYPE' },
+  { key: 'VPN_PORT_FORWARDING' },
+  { key: 'PORT_FORWARD_ONLY' },
+  { key: 'PORT_SYNC_MOD' },
+  { key: 'WIREGUARD_PRIVATE_KEY', comment: 'VPN sign-in. Only the ones your provider uses are filled in. Keep them secret.' },
+  { key: 'WIREGUARD_PRESHARED_KEY' },
+  { key: 'WIREGUARD_ADDRESSES' },
+  { key: 'OPENVPN_USER' },
+  { key: 'OPENVPN_PASSWORD' },
   { key: 'SERVER_COUNTRIES', comment: 'Optional VPN server filters, comma-separated. Empty means any.' },
   { key: 'SERVER_CITIES' },
+  { key: 'SERVER_REGIONS' },
+  { key: 'FORWARDED_PORT', comment: 'Port you got from the provider yourself, and its last day (YYYY-MM-DD). Empty if not used.' },
+  { key: 'FORWARDED_PORT_EXPIRES' },
   { key: 'GSP_GTN_API_KEY', comment: 'Shared secret used to read the forwarded port. Generated for you.' },
   { key: 'QBT_WEBUI_PORT', comment: 'qBittorrent web page port and optional login for port syncing.' },
   { key: 'QBT_USERNAME' },
@@ -23,7 +39,9 @@ const ENV_KEYS = Object.freeze([
   { key: 'WATCHTOWER_SCHEDULE', comment: 'When automatic updates run, if enabled (6-field cron).' },
 ]);
 
-const SECRET_KEYS = Object.freeze(['WIREGUARD_PRIVATE_KEY', 'GSP_GTN_API_KEY', 'QBT_PASSWORD']);
+const SECRET_KEYS = Object.freeze([
+  'WIREGUARD_PRIVATE_KEY', 'WIREGUARD_PRESHARED_KEY', 'OPENVPN_PASSWORD', 'GSP_GTN_API_KEY', 'QBT_PASSWORD',
+]);
 
 const LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=(.*)$/;
 
@@ -103,19 +121,6 @@ function serializeEnv(values, existingText = '') {
   return `${lines.join('\n')}\n`;
 }
 
-/** @returns {{valid: boolean, reason: string|null}} */
-function validateWireGuardKey(key) {
-  const text = typeof key === 'string' ? key.trim() : '';
-  if (!text) return { valid: false, reason: 'Paste your key to continue.' };
-  if (text.length !== 44) {
-    return { valid: false, reason: `A key is 44 characters long. This one has ${text.length}.` };
-  }
-  if (!/^[A-Za-z0-9+/]{43}=$/.test(text) || Buffer.from(text, 'base64').length !== 32) {
-    return { valid: false, reason: 'This does not look like a key. Copy the whole PrivateKey value, including the "=" at the end.' };
-  }
-  return { valid: true, reason: null };
-}
-
 const ALPHANUMERIC = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
 function generateApiKey() {
@@ -130,9 +135,7 @@ function defaultsForPlatform({ platform = process.platform, uid, gid, timeZone }
   const id = (n) => (platform !== 'win32' && Number.isInteger(n) && n > 0 ? String(n) : '1000');
   return {
     COMPOSE_PROFILES: '',
-    WIREGUARD_PRIVATE_KEY: '',
-    SERVER_COUNTRIES: '',
-    SERVER_CITIES: '',
+    ...Object.fromEntries(PROVIDER_FIELD_KEYS.map((key) => [key, ''])),
     GSP_GTN_API_KEY: '',
     QBT_WEBUI_PORT: '8080',
     QBT_USERNAME: '',
@@ -149,9 +152,7 @@ function defaultsForPlatform({ platform = process.platform, uid, gid, timeZone }
 }
 
 const CHOICE_TO_KEY = Object.freeze({
-  wireguardPrivateKey: 'WIREGUARD_PRIVATE_KEY',
-  serverCountries: 'SERVER_COUNTRIES',
-  serverCities: 'SERVER_CITIES',
+  ...PROVIDER_CHOICES,
   apiKey: 'GSP_GTN_API_KEY',
   qbtPort: 'QBT_WEBUI_PORT',
   qbtUsername: 'QBT_USERNAME',
@@ -167,20 +168,53 @@ const CHOICE_TO_KEY = Object.freeze({
 });
 
 /**
+ * Existing values with the provider's own settings in place. Moving to another
+ * provider empties the sign-in, server and port settings, because one
+ * provider's values never work with another. `values.VPN_PROVIDER` is left
+ * alone if it names a provider we do not know.
+ */
+function withProvider(existing, chosenId) {
+  const current = providerFromEnv(existing);
+  if (chosenId !== undefined && !getProvider(chosenId)) throw new Error(`Unknown VPN provider: ${chosenId}`);
+  const provider = chosenId === undefined ? current : getProvider(chosenId);
+  if (!provider) return { values: { ...existing }, provider: null };
+  if (provider !== current) return { values: { ...existing, ...envFor({ provider: provider.id }) }, provider };
+
+  const values = { ...existing };
+  const derived = derivedEnv(provider.id);
+  for (const key of DERIVED_KEYS) {
+    // Compose gives an empty PORT_SYNC_MOD a meaning (off), so it counts as set.
+    const missing = values[key] === undefined || (values[key] === '' && key !== 'PORT_SYNC_MOD');
+    if (chosenId !== undefined || missing) values[key] = derived[key];
+  }
+  return { values, provider };
+}
+
+/**
  * Combine choices, existing values and defaults, in that order of priority.
  * A blank secret in `choices` means "keep what is there", never "erase it".
  */
 function buildEnvValues(choices = {}, existing = {}, defaults = defaultsForPlatform()) {
-  const values = { ...existing };
+  const { values, provider } = withProvider(existing, choices.provider);
+  const before = { ...values };
   for (const [key, fallback] of Object.entries(defaults)) {
     if (!values[key]) values[key] = fallback;
   }
   for (const [name, key] of Object.entries(CHOICE_TO_KEY)) {
     if (choices[name] === undefined || choices[name] === null) continue;
-    const value = Array.isArray(choices[name]) ? choices[name].join(',') : String(choices[name]).trim();
+    const value = cleanChoice(key, choices[name]);
     if (!value && SECRET_KEYS.includes(key)) continue;
     // Passwords may legitimately start or end with a space.
     values[key] = key === 'QBT_PASSWORD' ? String(choices[name]) : value || defaults[key] || '';
+  }
+  // These come from the same config file, so an old one never suits a new key.
+  if (choices.wireguardPresharedKey === '' && values.WIREGUARD_PRIVATE_KEY !== before.WIREGUARD_PRIVATE_KEY) {
+    values.WIREGUARD_PRESHARED_KEY = '';
+  }
+  // Likewise, an old end date says nothing about a new port.
+  if (!choices.forwardedPortExpires && values.FORWARDED_PORT !== (before.FORWARDED_PORT ?? '')) values.FORWARDED_PORT_EXPIRES = '';
+  if (provider && choices.provider !== undefined) {
+    for (const key of PROVIDER_FIELD_KEYS) if (!usesKey(provider, key)) values[key] = '';
   }
   if (choices.services !== undefined) {
     values.COMPOSE_PROFILES = normaliseSelection(choices.services).join(',');

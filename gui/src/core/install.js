@@ -9,6 +9,9 @@ const {
 const {
   buildEnvValues, defaultsForPlatform, parseEnv, serializeEnv, validateWireGuardKey,
 } = require('./env');
+const {
+  DEFAULT_PROVIDER, portCheck, portVerdict, providerFromEnv, validateProviderChoices, validateProviderEnv, warningsForChoices,
+} = require('./providers');
 const { parseComposePs } = require('./docker');
 
 // Same layout as scripts/setup.sh.
@@ -79,13 +82,9 @@ const readEnvText = (dir, fsImpl = fsp) => unlessMissing(fsImpl.readFile(path.jo
 function planInstall(choices = {}) {
   const selected = normaliseSelection(choices.services);
   const services = [...ALWAYS_ON, ...selected];
-  const errors = [];
-  const warnings = [];
+  const errors = validateProviderChoices(choices);
+  const warnings = warningsForChoices(choices);
 
-  if (choices.wireguardPrivateKey) {
-    const check = validateWireGuardKey(choices.wireguardPrivateKey);
-    if (!check.valid) errors.push({ field: 'wireguardPrivateKey', message: check.reason });
-  }
   if (choices.qbtPort !== undefined) {
     const port = Number(choices.qbtPort);
     if (!Number.isInteger(port) || port < 1024 || port > 65535) {
@@ -142,8 +141,11 @@ async function writeInstall({
   const envText = await readEnvText(dir, fsImpl);
   const user = process.platform === 'win32' ? {} : { uid: process.getuid(), gid: process.getgid() };
   const env = buildEnvValues(choices, parseEnv(envText), defaultsForPlatform(user));
-  const keyCheck = validateWireGuardKey(env.WIREGUARD_PRIVATE_KEY);
-  if (!keyCheck.valid) throw fail('INVALID_WIREGUARD_KEY', keyCheck.reason);
+  const [providerError] = validateProviderEnv(env);
+  if (providerError) {
+    const protonKey = providerFromEnv(env)?.id === DEFAULT_PROVIDER && providerError.envKey === 'WIREGUARD_PRIVATE_KEY';
+    throw Object.assign(fail(protonKey ? 'INVALID_WIREGUARD_KEY' : 'INVALID_CHOICES', providerError.message), { field: providerError.field });
+  }
   const nextEnvText = serializeEnv(env, envText);
 
   // The marker goes first so a half-finished install can be retried or removed.
@@ -194,6 +196,7 @@ async function readInstall(installDir) {
   const marker = await readMarker(dir);
   if (!marker) return null;
   const env = parseEnv(await readEnvText(dir));
+  const provider = providerFromEnv(env);
   return {
     installDir: dir,
     marker,
@@ -201,12 +204,17 @@ async function readInstall(installDir) {
     settings: {
       serverCountries: env.SERVER_COUNTRIES || '',
       serverCities: env.SERVER_CITIES || '',
+      provider: provider?.id ?? null,
+      serverRegions: env.SERVER_REGIONS || '',
+      forwardedPort: env.FORWARDED_PORT || '',
+      forwardedPortExpires: env.FORWARDED_PORT_EXPIRES || '',
       qbtPort: Number(env.QBT_WEBUI_PORT) || 8080,
       timeZone: env.TZ || 'Etc/UTC',
       bindAddress: env.BIND_ADDRESS || '127.0.0.1',
       ...storageDirs(dir, env),
     },
     hasWireGuardKey: validateWireGuardKey(env.WIREGUARD_PRIVATE_KEY).valid,
+    hasVpnCredentials: validateProviderEnv(env).length === 0,
     hasApiKey: Boolean(env.GSP_GTN_API_KEY),
     hasQbtLogin: Boolean(env.QBT_USERNAME && env.QBT_PASSWORD),
   };
@@ -247,8 +255,11 @@ async function isReachable(url, fetchImpl) {
 
 /**
  * Check a started install, retrying while it comes up. The verdict is
- * "protected" only with every piece of evidence: Gluetun healthy, a forwarded
- * port, and qBittorrent running. Anything less is reported as unverified.
+ * "protected" only with Gluetun healthy, qBittorrent running, and a port:
+ *   auto               Gluetun's logs show a forwarded port
+ *   static, ephemeral  one was entered and has not expired (it is not tested)
+ *   none               never; it is "running-no-port-forwarding" instead
+ * Anything less is reported as unverified.
  */
 async function verifyInstall({
   docker,
@@ -256,8 +267,12 @@ async function verifyInstall({
   fetchImpl = fetch,
   sleepImpl = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
   attempts = 24,
+  now = new Date(),
 }) {
   const env = parseEnv(await readEnvText(installDir));
+  const provider = providerFromEnv(env);
+  // An unknown provider gets the strictest treatment: evidence from the logs.
+  const pfType = provider?.pfType ?? 'auto';
   const expected = [...ALWAYS_ON, ...parseProfiles(env.COMPOSE_PROFILES)];
   const bind = env.BIND_ADDRESS;
   const url = serviceUrl('qbittorrent', {
@@ -282,10 +297,11 @@ async function verifyInstall({
     const running = (id) => find(id)?.state === 'running';
     const missing = expected.filter((id) => !running(id)).map((id) => getService(id).plainName);
     const vpnOk = running('gluetun') && find('gluetun').health === 'healthy';
-    const port = vpnOk ? findForwardedPort(await output(['logs', '--no-color', '--no-log-prefix', 'gluetun'])) : null;
+    const evidencePort = vpnOk && pfType === 'auto' ? findForwardedPort(await output(['logs', '--no-color', '--no-log-prefix', 'gluetun'])) : null;
     const downloadsRunning = running('qbittorrent');
     const reachable = downloadsRunning && await isReachable(url, fetchImpl);
 
+    const incoming = portCheck({ provider, env, evidencePort, now });
     const checks = [
       {
         id: 'services',
@@ -299,12 +315,7 @@ async function verifyInstall({
         ok: vpnOk,
         detail: vpnOk ? 'The VPN reports a working connection.' : 'The VPN has not reported a working connection.',
       },
-      {
-        id: 'forwarded-port',
-        label: 'Incoming connections are set up',
-        ok: port !== null,
-        detail: port !== null ? `ProtonVPN opened port ${port} for you.` : 'No forwarded port from ProtonVPN was found.',
-      },
+      incoming,
       {
         id: 'qbittorrent-web',
         label: 'Downloads page opens',
@@ -312,10 +323,13 @@ async function verifyInstall({
         detail: reachable ? `Ready at ${url}` : `No answer from ${url} yet.`,
       },
     ];
-    let verdict = 'not-running';
-    if (downloadsRunning) verdict = vpnOk && port !== null ? 'protected' : 'running-unverified';
-    result = { checks, verdict };
-    if (checks.every((c) => c.ok)) break;
+    result = {
+      checks,
+      ...portVerdict({ provider, vpnOk, downloadsRunning, check: incoming }),
+      provider: provider?.id ?? null,
+      pfType,
+    };
+    if (checks.every((c) => c.ok || c.expected)) break;
   }
   return result;
 }
