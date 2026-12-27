@@ -1,0 +1,37 @@
+# Seedbox pull: copies finished downloads from a remote seedbox into
+# data/torrents over SFTP. Used only by compose.seedbox.yaml, where it is always
+# on. What it does and when is described in scripts/seedbox-pull.sh.
+services:
+  seedbox-pull:
+    extends: { file: services/_base.yaml, service: base }
+    image: rclone/rclone:1 # v1 line: fixes without breaking changes
+    container_name: seedbox-pull
+    # Your user, so Sonarr and Radarr can hardlink the files. It must also be
+    # able to read the SSH key.
+    user: ${PUID:-1000}:${PGID:-1000}
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    entrypoint: [/bin/sh, /usr/local/bin/seedbox-pull.sh]
+    environment:
+      UMASK: ${UMASK:-002}
+      SEEDBOX_HOST: ${SEEDBOX_HOST:-}
+      SEEDBOX_PORT: ${SEEDBOX_PORT:-22}
+      SEEDBOX_USER: ${SEEDBOX_USER:-}
+      SEEDBOX_REMOTE_DIR: ${SEEDBOX_REMOTE_DIR:-}
+      SEEDBOX_PULL_INTERVAL: ${SEEDBOX_PULL_INTERVAL:-300}
+      SEEDBOX_BW_LIMIT: ${SEEDBOX_BW_LIMIT:-}
+      # Empty means files are never deleted from the seedbox.
+      SEEDBOX_REMOTE_CLEANUP_DAYS: ${SEEDBOX_REMOTE_CLEANUP_DAYS:-}
+    volumes:
+      - ${DATA_DIR:-./data}/torrents:/data/torrents
+      # Ledger, known_hosts and status.
+      - ${CONFIG_DIR:-./config}/seedbox-pull:/state
+      - ./scripts/seedbox-pull.sh:/usr/local/bin/seedbox-pull.sh:ro
+      # create_host_path: false stops with an error if the key is missing.
+      # Otherwise Docker would create an empty folder in its place.
+      - type: bind
+        source: ${SEEDBOX_KEY_FILE:-./config/seedbox-pull/id_ed25519}
+        target: /run/secrets/seedbox_key
+        read_only: true
+        bind:
+          create_host_path: false

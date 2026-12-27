@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const install = require('../src/core/install');
 const { parseEnv } = require('../src/core/env');
-const { REPO_ROOT, sampleKey, tempDir } = require('./helpers');
+const { REPO_ROOT, SEEDBOX_SERVICE, sampleKey, tempDir } = require('./helpers');
 
 const posix = process.platform !== 'win32';
 const read = (...parts) => fs.readFileSync(path.join(...parts), 'utf8');
@@ -44,7 +44,8 @@ test('writeInstall creates the marker, templates, .env and folders', async (t) =
   assert.ok(!read(installDir, '.stack-setup.json').includes(key));
 
   assert.equal(read(installDir, 'compose.yaml'), read(REPO_ROOT, 'compose.yaml'));
-  assert.deepEqual(fs.readdirSync(path.join(installDir, 'services')), fs.readdirSync(path.join(REPO_ROOT, 'services')));
+  const services = fs.readdirSync(path.join(REPO_ROOT, 'services')).filter((f) => f !== SEEDBOX_SERVICE);
+  assert.deepEqual(fs.readdirSync(path.join(installDir, 'services')), services);
 
   const env = parseEnv(read(installDir, '.env'));
   assert.equal(env.WIREGUARD_PRIVATE_KEY, key);

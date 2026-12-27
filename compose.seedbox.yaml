@@ -1,0 +1,28 @@
+# Entry point for seedbox mode: qBittorrent runs on a remote seedbox, and
+# seedbox-pull copies finished downloads here.
+#
+# To select it, set this in .env, then run `docker compose up -d` as usual:
+#   COMPOSE_FILE=compose.seedbox.yaml
+#
+# This file and compose.yaml are alternatives. Never combine them: this one is
+# complete on its own and leaves out gluetun and qbittorrent on purpose.
+#
+# seedbox-pull always runs; every other service is off until you name it (or
+# `all`) in COMPOSE_PROFILES in your .env file.
+
+include:
+  # Core: always on
+  - { path: services/seedbox-pull.yaml, project_directory: . }
+  # Indexers
+  - { path: services/prowlarr.yaml, project_directory: . }
+  - { path: services/flaresolverr.yaml, project_directory: . }
+  # Library managers
+  - { path: services/sonarr.yaml, project_directory: . }
+  - { path: services/radarr.yaml, project_directory: . }
+  - { path: services/lidarr.yaml, project_directory: . }
+  - { path: services/bazarr.yaml, project_directory: . }
+  # Media server and requests
+  - { path: services/jellyfin.yaml, project_directory: . }
+  - { path: services/seerr.yaml, project_directory: . }
+  # Maintenance
+  - { path: services/watchtower.yaml, project_directory: . }

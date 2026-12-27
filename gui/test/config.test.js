@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const config = require('../src/core/config');
 const pkg = require('../package.json');
-const { REPO_ROOT } = require('./helpers');
+const { REPO_ROOT, SEEDBOX_SERVICE } = require('./helpers');
 
 test('package.json mirrors the product name', () => {
   assert.equal(pkg.productName, config.APP_NAME);
@@ -15,7 +15,7 @@ test('package.json mirrors the product name', () => {
 });
 
 test('catalogue matches the compose files', () => {
-  const files = fs.readdirSync(path.join(REPO_ROOT, 'services')).filter((f) => f !== '_base.yaml');
+  const files = fs.readdirSync(path.join(REPO_ROOT, 'services')).filter((f) => !['_base.yaml', SEEDBOX_SERVICE].includes(f));
   assert.deepEqual(files.map((f) => path.basename(f, '.yaml')).sort(), config.SERVICES.map((s) => s.id).sort());
   for (const service of config.SERVICES) {
     const yaml = fs.readFileSync(path.join(REPO_ROOT, 'services', `${service.id}.yaml`), 'utf8');

@@ -7,6 +7,9 @@ const path = require('node:path');
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 
+// In services/, but not used by the app: it only sets up the stack with a VPN.
+const SEEDBOX_SERVICE = 'seedbox-pull.yaml';
+
 function tempDir(t) {
   // .native matters on Windows: it expands 8.3 short names (RUNNER~1) the way
   // the async fs.realpath used by the app does; plain realpathSync does not.
@@ -32,4 +35,4 @@ function fakeDocument() {
   return { createElement, createElementNS: (_ns, tag) => createElement(tag), getElementById: () => null };
 }
 
-module.exports = { fakeDocument, REPO_ROOT, sampleKey, tempDir };
+module.exports = { fakeDocument, REPO_ROOT, SEEDBOX_SERVICE, sampleKey, tempDir };

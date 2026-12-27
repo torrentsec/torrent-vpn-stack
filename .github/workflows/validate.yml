@@ -109,6 +109,71 @@ jobs:
           ./scripts/setup.sh | tee setup.txt
           grep '^Ready' setup.txt
 
+  # Seedbox mode uses its own entry point. The host and key are made up, so this
+  # does not show that a transfer works.
+  seedbox:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # GSP_GTN_API_KEY stays empty: seedbox mode must not need it.
+      - name: Create a test .env
+        run: |
+          cp .env.example .env
+          set_value() { sed -i "s|^$1=.*|$1=$2|" .env; }
+          sed -i 's|^# COMPOSE_FILE=|COMPOSE_FILE=|' .env
+          set_value DOWNLOAD_MODE seedbox
+          set_value SEEDBOX_HOST seedbox.example.com
+          set_value SEEDBOX_PORT 2222
+          set_value SEEDBOX_USER dummy
+          set_value SEEDBOX_REMOTE_DIR /downloads/completed
+          set_value SEEDBOX_PULL_INTERVAL 600
+          set_value SEEDBOX_BW_LIMIT 10M
+          set_value SEEDBOX_REMOTE_CLEANUP_DAYS 30
+          grep '^COMPOSE_FILE=compose.seedbox.yaml$' .env
+
+      - name: Core services only
+        run: docker compose config --quiet
+
+      - name: Every toggle on
+        run: docker compose --profile '*' config --quiet
+
+      - name: The right services run, with the seedbox settings
+        run: |
+          docker compose config --format json | jq -e '.services | keys == ["seedbox-pull"]'
+          docker compose --profile '*' config --format json > stack.json
+          jq -e '.services | has("gluetun") or has("qbittorrent") | not' stack.json
+          jq -e '.services | has("seedbox-pull") and has("sonarr") and has("watchtower")' stack.json
+          jq -e '.services["seedbox-pull"].environment
+            | .SEEDBOX_HOST == "seedbox.example.com"
+            and .SEEDBOX_PORT == "2222"
+            and .SEEDBOX_USER == "dummy"
+            and .SEEDBOX_REMOTE_DIR == "/downloads/completed"
+            and .SEEDBOX_PULL_INTERVAL == "600"
+            and .SEEDBOX_BW_LIMIT == "10M"
+            and .SEEDBOX_REMOTE_CLEANUP_DAYS == "30"' stack.json
+          jq -e '.services["seedbox-pull"] | has("ports") | not' stack.json
+
+      - name: Remote cleanup is off by default
+        run: |
+          sed '/^SEEDBOX_REMOTE_CLEANUP_DAYS=/d' .env > no-cleanup.env
+          docker compose -f compose.seedbox.yaml --env-file no-cleanup.env config --format json |
+            jq -e '.services["seedbox-pull"].environment.SEEDBOX_REMOTE_CLEANUP_DAYS == ""'
+
+      - name: Setup script reports a missing key and known_hosts
+        run: |
+          ./scripts/setup.sh | tee setup.txt
+          if grep '^Ready' setup.txt; then exit 1; fi
+          grep SEEDBOX_KEY_FILE setup.txt
+          grep ssh-keyscan setup.txt
+
+      - name: Setup script finds nothing missing
+        run: |
+          echo dummy > config/seedbox-pull/id_ed25519
+          echo 'seedbox.example.com ssh-ed25519 dummy' > config/seedbox-pull/known_hosts
+          ./scripts/setup.sh | tee setup.txt
+          grep '^Ready' setup.txt
+
   # An .env from before other providers were supported has none of the new keys.
   existing-env:
     runs-on: ubuntu-latest

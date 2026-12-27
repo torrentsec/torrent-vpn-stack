@@ -15,7 +15,9 @@ test('parseEnv: last wins, quotes stripped, comments ignored', () => {
 
 test('known keys match .env.example', () => {
   const example = env.parseEnv(fs.readFileSync(path.join(REPO_ROOT, '.env.example'), 'utf8'));
-  assert.deepEqual(env.ENV_KEYS.map((k) => k.key).sort(), Object.keys(example).sort());
+  // The app only sets up the stack with a VPN, so it leaves the seedbox keys alone.
+  const keys = Object.keys(example).filter((key) => key !== 'DOWNLOAD_MODE' && !key.startsWith('SEEDBOX_'));
+  assert.deepEqual(env.ENV_KEYS.map((k) => k.key).sort(), keys.sort());
 });
 
 test('serializeEnv round-trips awkward values', () => {

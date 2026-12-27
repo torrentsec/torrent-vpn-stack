@@ -38,6 +38,9 @@
 
 A modular Docker Compose stack with a desktop app to install and look after it:
 
+- **Two download modes:** qBittorrent on this computer behind a VPN (the
+  default, described next), or qBittorrent on a rented server, with finished
+  files copied here. The second is [seedbox mode](#seedbox-mode).
 - **Always on:** qBittorrent, with all of its traffic forced through a VPN by
   [Gluetun](https://github.com/qdm12/gluetun). ProtonVPN is the default, and
   [five others](#vpn-providers) can be used instead. With ProtonVPN and Private
@@ -47,13 +50,15 @@ A modular Docker Compose stack with a desktop app to install and look after it:
 - **Two ways to set it up:** the [desktop app](#desktop-app-guided-setup),
   which guides you step by step without a terminal, or the
   [terminal quick start](#quick-start-terminal) below, editing `.env` yourself.
-  Both produce the same stack, and you can switch between them later.
+  Both produce the same stack, and you can switch between them later. Seedbox
+  mode is set up in the terminal only.
 
 ## Contents
 
 - [Desktop app (guided setup)](#desktop-app-guided-setup)
 - [Quick start (terminal)](#quick-start-terminal)
 - [VPN providers](#vpn-providers)
+- [Seedbox mode](#seedbox-mode)
 - [Choosing services](#choosing-services)
 - [How it fits together](#how-it-fits-together)
 - [Wiring the apps together](#wiring-the-apps-together)
@@ -163,6 +168,128 @@ To use one of the others:
 Private Internet Access uses OpenVPN here, because Gluetun doesn't support its
 WireGuard servers.
 
+## Seedbox mode
+
+A seedbox is a rented server that runs qBittorrent for you. In this mode nothing
+torrents from your home: Sonarr, Radarr and Lidarr send downloads to the
+seedbox, and a small service called `seedbox-pull` copies the finished files into
+`data/torrents/` over SFTP, which is encrypted by SSH. Importing into
+`data/media/` then works as in VPN mode. Gluetun and the local qBittorrent don't
+run, and you don't need a VPN plan.
+
+| Better than VPN mode | Worse than VPN mode |
+|----------------------|---------------------|
+| Seeding works fully: the seedbox has a public address and open ports. | It costs money every month, usually with a storage limit. |
+| It works when your internet provider shares one address between customers (CGNAT). | Everything is transferred twice: to the seedbox, then to you. |
+| Your home IP address never appears to other people in a torrent. | The seedbox provider can see your traffic and files. |
+| Seeding uses none of your home upload. | Shared seedboxes may restrict SSH or access to qBittorrent's API. Check before you pay. |
+
+### Set it up
+
+You need a seedbox with qBittorrent, SSH or SFTP sign-in **with a
+key**, and a qBittorrent address you can reach from home.
+
+1. **Arrange the folders on the seedbox.** In the seedbox's qBittorrent, under
+   **Tools → Options → Downloads**:
+   - Set **Default Save Path** to a folder for completed downloads only, for
+     example `/downloads/completed`.
+   - Enable **Keep incomplete torrents in** and choose a folder *outside* it,
+     such as `/downloads/incomplete`.
+   - Set **Default Torrent Management Mode** to **Automatic**. Then add the
+     categories `tv`, `movies` and `music`, with the save paths
+     `/downloads/completed/tv`, `/downloads/completed/movies` and
+     `/downloads/completed/music`.
+2. **Create `.env` and the folders,** if you haven't yet, with
+   `./scripts/setup.sh`.
+3. **Fill in `.env`:**
+
+   ```ini
+   DOWNLOAD_MODE=seedbox
+   COMPOSE_FILE=compose.seedbox.yaml
+   SEEDBOX_HOST=seedbox.example.com
+   SEEDBOX_PORT=22
+   SEEDBOX_USER=your-user
+   SEEDBOX_REMOTE_DIR=/downloads/completed
+   ```
+
+   `COMPOSE_FILE` is what selects this mode, and is commented out in
+   `.env.example`. It replaces `compose.yaml`; never list both files. Choose
+   apps in `COMPOSE_PROFILES` as usual.
+4. **Run `./scripts/setup.sh` again.** It creates `config/seedbox-pull/` and
+   lists what is still missing.
+5. **Make an SSH key** without a passphrase, and add the `.pub` file to your
+   seedbox account:
+
+   ```sh
+   ssh-keygen -t ed25519 -N "" -f config/seedbox-pull/id_ed25519
+   ```
+
+   To use a key you already have, set `SEEDBOX_KEY_FILE` to its path. The `PUID`
+   user must be able to read it.
+6. **Record the seedbox's identity,** so that nobody can pose as it:
+
+   ```sh
+   ssh-keyscan -p 22 seedbox.example.com > config/seedbox-pull/known_hosts
+   ssh-keygen -lf config/seedbox-pull/known_hosts
+   ```
+
+   Compare the fingerprints this prints with the ones your provider publishes,
+   or ask them. **Don't skip this:** the first command trusts whichever server
+   answers. Nothing is pulled until this file exists.
+7. **Check and start:**
+
+   ```sh
+   ./scripts/setup.sh        # should end with "Ready"
+   docker compose up -d --remove-orphans
+   docker compose logs -f seedbox-pull
+   ```
+
+   If you were using VPN mode, `--remove-orphans` removes the Gluetun and
+   qBittorrent containers. Their settings and your downloads are kept.
+
+To go back to VPN mode, set `DOWNLOAD_MODE=vpn`, comment out `COMPOSE_FILE`, run
+the same `up` command, and point the apps at `gluetun` again.
+
+### Connect the apps
+
+Use these in place of the qBittorrent row in
+[Wiring the apps together](#wiring-the-apps-together). Everything else there,
+including the root folders, stays the same.
+
+| In | Add | Value |
+|----|-----|-------|
+| Sonarr/Radarr/Lidarr | Settings → Download Clients → qBittorrent | The seedbox's qBittorrent host, port, username and password. Turn on **Use SSL** if its address starts with `https`, and put any path after the host in **URL Base**. Category `tv` / `movies` / `music`. |
+| Sonarr/Radarr/Lidarr | Settings → Download Clients → Remote Path Mappings | **Host:** the same host as above. **Remote Path:** the completed folder as qBittorrent shows it, such as `/downloads/completed/`. **Local Path:** `/data/torrents/` |
+
+`SEEDBOX_QBT_URL` and `SEEDBOX_QBT_USERNAME` in `.env` are only a place to note
+that address and user. Nothing reads them. Use an `https` address, because the
+password is sent over the internet.
+
+### How pulling works
+
+- **Completed files only.** Every five minutes (`SEEDBOX_PULL_INTERVAL`) it looks
+  in the completed folder. Files ending in `.part`, `.partial` or `.!qB` are
+  skipped. Subfolders are kept, so `completed/tv` arrives in `data/torrents/tv`.
+- **Each file is pulled once.** Pulled files are recorded in
+  `config/seedbox-pull/ledger.tsv`. You can delete a local copy after it has been
+  imported and it won't come back. A file is pulled again only if its size or
+  modification time changes on the seedbox. To pull one again yourself, delete
+  its line from the ledger.
+- **Copied, not moved.** Files stay on the seedbox and keep seeding.
+- **Remote cleanup is off by default.** Nothing is deleted from the seedbox
+  unless you set `SEEDBOX_REMOTE_CLEANUP_DAYS`. Then files that were pulled *and*
+  were last modified more than that many days ago are deleted, **even if they are
+  still seeding**, so choose a number longer than you want to seed. Files that
+  were not pulled are never deleted.
+- **Sonarr and Radarr may wait.** They see a download finish on the seedbox
+  before it has been copied, and may warn that no files were found until it
+  arrives.
+- **Local copies stay** in `data/torrents/`, even if an app removes the torrent
+  from the seedbox. Imported files are hardlinks, so they use no extra space
+  until you delete the one in `data/media/`.
+
+`config/seedbox-pull/status` shows the result of the last check.
+
 ## Choosing services
 
 Each optional service is a [Compose profile](https://docs.docker.com/compose/how-tos/profiles/).
@@ -177,7 +304,7 @@ the list, run `docker compose up -d --remove-orphans`.
 
 | Profile        | What it does                                       | Web UI |
 |----------------|----------------------------------------------------|--------|
-| *(always on)*  | **qBittorrent** behind **Gluetun**                 | `:8080` |
+| *(always on)*  | **qBittorrent** behind **Gluetun**. In [seedbox mode](#seedbox-mode), **seedbox-pull** instead. | `:8080` (VPN mode) |
 | `prowlarr`     | Indexer manager. Feeds every *arr app.             | `:9696` |
 | `flaresolverr` | Gets past Cloudflare challenges for some indexers. | internal only |
 | `sonarr`       | TV series                                          | `:8989` |
@@ -191,6 +318,9 @@ the list, run `docker compose up -d --remove-orphans`.
 Readarr isn't included because the project has been retired.
 
 ## How it fits together
+
+This is VPN mode. [Seedbox mode](#seedbox-mode) has no Gluetun or local
+qBittorrent, but uses the same folders.
 
 ```text
              internet
@@ -224,7 +354,8 @@ prowlarr  sonarr   radarr    lidarr    bazarr   jellyfin   seerr
 ## Wiring the apps together
 
 Containers reach each other by service name. The one exception is
-qBittorrent, which you reach through **`gluetun`**.
+qBittorrent, which you reach through **`gluetun`**. In seedbox mode, see
+[Connect the apps](#connect-the-apps) for the qBittorrent settings.
 
 | In                  | Add                                    | Address |
 |---------------------|----------------------------------------|---------|
@@ -258,6 +389,15 @@ All settings live in `.env`. The full list with comments is in
 | `GSP_GTN_API_KEY` | required | Shared secret between Gluetun and the port-sync mod. |
 | `QBT_WEBUI_PORT` | `8080` | qBittorrent Web UI port. |
 | `QBT_USERNAME` / `QBT_PASSWORD` | *(empty)* | Optional qBittorrent login for the port-sync mod. |
+| `DOWNLOAD_MODE` | `vpn` | `vpn` or `seedbox`. Tells `scripts/setup.sh` what to check. It doesn't choose what runs. |
+| `COMPOSE_FILE` | *(not set)* | Set to `compose.seedbox.yaml` for [seedbox mode](#seedbox-mode). Leave it out for VPN mode. |
+| `SEEDBOX_HOST` / `SEEDBOX_PORT` / `SEEDBOX_USER` | *(empty)* / `22` / *(empty)* | SSH address and user of the seedbox. |
+| `SEEDBOX_REMOTE_DIR` | *(empty)* | The seedbox's folder of completed downloads, as seen over SFTP. |
+| `SEEDBOX_KEY_FILE` | `./config/seedbox-pull/id_ed25519` | SSH private key on this computer, without a passphrase. |
+| `SEEDBOX_PULL_INTERVAL` | `300` | Seconds to wait between checks for new files. |
+| `SEEDBOX_BW_LIMIT` | *(empty)* | Speed limit in bytes per second, such as `10M`. Empty means no limit. |
+| `SEEDBOX_REMOTE_CLEANUP_DAYS` | *(empty: off)* | Deletes pulled files from the seedbox once they are older than this many days. |
+| `SEEDBOX_QBT_URL` / `SEEDBOX_QBT_USERNAME` | *(empty)* | Your own note of the seedbox's qBittorrent sign-in. Not used by Compose. |
 | `PUID` / `PGID` / `UMASK` | `1000` / `1000` / `002` | Owner and permissions of files the containers create. |
 | `TZ` | `Etc/UTC` | Timezone, for example `Europe/London`. |
 | `BIND_ADDRESS` | `127.0.0.1` | Host address the Web UIs are published on. |
@@ -265,7 +405,7 @@ All settings live in `.env`. The full list with comments is in
 | `DATA_DIR` | `./data` | Torrents and media. Must be one filesystem for hardlinks to work. |
 | `WATCHTOWER_SCHEDULE` | `0 0 4 * * *` | When Watchtower checks for updates (6-field cron). |
 
-If `GSP_GTN_API_KEY` is empty, Compose stops with an error that names it. Compose
+In VPN mode, if `GSP_GTN_API_KEY` is empty, Compose stops with an error that names it. Compose
 doesn't check the VPN sign-in, because each provider needs different values.
 `scripts/setup.sh` lists what is missing, and Gluetun won't start without it.
 
@@ -301,6 +441,14 @@ docker logs gluetun 2>&1 | grep -i "port forwarded"     # ProtonVPN and Private 
 | Sonarr or Radarr can't reach qBittorrent | Use host `gluetun`, not `qbittorrent`. |
 | Imports are copies, not hardlinks | `DATA_DIR` spans more than one filesystem, or an app has a different mount. Use the paths in [Wiring](#wiring-the-apps-together). |
 | `Permission denied` on config or data | Run `sudo chown -R $PUID:$PGID config data`, using your values. |
+| Seedbox: nothing is pulled | Run `docker logs seedbox-pull`. It names the empty setting, or says `known_hosts` is missing. |
+| Seedbox: `bind source path does not exist` on start | There is no key at `SEEDBOX_KEY_FILE`. |
+| Seedbox: the SSH key cannot be read | The key must belong to the `PUID` user. |
+| Seedbox: `knownhosts: key mismatch` | The server's key isn't the one you recorded. Ask your provider whether it changed before you create `known_hosts` again. |
+| Seedbox: `unable to authenticate` | Check `SEEDBOX_USER`, and that the `.pub` key was added to your account. Keys with a passphrase don't work. |
+| Seedbox: `directory not found` | `SEEDBOX_REMOTE_DIR` is not the path SFTP shows. Some providers show a shorter one than qBittorrent does. |
+| Seedbox: files arrive but are not imported | Check the remote path mapping: its host must match the download client's exactly, and its remote path must be the one qBittorrent shows. |
+| Seedbox: Gluetun still starts, or Compose asks for `GSP_GTN_API_KEY` | `COMPOSE_FILE=compose.seedbox.yaml` is missing from `.env` or still commented out. |
 | A Web UI is unreachable from another device | Set `BIND_ADDRESS=0.0.0.0` and run `docker compose up -d`. |
 
 ## Upgrading from older versions
@@ -331,20 +479,24 @@ up `.env` first.
 ## Repository layout
 
 ```text
-compose.yaml            entry point: includes every module
+compose.yaml            entry point for VPN mode: includes every module but
+                        seedbox-pull
+compose.seedbox.yaml    entry point for seedbox mode: no gluetun or qbittorrent
 services/_base.yaml     shared defaults (restart, logging, TZ, PUID/PGID, labels)
 services/<name>.yaml    one file per service
 scripts/setup.sh        one-time setup (.env, API key, folders)
+scripts/seedbox-pull.sh copies finished downloads from a seedbox
 .env.example            every setting, documented
 gui/                    Stack Setup desktop app (see gui/README.md)
 gui/docs/UX.md          design rules behind the app, and which are not fully met
-.github/workflows/      Validate (Compose, incl. every VPN provider) and
+.github/workflows/      Validate (Compose, every VPN provider, seedbox) and
                         Desktop app (tests, Linux AppImage)
 ```
 
 To add your own service, create `services/<name>.yaml` that
 `extends: { file: services/_base.yaml, service: lsio }` (or `base`), give it a
-profile, and add one line to `include:` in `compose.yaml`.
+profile, and add one line to `include:` in `compose.yaml`, and in
+`compose.seedbox.yaml` if you want it in seedbox mode.
 
 ## License
 

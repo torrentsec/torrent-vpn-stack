@@ -34,6 +34,10 @@ dirs=(
   "$data_dir"/torrents/{incomplete,tv,movies,music}
   "$data_dir"/media/{tv,movies,music}
 )
+download_mode="$(env_get DOWNLOAD_MODE | tr '[:upper:]' '[:lower:]')"; download_mode="${download_mode:-vpn}"
+if [[ "$download_mode" == seedbox ]]; then
+  dirs+=("$config_dir/seedbox-pull")
+fi
 mkdir -p "${dirs[@]}"
 
 # Docker would create missing folders as root; hand them to PUID:PGID.
@@ -45,6 +49,42 @@ if [[ "$(stat -c '%u:%g' "$data_dir" 2>/dev/null || stat -f '%u:%g' "$data_dir")
   else
     echo "Note: run 'sudo chown -R $puid:$pgid $config_dir $data_dir' so containers can write there."
   fi
+fi
+
+# Seedbox mode needs none of the VPN settings, so check its own and stop here.
+if [[ "$download_mode" == seedbox ]]; then
+  problems=()
+  for key in SEEDBOX_HOST SEEDBOX_USER SEEDBOX_REMOTE_DIR; do
+    [[ -n "$(env_get "$key")" ]] || problems+=("$key is empty")
+  done
+  [[ "$(env_get COMPOSE_FILE)" == compose.seedbox.yaml ]] ||
+    problems+=("COMPOSE_FILE should be compose.seedbox.yaml, or the VPN stack starts instead")
+
+  key_file="$(env_get SEEDBOX_KEY_FILE)"; key_file="${key_file:-./config/seedbox-pull/id_ed25519}"
+  # Compose expands a leading ~ too.
+  # shellcheck disable=SC2088 # a literal ~ is meant here
+  [[ "$key_file" != "~/"* ]] || key_file="$HOME/${key_file:2}"
+  [[ -f "$key_file" ]] || problems+=("SEEDBOX_KEY_FILE: there is no SSH private key at $key_file")
+
+  known_hosts="$config_dir/seedbox-pull/known_hosts"
+  if ! grep -q '^[^#[:space:]]' "$known_hosts" 2>/dev/null; then
+    host="$(env_get SEEDBOX_HOST)"
+    port="$(env_get SEEDBOX_PORT)"
+    problems+=("$known_hosts is missing or empty. Nothing is pulled without it. Create it with:
+      ssh-keyscan -p ${port:-22} ${host:-your-seedbox-host} > $known_hosts
+      ssh-keygen -lf $known_hosts
+    Compare the fingerprints it prints with the ones from your seedbox provider")
+  fi
+
+  echo
+  if ((${#problems[@]})); then
+    echo "Still to do for seedbox mode:"
+    printf '  - %s\n' "${problems[@]}"
+    echo "See the comments in .env.example, then run this script again."
+  else
+    echo "Ready. Start with: docker compose up -d --remove-orphans"
+  fi
+  exit 0
 fi
 
 # List what the chosen VPN provider still needs. These are warnings only, so

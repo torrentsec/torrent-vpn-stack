@@ -1,5 +1,5 @@
 # Shared templates. Not a runnable module: service files pull these in with
-# `extends`, and compose.yaml does not include this file.
+# `extends`, and neither compose file includes this one.
 services:
   # Settings every container gets.
   base:

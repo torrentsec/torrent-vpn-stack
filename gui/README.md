@@ -229,6 +229,8 @@ All six cost money. The app shows prices and drawbacks as they were in December
 - The app has not been tested against a live stack. Its tests use a simulated
   Docker.
 - Installers are not signed or notarised.
+- The app only sets up the stack with a VPN. [Seedbox mode](../README.md#seedbox-mode)
+  is set up by hand.
 - Setting up qBittorrent after the first sign-in is partly manual.
 - Connecting the *arr apps to each other is manual.
 - The protection check relies on what the VPN container and qBittorrent report. It
@@ -281,9 +283,9 @@ npm run dist:linux    # Linux: AppImage
 
 ### CI
 
-[`gui.yml`](../.github/workflows/gui.yml) runs when something in `gui/` changes, or
-when started by hand. It runs the tests on Node.js 22 and 24, then builds a Linux
-AppImage and attaches it to the run.
+[`gui.yml`](../.github/workflows/gui.yml) runs when something in `gui/`
+or in the files its tests read changes, or when started by hand. It runs the tests
+on Node.js 22 and 24, then builds a Linux AppImage and attaches it to the run.
 
 [`release.yml`](../.github/workflows/release.yml) builds the Windows, macOS
 (Apple Silicon and Intel) and Linux installers. Pushing a version tag such as
@@ -291,8 +293,8 @@ AppImage and attaches it to the run.
 [`.github/release-notes.md`](../.github/release-notes.md). Running it by hand
 only builds the installers, as a packaging check. Nothing is signed.
 
-The tests also compare the app with `compose.yaml`, `services/` and `.env.example`.
-Changing only those does not start this workflow, so run `npm test` yourself.
+The tests also compare the app with `compose.yaml`, `services/` and `.env.example`,
+and cover `scripts/seedbox-pull.sh`. Changing any of those starts this workflow too.
 
 ### Architecture
 
