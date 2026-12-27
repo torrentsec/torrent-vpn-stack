@@ -521,6 +521,8 @@
           <li id="task-login"><button type="button" class="button" data-go="login">Save qBittorrent sign-in</button><span id="task-login-text">Lets the VPN pass its port number to your downloads.</span></li>
           <li><button type="button" class="button" data-go="update">Update your apps</button><span>Your settings are backed up first.</span></li>
           <li><button type="button" class="button" id="dash-backup">Back up settings</button><span>Saves a copy to a folder you choose.</span></li>
+          <li><button type="button" class="button" data-go="restore">Restore a backup</button><span>Put back settings from an earlier backup.</span></li>
+          <li id="task-transcoding"><button type="button" class="button" data-go="transcoding">Faster video conversion</button><span id="task-transcoding-text">Let Jellyfin or Plex use the graphics chip. Linux only.</span></li>
           <li><button type="button" class="button" data-go="logs">View activity log</button><span>See problems in plain words first.</span></li>
           <li><button type="button" class="button button-danger-outline" data-go="uninstall">Uninstall</button><span>Remove the apps. You choose what happens to your files.</span></li>
         </ul>
@@ -540,6 +542,37 @@
         <ul class="status-list" id="wiring-rows" aria-label="Connecting your apps"></ul>
         <div class="actions">
           <button type="button" class="button button-primary" id="start-wiring">Connect my apps</button>
+          <button type="button" class="button button-quiet" data-go="dashboard">Back to dashboard</button>
+        </div>
+      </section>
+
+      <section data-view="restore" hidden>
+        <h1 tabindex="-1">Restore a backup</h1>
+        <p class="lead">This puts back the settings from a backup this app made: your .env file and every app’s settings. Downloads and media are not touched.</p>
+        <ul class="plain-list">
+          <li>Your current settings are backed up first, so you can undo this.</li>
+          <li>Your apps stop while settings are restored, then start again.</li>
+          <li>Choose the backup folder itself — the one holding a .env file and a config folder.</li>
+        </ul>
+        <div id="restore-message" role="status"></div>
+        <div class="actions">
+          <button type="button" class="button button-primary" id="start-restore">Choose backup and restore</button>
+          <button type="button" class="button button-quiet" data-go="dashboard">Cancel</button>
+        </div>
+      </section>
+
+      <section data-view="transcoding" hidden>
+        <h1 tabindex="-1">Faster video conversion</h1>
+        <p class="lead">When a film or show needs converting for a device, Jellyfin or Plex can use this computer’s graphics chip instead of the main processor. That is much faster and uses less power.</p>
+        <ul class="plain-list">
+          <li><strong>Linux only.</strong> It needs the graphics device at <code>/dev/dri</code>. On Windows and macOS, Docker cannot pass it through, so leave this off.</li>
+          <li>Plex also needs a paid Plex Pass for this. Jellyfin does not.</li>
+          <li>If your apps fail to start after turning it on, turn it off again here.</li>
+        </ul>
+        <p class="summary-line" id="transcoding-state" aria-live="polite"></p>
+        <div id="transcoding-message" role="status"></div>
+        <div class="actions">
+          <button type="button" class="button button-primary" id="toggle-transcoding">Turn on</button>
           <button type="button" class="button button-quiet" data-go="dashboard">Back to dashboard</button>
         </div>
       </section>

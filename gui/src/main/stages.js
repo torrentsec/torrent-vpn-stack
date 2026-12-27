@@ -10,6 +10,7 @@ const LABELS = Object.freeze({
   start: 'Starting apps',
   verify: 'Checking everything works',
   connect: 'Connecting your apps',
+  restore: 'Restoring your settings',
   stop: 'Stopping apps',
   remove: 'Removing files',
 });
@@ -19,6 +20,8 @@ const ORDER = {
   update: ['backup', 'download', 'start', 'verify'],
   changeServices: ['settings', 'download', 'start', 'verify', 'connect'],
   wireApps: ['connect'],
+  restoreBackup: ['backup', 'stop', 'restore', 'start', 'verify'],
+  setTranscoding: ['settings', 'start', 'verify'],
   changeVpn: ['settings', 'start', 'verify'],
   changePort: ['settings', 'start', 'verify'],
   changeProvider: ['backup', 'settings', 'start', 'verify'],

@@ -814,6 +814,48 @@ function createBackend({
       });
     },
 
+    /**
+     * Restore settings from a backup folder the user picks. Current settings
+     * are backed up first; apps stop, restore, then start and verify.
+     */
+    async restoreBackup() {
+      const found = await requireInstall();
+      const backupDir = await ui.pickFolder({ kind: 'backup', current: homedir });
+      if (!backupDir) return { cancelled: true };
+      // Refuse a folder that is not a backup before anything stops.
+      await install.restorePlan({ installDir: found.installDir, backupDir, homedir });
+      return exclusive('restoreBackup', async (report) => {
+        report('backup', 'active');
+        report('backup', 'done', { detail: 'Current settings are copied first, so this can be undone.' });
+        report('stop', 'active');
+        await compose(found.installDir, ['down', '--remove-orphans']);
+        report('stop', 'done');
+        report('restore', 'active');
+        const restored = await install.restoreBackup({ installDir: found.installDir, backupDir, homedir, now: clock() });
+        await rememberSecretsIn(found.installDir);
+        report('restore', 'done', { detail: restored.restoredFrom });
+        await startStage(found.installDir, ['--remove-orphans'], report);
+        const result = await verifyStage(found.installDir, report);
+        return { ...result, ...restored };
+      });
+    },
+
+    /** Hardware transcoding for Jellyfin/Plex: Linux graphics chip, opt-in. */
+    async setTranscoding({ on }) {
+      const found = await requireInstall();
+      return exclusive('setTranscoding', async (report) => {
+        report('settings', 'active');
+        await install.writeInstall({
+          installDir: found.installDir, templateDir, homedir,
+          choices: { mode: found.mode, hwTranscoding: on, ...(found.mode === 'seedbox' ? { seedbox: found.settings.seedbox } : {}) },
+        });
+        report('settings', 'done');
+        await startStage(found.installDir, ['--remove-orphans'], report);
+        const result = await verifyStage(found.installDir, report);
+        return { ...result, hwTranscoding: on };
+      });
+    },
+
     async uninstall({ keepData }) {
       const { installDir } = await requireInstall();
       return exclusive('uninstall', async (report) => {

@@ -10,7 +10,7 @@ const {
 // Order and comments used when writing a new .env.
 const ENV_KEYS = Object.freeze([
   { key: 'DOWNLOAD_MODE', comment: 'vpn = downloads on this computer. seedbox = downloads on a rented server.' },
-  { key: 'COMPOSE_FILE', comment: 'Seedbox mode only: compose.seedbox.yaml. Empty in VPN mode.' },
+  { key: 'COMPOSE_FILE', comment: 'Which compose files run. Managed by the desktop app; seedbox mode and hardware transcoding add files here.' },
   { key: 'COMPOSE_PROFILES', comment: 'Optional services to run, comma-separated.' },
   { key: 'SEEDBOX_HOST', comment: 'Seedbox mode only. The server, user and completed-downloads folder.' },
   { key: 'SEEDBOX_PORT' },
@@ -50,6 +50,7 @@ const ENV_KEYS = Object.freeze([
   { key: 'DATA_DIR', comment: 'Downloads and media. Keep it on one drive.' },
   { key: 'PLEX_CLAIM', comment: 'Optional: links a new Plex server to your account on its first start. Normally empty.' },
   { key: 'WATCHTOWER_SCHEDULE', comment: 'When automatic updates run, if enabled (6-field cron).' },
+  { key: 'HW_TRANSCODING', comment: 'on = Jellyfin/Plex may use the graphics chip (Linux /dev/dri). Off unless you turn it on.' },
 ]);
 
 const SECRET_KEYS = Object.freeze([
@@ -174,6 +175,7 @@ function defaultsForPlatform({ platform = process.platform, uid, gid, timeZone }
     DATA_DIR: './data',
     PLEX_CLAIM: '',
     WATCHTOWER_SCHEDULE: '0 0 4 * * *',
+    HW_TRANSCODING: 'off',
   };
 }
 
@@ -197,6 +199,7 @@ const CHOICE_TO_KEY = Object.freeze({
   configDir: 'CONFIG_DIR',
   dataDir: 'DATA_DIR',
   watchtowerSchedule: 'WATCHTOWER_SCHEDULE',
+  hwTranscoding: 'HW_TRANSCODING',
 });
 
 /**
@@ -254,9 +257,19 @@ function buildEnvValues(choices = {}, existing = {}, defaults = defaultsForPlatf
   if (choices.mode !== undefined) {
     const seedbox = choices.mode === 'seedbox';
     values.DOWNLOAD_MODE = seedbox ? 'seedbox' : 'vpn';
-    values.COMPOSE_FILE = seedbox ? 'compose.seedbox.yaml' : '';
     if (!values.SEEDBOX_KEY_FILE) values.SEEDBOX_KEY_FILE = defaults.SEEDBOX_KEY_FILE;
   }
+  if (choices.hwTranscoding !== undefined) {
+    values.HW_TRANSCODING = choices.hwTranscoding === true || choices.hwTranscoding === 'on' ? 'on' : 'off';
+  }
+  // The compose file list follows the mode and the transcoding choice. The
+  // override only joins when a media server is selected, so it never names
+  // a service that is not there.
+  const selected = (values.COMPOSE_PROFILES || '').split(',');
+  const transcoding = values.HW_TRANSCODING === 'on'
+    && selected.some((id) => ['jellyfin', 'plex', 'all'].includes(id));
+  const baseFile = values.DOWNLOAD_MODE === 'seedbox' ? 'compose.seedbox.yaml' : 'compose.yaml';
+  values.COMPOSE_FILE = transcoding ? `${baseFile}:compose.transcoding.yaml` : (values.DOWNLOAD_MODE === 'seedbox' ? baseFile : '');
   if (!values.GSP_GTN_API_KEY) values.GSP_GTN_API_KEY = generateApiKey();
   return values;
 }

@@ -68,6 +68,7 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
         ...vpn,
         qbtPort: choices.qbtPort,
         bindAddress: choices.allowNetwork ? '0.0.0.0' : '127.0.0.1',
+        hwTranscoding: false,
         configDir: path.join(installDir, 'config'),
         dataDir: path.join(installDir, 'data'),
         seedbox: seedbox ?? { host: '', port: 22, user: '', remoteDir: '', qbtUrl: '', qbtUsername: '' },
@@ -348,6 +349,13 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
     },
 
     wireApps: () => play('wireApps', async () => ({ wiring: demoWiring() })),
+
+    restoreBackup: () => play('restoreBackup', async () => ({
+      ...(await verified()), restoredFrom: path.join(installDir, 'backups', 'demo'),
+      safetyBackup: path.join(installDir, 'backups', 'demo-safety'), fileCount: 0, skipped: [],
+    })),
+
+    setTranscoding: ({ on }) => play('setTranscoding', async () => ({ ...(await verified()), hwTranscoding: on })),
 
     async backup() {
       await wait();

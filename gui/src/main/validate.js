@@ -194,6 +194,8 @@ const VALIDATORS = Object.freeze({
   },
   openDocker: nothing,
   backup: nothing,
+  restoreBackup: nothing,
+  setTranscoding: (v) => ({ on: boolean(shape(v, ['on']).on) }),
   wireApps(v) {
     shape(v, ['seedboxQbtPassword']);
     return { seedboxQbtPassword: text(v.seedboxQbtPassword ?? '', { field: 'seedboxQbtPassword', max: 200 }) };

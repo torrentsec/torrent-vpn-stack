@@ -377,3 +377,46 @@ test('the setup script creates the same settings folders', () => {
   const [, list] = /"\$config_dir"\/\{([a-z,-]+)\}/.exec(read(REPO_ROOT, 'scripts/setup.sh'));
   assert.deepEqual(list.split(','), [...install.CONFIG_FOLDERS]);
 });
+
+test('restoreBackup puts settings back and keeps a safety copy', async (t) => {
+  const { root, installDir } = await setUp(t);
+  fs.writeFileSync(path.join(installDir, 'config/sonarr/app.db'), 'original');
+  const backup = await install.backupConfig({ installDir, destDir: path.join(root, 'backups') });
+  fs.writeFileSync(path.join(installDir, 'config/sonarr/app.db'), 'changed');
+  fs.appendFileSync(path.join(installDir, '.env'), 'MY_KEY=changed\n');
+  const result = await install.restoreBackup({ installDir, backupDir: backup.path });
+  assert.equal(read(installDir, 'config/sonarr/app.db'), 'original');
+  assert.doesNotMatch(read(installDir, '.env'), /MY_KEY=changed/);
+  assert.ok(exists(result.safetyBackup, '.env'));
+  assert.equal(read(result.safetyBackup, 'config/sonarr/app.db'), 'changed');
+  if (posix) assert.equal(fs.statSync(path.join(installDir, '.env')).mode & 0o777, 0o600);
+  await assert.rejects(
+    install.restoreBackup({ installDir, backupDir: root }),
+    { code: 'NOT_A_BACKUP' },
+  );
+  await assert.rejects(
+    install.restorePlan({ installDir, backupDir: path.join(installDir, 'config') }),
+    { code: 'UNSAFE_PATH' },
+  );
+});
+
+test('hardware transcoding writes and removes the compose override', async (t) => {
+  const { installDir, write } = await setUp(t, { services: ['jellyfin'] });
+  assert.ok(!exists(installDir, 'compose.transcoding.yaml'));
+  await write({ services: ['jellyfin'], hwTranscoding: true });
+  const override = read(installDir, 'compose.transcoding.yaml');
+  assert.match(override, /jellyfin:/);
+  assert.match(override, /\/dev\/dri:\/dev\/dri/);
+  assert.doesNotMatch(override, /plex:/);
+  let env = parseEnv(read(installDir, '.env'));
+  assert.equal(env.HW_TRANSCODING, 'on');
+  assert.equal(env.COMPOSE_FILE, 'compose.yaml:compose.transcoding.yaml');
+  assert.equal((await install.readInstall(installDir)).settings.hwTranscoding, true);
+  // Kept when later choices do not mention it, removed when turned off.
+  await write({ services: ['jellyfin', 'plex'] });
+  assert.match(read(installDir, 'compose.transcoding.yaml'), /plex:/);
+  await write({ services: ['jellyfin'], hwTranscoding: false });
+  assert.ok(!exists(installDir, 'compose.transcoding.yaml'));
+  env = parseEnv(read(installDir, '.env'));
+  assert.equal(env.COMPOSE_FILE, '');
+});

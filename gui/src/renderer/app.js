@@ -105,6 +105,7 @@
     review: renderReview,
     dashboard: () => refreshDashboard(),
     wiring: renderWiring,
+    transcoding: renderTranscoding,
     vpn: renderVpn,
     port: renderPort,
     login: renderLogin,
@@ -992,6 +993,36 @@
     $('wiring-message').replaceChildren(notice('ok', `${state.demo ? 'Demo: ' : ''}Connecting finished. Anything marked “Your turn” needs you; the rest is done.`));
   }
 
+  async function renderTranscoding() {
+    const settings = await ensureSettings();
+    const on = Boolean(settings.hwTranscoding);
+    $('transcoding-state').textContent = on
+      ? 'Faster video conversion is on.'
+      : 'Faster video conversion is off.';
+    $('toggle-transcoding').textContent = on ? 'Turn off' : 'Turn on';
+    $('transcoding-message').replaceChildren();
+  }
+
+  function startRestore() {
+    runOperation({
+      name: 'restoreBackup', title: 'Restoring your settings', request: {}, back: 'dashboard',
+      message: 'Your settings have been restored.',
+      onDone: (data) => {
+        if (data.cancelled) show('dashboard');
+        else finishOnDashboard(data, { message: 'Your settings have been restored.' });
+      },
+    });
+  }
+
+  async function toggleTranscoding() {
+    const settings = await ensureSettings();
+    runOperation({
+      name: 'setTranscoding', title: settings.hwTranscoding ? 'Turning off faster video conversion' : 'Turning on faster video conversion',
+      request: { on: !settings.hwTranscoding }, back: 'dashboard',
+      message: settings.hwTranscoding ? 'Faster video conversion is off.' : 'Faster video conversion is on.',
+    });
+  }
+
   function renderDone({ verification, protection, portAdvice, temporaryPassword, warnings = [], mode, seedbox, wiring = [] }) {
     const notRunning = verification.verdict === 'not-running';
     if (state.demo) {
@@ -1518,6 +1549,8 @@
     }
     click('dash-backup', backUp);
     click('start-wiring', startWiring);
+    click('start-restore', startRestore);
+    click('toggle-transcoding', toggleTranscoding);
     click('start-update', () => startUpdate());
     $('vpn-form').addEventListener('submit', submitVpn);
     $('port-form').addEventListener('submit', submitPort);
