@@ -6,6 +6,14 @@ finished files copied home over an encrypted SSH connection. Six seedbox
 providers are compared in the app, best fit first. Jellyfin and Plex are both
 offered as the media player; pick either, both or neither.
 
+New in 0.2.0: the app now connects everything for you — download folders and
+categories, download clients, library folders, shared search sources — and
+reports each step. SABnzbd (Usenet), Recyclarr (TRaSH quality profiles,
+opt-in because it overwrites them) and Autoheal (restarts stuck apps, opt-in
+because it needs full Docker access) join the optional apps. Backups can be
+restored from the dashboard, and Jellyfin/Plex hardware transcoding can be
+turned on there too (Linux only).
+
 > [!WARNING]
 > **This repository is no longer maintained.** The app is provided as-is and
 > will not receive updates, fixes or support. You're welcome to fork it.
@@ -31,6 +39,8 @@ offered as the media player; pick either, both or neither.
   qBittorrent. No free privacy-first VPN offers the incoming connections that
   seeding needs, and a seedbox provider can see your torrent traffic and files.
 - **The app has not been tested against a live stack.** Its tests use a
-  simulated Docker and a simulated `ssh`; no real VPN account, seedbox or Plex
-  server has been tested with it. Connecting the *arr apps to each other is
-  still manual. See [Limitations](../blob/main/gui/README.md#limitations).
+  simulated Docker, a simulated `ssh` and simulated app APIs; no real VPN
+  account, seedbox, Plex server or Usenet provider has been tested with it.
+  The automatic app wiring reports each step from the app's own response, and
+  steps that need a person are labelled as such.
+  See [Limitations](../blob/main/gui/README.md#limitations).

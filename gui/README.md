@@ -121,17 +121,19 @@ The app can't do these steps for you. It shows a temporary password for the user
 If you missed the password, choose **Save qBittorrent sign-in** on the dashboard,
 then **Show temporary password**.
 
-If you added apps such as Sonarr, Radarr or Prowlarr, connect them to each other
-yourself using
+Connecting the apps to each other is automatic: the finished screen lists each
+step, and **Connect my apps** on the dashboard runs it again. Anything marked
+“Your turn” — choosing indexers, signing in to your player, connecting Seerr —
+is yours to do. The manual values are in
 [Wiring the apps together](../README.md#wiring-the-apps-together).
 
 #### Connect Sonarr and Radarr to the seedbox (seedbox mode)
 
-The app shows the host, port, SSL setting, URL base, username, category and
-remote path mapping to enter, on the finished screen and on the dashboard. It
-cannot do or check these steps for you: in each app, add qBittorrent as a
-download client, enter the qBittorrent password there, then add the remote path
-mapping from the completed folder to `/data/torrents/`. On the seedbox itself,
+**Connect my apps** on the dashboard adds qBittorrent as a download client in
+each app and adds the remote path mapping from the completed folder to
+`/data/torrents/`. It asks for the seedbox qBittorrent password once and never
+stores it. The values are also shown on the finished screen and dashboard if
+you would rather enter them yourself. On the seedbox itself,
 qBittorrent's default save path must be the completed folder, incomplete
 torrents must be kept outside it, and the `tv`, `movies` and `music` categories
 must save inside it. Finished files are copied home every few minutes, so an
@@ -168,6 +170,9 @@ VPN mode and seedbox mode.
 | Task | What happens |
 |---|---|
 | Change your apps | Adds or removes apps. Settings of removed apps are kept. |
+| Connect my apps | Links download folders, download clients, library folders and shared search sources. Safe to run again; each step is reported. |
+| Restore a backup | Puts back `.env` and app settings from a backup folder. Current settings are backed up first. |
+| Faster video conversion | Lets Jellyfin or Plex use the graphics chip. Linux only; Plex also needs Plex Pass. |
 | Update forwarded port | AirVPN and Windscribe only. Saves a new port and its last day, then reconnects. |
 | Change VPN details | New key, password or location for the provider you use. Empty sign-in fields keep what you have. Resets the provider settings in `.env` to the ones that suit it. |
 | Change VPN provider | Copies `.env` to `backups/`, replaces the VPN settings, reconnects and checks again. Nothing changes until you confirm. |
@@ -181,8 +186,9 @@ VPN mode and seedbox mode.
 "Update your apps" updates qBittorrent, Sonarr and so on. It does not update this
 app, which never updates itself.
 
-There is no restore button. To go back to a backup, stop your apps, then copy its
-`.env` and `config` folder over the ones in use.
+**Restore a backup** puts back a backup's `.env` and `config` folder. Your
+current settings are copied to `backups/` first, so a restore can be undone the
+same way. Downloads and media are not touched.
 
 ### Where files live
 
@@ -323,8 +329,9 @@ full table, including which cheap plans cannot be used here at all.
 ## Limitations
 
 - The app has not been tested against a live stack. Its tests use a simulated
-  Docker, a simulated `ssh`, and sample seedbox data. No real VPN account,
-  seedbox or Plex server has been tested with it.
+  Docker, a simulated `ssh`, simulated app APIs and sample seedbox data. No
+  real VPN account, seedbox, Plex server or Usenet provider has been tested
+  with it.
 - Installers are not signed or notarised.
 - The dashboard cannot switch between VPN mode and seedbox mode. Setting up
   again after uninstalling with **Keep my downloads and settings** is the route.
@@ -332,9 +339,10 @@ full table, including which cheap plans cannot be used here at all.
   test. Comparing the fingerprint with your provider's is up to you.
 - Setting up qBittorrent after the first sign-in is partly manual, in both
   modes.
-- Connecting the *arr apps to each other is manual, and so is signing in to Plex.
-  In seedbox mode the app shows the wiring values but cannot enter or check
-  them, and it never stores the qBittorrent password.
+- Connecting the *arr apps is automatic, but only tested against simulated
+  app APIs. Each step is reported from the app's own response; indexers,
+  player sign-in and Seerr stay manual. The seedbox qBittorrent password is
+  never stored, so seedbox wiring asks for it each time.
 - The protection check relies on what the VPN container and qBittorrent report. It
   does not compare IP addresses. The main README shows
   [how to check that yourself](../README.md#everyday-commands).
@@ -409,10 +417,11 @@ src/core/        no Electron code; usable from Node directly
   config.js      product name, services, presets
   providers.js   VPN providers: fields, steps, drawbacks, port handling
   seedbox.js     seedbox providers, form checks, key creation, pull status
+  wiring.js      connecting the apps through their APIs, idempotently
   fields.js      checks for single settings
   env.js         reading and writing .env, key checks, hiding secrets
   docker.js      Docker checks, running Compose, ports, disk space
-  install.js     install, verify, back up, uninstall
+  install.js     install, verify, back up, restore, uninstall
   health.js      container states → plain-language status
   errors.js      error text → explanation and suggested fix
   mock.js        demo backend

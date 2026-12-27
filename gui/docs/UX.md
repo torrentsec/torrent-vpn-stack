@@ -31,7 +31,7 @@ in `renderer/index.html`.
 |---|---|---|---|---|
 | 1. Visibility of system status | Always show what is happening and what state things are in. | `progress` screen stages; `dashboard` verdict and app rows, refreshed every 15 seconds; `main/stages.js` | Test: *install writes settings, starts the apps and reports each stage* | Done |
 | 2. Match with the real world | Lead with everyday words ("Downloads", "VPN protection"). Real app names come second. | `core/config.js` (`plainName`, `outcome`), `core/errors.js` | Test: *main wording avoids technical terms* | Done |
-| 3. User control and freedom | Offer a way back, and a way to stop long work. | Back and Cancel buttons; Change links on `review`; Cancel while downloading, and while starting a first install | Test: *install can be cancelled while downloading or starting, and runs one at a time* | Partial: no undo for a finished change, no restore button for backups, and the protection check cannot be cancelled |
+| 3. User control and freedom | Offer a way back, and a way to stop long work. | Back and Cancel buttons; Change links on `review`; Cancel while downloading, and while starting a first install | Test: *install can be cancelled while downloading or starting, and runs one at a time* | Partial: no undo for a finished change other than restoring a backup, and the protection check cannot be cancelled |
 | 4. Consistency and standards | One button style per role, one status vocabulary, native controls. | `renderer/styles.css`; `STATUS` in `renderer/ui.js` | Test: *each screen has one heading and at most one main button at a time* | Done |
 | 5. Error prevention | Check before acting. | `check` screen; `main/validate.js`; folder and port checks in `main/backend.js` | Tests: *computer check blocks until Docker is ready*; *install protects folders that hold other files*; *a busy port is explained before anything is written* | Done |
 | 6. Recognition rather than recall | Show choices and current values so nothing has to be remembered. | `services` cards, `review` list, prefilled places on `vpn`, provider cards on `providers` | Source | Done |
@@ -47,7 +47,7 @@ in `renderer/index.html`.
 | Progressive disclosure | Hide what most people do not need until they ask. | Advanced sections; technical log and details; the app list appears only for "Choose myself" | Source | Done |
 | Hick's law | Few choices at each decision. | Two download modes on `mode`; four options on `services`; six, best fit first, on `providers` and `seedbox-providers`; one main button per screen | Test: *each screen has one heading and at most one main button at a time* | Partial: `dashboard` shows up to three buttons per app plus up to nine tasks, and six provider cards need scrolling |
 | Miller's law | Break long work into small groups. | Eight numbered steps in either download mode; stages on `progress` | Test: *the wizard has every step* | Done |
-| Tesler's law | The app takes on the complexity it can. | Generates the internal key, detects time zone and user ids, creates folders, writes `.env`: `core/env.js`, `core/install.js` | Tests: *defaultsForPlatform*; *generateApiKey*; *writeInstall creates the marker, templates, .env and folders* | Partial: qBittorrent's first sign-in and settings, and connecting the *arr apps to each other, are left to the user |
+| Tesler's law | The app takes on the complexity it can. | Generates the internal key, detects time zone and user ids, creates folders, writes `.env`: `core/env.js`, `core/install.js` | Tests: *defaultsForPlatform*; *generateApiKey*; *writeInstall creates the marker, templates, .env and folders* | Partial: qBittorrent's permanent password, indexer choice and player sign-in are left to the user; connecting the apps is automated with a per-step report |
 | Goal-gradient effect | Show progress towards the end. | "Step 1 of 8", progress bar and ticks in the step list; stages and download count on `progress` | Tests: *the wizard has every step*; *install writes settings, starts the apps and reports each stage* | Partial: the download count relies on Docker's output wording and has only been tested with simulated output |
 | Peak-end rule | End on a clear, truthful result. | `done`: outcome, what was checked, temporary sign-in, remaining steps | Test: *protection is only claimed when the downloads page also opens* (wording only) | Partial: ends with manual qBittorrent steps the app cannot do or check |
 
@@ -89,7 +89,7 @@ This is a design target, not a claim of conformance. No audit has been done.
 | Stay inside the folder | Never delete outside the install folder, or in one the app did not create. | `core/install.js` | Tests: *uninstall refuses folders it does not manage*; *uninstall never deletes outside the install folder* | Done |
 | Retry safely | Running setup again keeps secrets and files. | `core/install.js` | Test: *running again keeps secrets, additions and the creation date* | Done |
 | Warn before closing | Closing during a change asks first. | Window close handler in `main/main.js` | Source | Done |
-| Restore from a backup | Put saved settings back. | Nowhere in the app | Not applicable | Not done: files must be copied back by hand |
+| Restore from a backup | Put saved settings back. | `restore` screen; `restoreBackup` in `core/install.js` | Test: *restoreBackup puts settings back and keeps a safety copy* | Done: current settings are backed up first, so a restore can be undone |
 
 ## Choosing a VPN provider
 
@@ -108,7 +108,7 @@ This is a design target, not a claim of conformance. No audit has been done.
 | Theory | Rule | Where | How checked | Status |
 |---|---|---|---|---|
 | Private by default | App pages open only on this computer unless the user opts in, with a warning. | `core/env.js`; `location` and `review` | Test: *defaultsForPlatform* | Done |
-| Honest about risk | Nightly updates (Watchtower) are never in a preset, and the Docker access they need is explained. | `services`, `review`, `core/config.js` | Tests: *core services are always on and only watchtower warns about Docker access*; *presets* | Done |
+| Honest about risk | Nightly updates (Watchtower) are never in a preset, and the Docker access they need is explained. | `services`, `review`, `core/config.js` | Tests: *core services are always on and only socket apps warn about Docker access*; *presets* | Done |
 | Back up before updating | Copy settings first, and stop if the copy is incomplete unless the user goes ahead. | `update` in `main/backend.js` | Test: *later changes keep the key and run in a safe order* (the backup exists; the stop on an incomplete copy is not tested) | Partial: apps keep running during the backup, so files may change while being copied. Changing provider copies `.env` only. Other changes make no backup |
 | Keep or delete, clearly | Keeping files is the default. Say what will stay. | `uninstall` | Tests: *uninstall keeping data allows a later install to resume*; *uninstall deleting data leaves files it did not create* | Done |
 | Label the demo | Never let sample data look real. | Banner outside the screens in `renderer/index.html`; `main/demo.js`, `core/mock.js` | Tests: *demo banner is on every screen*; *every demo result is labelled*; *demo mode touches neither Docker nor the disk* | Done |
@@ -130,9 +130,10 @@ This is a design target, not a claim of conformance. No audit has been done.
 - **qBittorrent's first sign-in is partly manual.** The app shows the temporary
   password, then lists settings to change by hand. The tick boxes are reminders:
   they are not saved or checked.
-- **Connecting the \*arr apps is manual**, including pointing them at a
-  seedbox's qBittorrent and adding the remote path mapping. The app shows the
-  values but cannot enter or check them. See
+- **Connecting the \*arr apps is automated but unproven live.** The wiring
+  runs against simulated app APIs in tests. Against real apps it reports each
+  step from the API response, and anything it cannot do (indexers, player
+  sign-in, Seerr) is labelled manual. See
   [Wiring the apps together](../../README.md#wiring-the-apps-together).
 - **No mode switching.** Moving between VPN mode and seedbox mode means
   uninstalling while keeping downloads and settings, then setting up again.

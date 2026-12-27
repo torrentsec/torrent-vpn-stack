@@ -99,9 +99,10 @@ limits:
   They are not signed or notarised, so your system may warn you before opening
   one; the [app README](gui/README.md#get-the-app) explains each warning.
 - **The app has not been tested against a live stack.** Its tests use a
-  simulated Docker; no real VPN account or seedbox has been tested with it, and
-  connecting the *arr apps to each other is still manual.
-  [Limitations](gui/README.md#limitations) lists the rest.
+  simulated Docker and simulated app APIs; no real VPN account, seedbox or
+  Usenet provider has been tested with it. It connects the apps to each other
+  automatically and reports each step, but that wiring is only as proven as
+  its tests. [Limitations](gui/README.md#limitations) lists the rest.
 
 ## Quick start (terminal)
 
@@ -447,11 +448,12 @@ router, from a public port to port 32400 on this computer. The VPN's forwarded
 port is for torrents and can't be used. Plex also charges for streaming your own
 video away from home, so check its current terms.
 
-**Hardware transcoding** is off, because the container won't start on a computer
-without the device. On Linux with `/dev/dri` and a Plex Pass, uncomment the
-`devices` lines in `services/plex.yaml`. The desktop app replaces that file when
-you change your setup, so you would need to do it again. Temporary transcoding
-files are kept in memory; the same file explains how to use a disk instead.
+**Hardware transcoding** is off by default, because the container won't start
+on a computer without the device. On Linux with `/dev/dri` (and a Plex Pass for
+Plex), turn on **Faster video conversion** in the desktop app, or set
+`HW_TRANSCODING=on` and follow the note in `.env.example` to add the compose
+override by hand. Temporary transcoding files are kept in memory;
+`services/plex.yaml` explains how to use a disk instead.
 
 ## How it fits together
 
@@ -490,9 +492,18 @@ prowlarr  sonarr   radarr    lidarr    bazarr   jellyfin   seerr
 
 ## Wiring the apps together
 
-Containers reach each other by service name. The one exception is
-qBittorrent, which you reach through **`gluetun`**. In seedbox mode, see
-[Connect the apps](#connect-the-apps) for the qBittorrent settings.
+The desktop app does this for you: after installing, and whenever you choose
+**Connect my apps** on its dashboard, it sets download folders and categories,
+adds download clients and library folders, shares Prowlarr search sources,
+connects Bazarr, and fills in Recyclarr's API keys. Each step is reported
+separately, existing entries are left alone, and anything that needs a person
+(indexers, player sign-in, Seerr) is labelled as your turn. In seedbox mode it
+also adds the remote path mapping; the seedbox qBittorrent password is asked
+for once and never stored.
+
+Doing it by hand instead: containers reach each other by service name. The one
+exception is qBittorrent, which you reach through **`gluetun`**. In seedbox
+mode, see [Connect the apps](#connect-the-apps) for the qBittorrent settings.
 
 | In                  | Add                                    | Address |
 |---------------------|----------------------------------------|---------|
