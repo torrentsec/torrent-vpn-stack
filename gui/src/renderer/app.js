@@ -1,0 +1,1038 @@
+'use strict';
+
+(() => {
+  const {
+    $, h, icon, statusRow, replace, notice, announce, setFieldError, showFormErrors, clearFormErrors, problemBox, setBusy, listNames, gigabytes,
+  } = UI;
+  const { api } = window;
+
+  const STEPS = [
+    ['welcome', 'Welcome'],
+    ['check', 'Check this computer'],
+    ['connect', 'Connect ProtonVPN'],
+    ['services', 'Choose what to install'],
+    ['location', 'Choose where files live'],
+    ['review', 'Review and install'],
+  ];
+  const DOCS = {
+    install: {
+      win32: 'https://docs.docker.com/desktop/setup/install/windows-install/',
+      darwin: 'https://docs.docker.com/desktop/setup/install/mac-install/',
+      linux: 'https://docs.docker.com/engine/install/',
+    },
+    update: {
+      win32: 'https://docs.docker.com/desktop/setup/install/windows-install/',
+      darwin: 'https://docs.docker.com/desktop/setup/install/mac-install/',
+      linux: 'https://docs.docker.com/compose/install/linux/',
+    },
+    permission: 'https://docs.docker.com/engine/install/linux-postinstall/',
+  };
+  const REFRESH_MS = 15000;
+
+  let state = null; // what the main process knows
+  let view = 'welcome';
+  let furthest = 0; // the last wizard step reached
+  let toReview = false; // came from a "Change" link on the review screen
+  let changing = false; // the app chooser was opened from the dashboard
+  let choices = null; // wizard answers, only ever kept in memory
+  let running = null; // the operation shown on the progress screen
+  let dashboard = null;
+  let dashboardKey = '';
+
+  const service = (id) => state.services.find((s) => s.id === id);
+  const plainNames = (ids) => ids.map((id) => service(id).plainName);
+  const alwaysOn = () => state.services.filter((s) => !s.optional).map((s) => s.id);
+  const stepIndex = (name) => STEPS.findIndex(([id]) => id === name);
+  const openPage = (url) => window.open(url, '_blank', 'noreferrer');
+
+  /** Ask the main process. Failures become an error in the usual shape. */
+  async function ask(name, request) {
+    try {
+      return await api[name](request);
+    } catch {
+      return {
+        ok: false,
+        error: {
+          id: 'internal', title: 'Something did not work', whatHappened: 'The app could not finish that request.', why: 'Try again. If it keeps happening, restart the app.', fixLabel: 'Try again', fixAction: 'retry', technical: '',
+        },
+      };
+    }
+  }
+
+  function freshChoices() {
+    return {
+      wireguardPrivateKey: '',
+      serverCountries: '',
+      serverCities: '',
+      preset: 'tv-and-films',
+      services: [...state.presets['tv-and-films']],
+      installDir: state.defaults.installDir,
+      dataDir: state.defaults.dataDir,
+      customDataDir: false,
+      qbtPort: state.defaults.qbtPort,
+      allowNetwork: false,
+    };
+  }
+
+  // ---------------------------------------------------------------- Screens
+
+  const onEnter = {
+    welcome: renderWelcome,
+    check: () => runChecks(),
+    services: renderServices,
+    location: renderLocation,
+    review: renderReview,
+    dashboard: () => refreshDashboard(),
+    vpn: renderVpn,
+    login: renderLogin,
+    logs: renderLogs,
+    uninstall: renderUninstall,
+  };
+
+  async function show(name, { focus = true } = {}) {
+    if (name === 'change-services') {
+      changing = true;
+      name = 'services';
+    } else if (name === 'services') {
+      changing = false;
+    }
+    if (view === 'done' && name !== 'done') forgetPassword();
+    // Old messages should not greet someone who comes back later.
+    if (view === 'dashboard' && name !== 'dashboard') $('dashboard-message').replaceChildren();
+    if (view === 'welcome' && name !== 'welcome') $('uninstall-result')?.remove();
+    view = name;
+    delete document.body.dataset.ready;
+
+    const step = changing && name === 'services' ? -1 : stepIndex(name === 'progress' && running?.name === 'install' ? 'review' : name);
+    if (step > furthest) furthest = step;
+    renderSteps(step);
+    for (const section of document.querySelectorAll('[data-view]')) section.hidden = section.dataset.view !== name;
+    const heading = document.querySelector(`[data-view="${name}"] h1`);
+    const entering = onEnter[name]?.();
+    document.title = `${heading.textContent}${step >= 0 ? ` – Step ${step + 1} of ${STEPS.length}` : ''} – ${state.appName}`;
+    window.scrollTo(0, 0);
+    if (focus) heading.focus({ preventScroll: true });
+    await entering;
+    if (view === name) document.body.dataset.ready = changing && name === 'services' ? 'change-services' : name;
+  }
+
+  function renderSteps(step) {
+    const inWizard = step >= 0;
+    const standalone = ['dashboard', 'done', 'progress'].includes(view);
+    $('steps').hidden = !inWizard;
+    $('back-nav').hidden = inWizard || standalone;
+    $('layout').classList.toggle('single', !inWizard);
+    if (!inWizard) return;
+    $('step-count').textContent = `Step ${step + 1} of ${STEPS.length}`;
+    $('step-progress').value = step + 1;
+    $('step-list').replaceChildren(...STEPS.map(([id, label], i) => {
+      const reachable = i < step && !running;
+      const mark = icon(i < step ? 'check-circle' : 'circle', i < step ? 'ok' : i === step ? 'active' : 'muted');
+      return h('li', { 'aria-current': i === step ? 'step' : null },
+        h(reachable ? 'button' : 'span', reachable ? { type: 'button', dataset: { go: id } } : {}, mark, h('span', {}, label)));
+    }));
+  }
+
+  /** Move on, or straight back to the review if that is where they came from. */
+  function next(name) {
+    const target = toReview ? 'review' : name;
+    toReview = false;
+    show(target);
+  }
+
+  // 1 -------------------------------------------------------------- Welcome
+  function renderWelcome() {
+    const existing = state.install;
+    $('welcome-existing').hidden = !existing;
+    $('welcome-existing-path').textContent = existing?.installDir ?? '';
+    $('welcome-needs').hidden = Boolean(existing);
+    $('open-dashboard').hidden = !existing;
+    $('get-started').hidden = Boolean(existing);
+    $('try-demo').hidden = state.demo;
+    $('demo-explained').hidden = state.demo;
+  }
+
+  async function setDemo(on) {
+    const result = await ask('setDemo', { on });
+    if (!result.ok) return;
+    await loadState();
+    show(on ? 'check' : 'welcome');
+  }
+
+  async function loadState() {
+    const result = await ask('getState');
+    if (!result.ok) return result;
+    state = result.data;
+    choices = freshChoices();
+    furthest = 0;
+    toReview = false;
+    dashboard = null;
+    dashboardKey = '';
+    $('demo-banner').hidden = !state.demo;
+    $('leave-demo').hidden = state.demoForced;
+    $('connect-form').reset();
+    $('wg-key-hint').textContent = state.demo
+      ? 'You can leave this empty in the demo. A real key has 44 characters, ending in “=”.'
+      : '44 characters, ending in “=”. It is saved only on this computer.';
+    renderServiceCards();
+    return result;
+  }
+
+  // 2 ---------------------------------------------------- Check this computer
+  let checking = 0;
+  async function runChecks() {
+    checking += 1;
+    const mine = checking;
+    $('check-error').replaceChildren();
+    $('check-blocked').hidden = true;
+    setBusy($('check-continue'), true);
+    setBusy($('check-again'), true, 'Checking…');
+    replace($('check-rows'), statusRow({ status: 'active', label: 'Checking this computer', detail: 'This takes a few seconds.' }));
+    const result = await ask('checkComputer', { services: choices.services, qbtPort: choices.qbtPort, dataDir: choices.dataDir });
+    if (mine !== checking) return;
+    setBusy($('check-again'), false);
+    if (!result.ok) {
+      $('check-rows').replaceChildren();
+      $('check-error').replaceChildren(problemBox(result.error, { onFix: () => runChecks(), primary: false }));
+      return;
+    }
+    const { rows, canContinue } = result.data;
+    replace($('check-rows'), rows.map((row) => statusRow({
+      ...row, text: null, actions: row.fix ? [checkFix(row.fix)] : [],
+    })));
+    setBusy($('check-continue'), !canContinue);
+    $('check-blocked').hidden = canContinue;
+    announce(canContinue ? 'Checks finished. You can continue.' : 'Checks finished. Something needs fixing before you can continue.');
+  }
+
+  function checkFix({ fixLabel, fixAction }) {
+    const url = {
+      'install-docker': DOCS.install[state.platform] ?? DOCS.install.linux,
+      'update-docker': DOCS.update[state.platform] ?? DOCS.update.linux,
+      'open-docker-permission-help': DOCS.permission,
+    }[fixAction];
+    if (url) {
+      return h('a', { class: 'button', href: url, target: '_blank', rel: 'noreferrer' }, fixLabel, h('span', { class: 'visually-hidden' }, ' (opens in your browser)'));
+    }
+    if (fixAction === 'start-docker') return h('button', { type: 'button', class: 'button', onclick: startDocker }, fixLabel);
+    return h('a', { class: 'button', href: DOCS.install[state.platform] ?? DOCS.install.linux, target: '_blank', rel: 'noreferrer' }, 'Open Docker help');
+  }
+
+  async function startDocker() {
+    const result = await ask('openDocker');
+    const opened = result.ok && result.data.opened;
+    const message = opened
+      ? 'Docker is opening. Give it a minute, then try again.'
+      : `This app could not open Docker for you. ${state.platform === 'linux' ? 'Start it with: sudo systemctl start docker' : 'Open Docker Desktop from your list of programs, then try again.'}`;
+    const place = { check: 'check-error', dashboard: 'dashboard-message' }[view] ?? 'progress-error';
+    const box = notice(opened ? 'ok' : 'warn', message);
+    if (place === 'progress-error') $(place).append(box);
+    else $(place).replaceChildren(box);
+    announce(message);
+  }
+
+  // 3 ------------------------------------------------------ Connect ProtonVPN
+  const keyLabel = (input) => input.labels[0].textContent;
+
+  async function keyProblem(input) {
+    const result = await ask('validateKey', { key: input.value });
+    if (!result.ok) return result.error.whatHappened;
+    return result.data.valid ? null : `${keyLabel(input)}: ${result.data.reason}`;
+  }
+
+  /** The same rule the main process applies, so mistakes show up here first. */
+  function placesProblem(input) {
+    const words = input.value.split(',').map((s) => s.trim()).filter(Boolean);
+    const fine = input.value.length <= 200 && words.every((w) => /^[\p{L}\p{M}][\p{L}\p{M} .'’()&-]*$/u.test(w));
+    return fine ? null : `${keyLabel(input)}: use names separated by commas, for example Netherlands, Sweden.`;
+  }
+
+  async function vpnProblems(form, keyInput, placeInputs, { keyOptional = false } = {}) {
+    const found = [];
+    if (!keyOptional || keyInput.value.trim()) found.push({ input: keyInput, message: await keyProblem(keyInput) });
+    for (const input of placeInputs) found.push({ input, message: placesProblem(input) });
+    const problems = found.filter((p) => p.message);
+    if (problems.length) showFormErrors(form, problems);
+    else clearFormErrors(form);
+    return problems.length > 0;
+  }
+
+  async function submitConnect(event) {
+    event.preventDefault();
+    if (await vpnProblems($('connect-form'), $('wg-key'), [$('countries'), $('cities')])) return;
+    choices.wireguardPrivateKey = $('wg-key').value.trim();
+    choices.serverCountries = $('countries').value;
+    choices.serverCities = $('cities').value;
+    next('services');
+  }
+
+  // 4 -------------------------------------------------- Choose what to install
+  function renderServiceCards() {
+    $('service-cards').replaceChildren(...state.services.filter((s) => s.optional && !s.dockerSocketWarning).map((s) => (
+      h('label', { class: 'card', for: `service-${s.id}` },
+        h('input', { type: 'checkbox', id: `service-${s.id}`, name: 'service', value: s.id }),
+        h('span', { class: 'card-title' }, s.plainName),
+        h('span', { class: 'card-text' }, s.outcome),
+        h('span', { class: 'card-text' }, `${s.appName} · ${s.port ? `Port ${s.port}` : 'No web page'}`)))));
+  }
+
+  const serviceBoxes = () => [...document.querySelectorAll('input[name="service"]')];
+
+  function presetFor(ids) {
+    const match = Object.entries(state.presets).find(([, list]) => list.length === ids.length && list.every((id) => ids.includes(id)));
+    return match ? match[0] : 'custom';
+  }
+
+  function renderServices() {
+    const current = changing
+      ? (dashboard?.services ?? state.install?.services.map((id) => ({ id })) ?? []).map((s) => s.id).filter((id) => service(id).optional)
+      : choices.services;
+    const preset = changing ? presetFor(current) : choices.preset;
+    $('services-title').textContent = changing ? 'Change your apps' : 'Choose what to install';
+    $('services-lead').textContent = changing
+      ? 'Apps you remove are stopped. Their settings and your files are kept.'
+      : 'You can change this at any time.';
+    $('services-submit').textContent = changing ? 'Apply changes' : 'Continue';
+    $('services-back').textContent = changing ? 'Cancel' : 'Back';
+    $(`preset-${preset}`).checked = true;
+    for (const box of serviceBoxes()) box.checked = current.includes(box.value);
+    updateServices();
+  }
+
+  const chosenPreset = () => document.querySelector('input[name="preset"]:checked').value;
+  const chosenServices = () => (chosenPreset() === 'custom'
+    ? serviceBoxes().filter((box) => box.checked).map((box) => box.value)
+    : [...state.presets[chosenPreset()]]);
+
+  function updateServices(event) {
+    const preset = chosenPreset();
+    if (event?.target.name === 'preset' && preset !== 'custom') {
+      // "Choose myself" then starts from the preset looked at last.
+      for (const box of serviceBoxes()) box.checked = state.presets[preset].includes(box.value);
+    }
+    $('custom-services').hidden = preset !== 'custom';
+    const all = [...alwaysOn(), ...chosenServices()];
+    $('services-summary').textContent = `${all.length} apps: ${listNames(plainNames(all))}.`;
+  }
+
+  function submitServices(event) {
+    event.preventDefault();
+    const services = chosenServices();
+    if (changing) {
+      runOperation({ name: 'changeServices', title: 'Changing your apps', request: { services }, back: 'dashboard', message: 'Your apps have been changed.' });
+      return;
+    }
+    choices.preset = chosenPreset();
+    choices.services = services;
+    next('location');
+  }
+
+  // 5 ------------------------------------------------- Choose where files live
+  function renderLocation() {
+    $('install-dir').value = choices.installDir;
+    $('data-dir').value = choices.dataDir;
+    $('qbt-port').value = String(choices.qbtPort);
+    $('allow-network').checked = choices.allowNetwork;
+    $('allow-network-warning').hidden = !choices.allowNetwork;
+    clearFormErrors($('location-form'));
+    checkFolders();
+  }
+
+  const FIELD_INPUTS = {
+    installDir: 'install-dir', dataDir: 'data-dir', qbtPort: 'qbt-port', wireguardPrivateKey: 'wg-key', serverCountries: 'countries', serverCities: 'cities',
+  };
+
+  async function checkFolders() {
+    const result = await ask('checkFolders', {
+      installDir: choices.installDir, dataDir: choices.dataDir, qbtPort: choices.qbtPort, services: choices.services,
+    });
+    if (result.ok) {
+      const { freeBytes, isDemo } = result.data;
+      $('free-space').textContent = freeBytes === null ? 'Free space could not be read.'
+        : `${isDemo ? 'Sample: ' : ''}${gigabytes(freeBytes)} free on this drive. Films and shows can use several GB each.`;
+    }
+    return result;
+  }
+
+  async function pick(kind) {
+    const current = kind === 'install' ? choices.installDir : choices.dataDir;
+    const result = await ask('pickFolder', { kind, current });
+    if (!result.ok || result.data.cancelled) return;
+    if (kind === 'install') {
+      choices.installDir = result.data.path;
+      if (!choices.customDataDir) choices.dataDir = result.data.dataDir;
+    } else {
+      choices.dataDir = result.data.path;
+      choices.customDataDir = true;
+    }
+    $('install-dir').value = choices.installDir;
+    $('data-dir').value = choices.dataDir;
+    clearFormErrors($('location-form'));
+    checkFolders();
+    announce(`Folder chosen: ${result.data.path}`);
+  }
+
+  function portProblem() {
+    const text = $('qbt-port').value.trim();
+    const number = Number(text);
+    if (!/^\d+$/.test(text) || number < 1024 || number > 65535) return 'qBittorrent port: use a number from 1024 to 65535.';
+    return null;
+  }
+
+  async function submitLocation(event) {
+    event.preventDefault();
+    const form = $('location-form');
+    const problem = portProblem();
+    if (problem) {
+      showFormErrors(form, [{ input: $('qbt-port'), message: problem }]);
+      return;
+    }
+    choices.qbtPort = Number($('qbt-port').value);
+    choices.allowNetwork = $('allow-network').checked;
+    const result = await checkFolders();
+    if (!result.ok) {
+      const input = $(FIELD_INPUTS[result.error.field] ?? 'install-dir');
+      showFormErrors(form, [{ input, message: `${keyLabel(input).trim()}: ${result.error.whatHappened}` }]);
+      return;
+    }
+    clearFormErrors(form);
+    next('review');
+  }
+
+  // 6 ------------------------------------------------------ Review and install
+  function renderReview() {
+    const places = [choices.serverCities, choices.serverCountries].map((s) => s.trim()).filter(Boolean).join('; ');
+    const rows = [
+      ['VPN', choices.wireguardPrivateKey ? 'ProtonVPN key added' : 'No key added', 'connect'],
+      ['VPN location', places || 'Any country', 'connect'],
+      ['Apps', listNames(plainNames([...alwaysOn(), ...choices.services])), 'services'],
+      ['Install folder', choices.installDir, 'location'],
+      ['Downloads and media', choices.dataDir, 'location'],
+      ['Who can open the apps', choices.allowNetwork ? 'Any device on your network' : 'Only this computer', 'location'],
+      ['qBittorrent port', String(choices.qbtPort), 'location'],
+    ];
+    $('review-list').replaceChildren(...rows.map(([name, value, target]) => h('div', {},
+      h('dt', {}, name),
+      h('dd', {}, h('span', {}, value), h('button', {
+        type: 'button',
+        class: 'button button-quiet',
+        onclick() {
+          toReview = true;
+          show(target);
+        },
+      }, 'Change', h('span', { class: 'visually-hidden' }, ` ${name}`))))));
+    const warnings = [];
+    if (choices.services.some((id) => service(id).dockerSocketWarning)) warnings.push(notice('warn', 'Nightly updates are on. That app will have full control of Docker on this computer.'));
+    if (choices.allowNetwork) warnings.push(notice('warn', 'Anyone on your network will be able to open these apps. Set a password in each one.'));
+    $('review-warnings').replaceChildren(...warnings);
+    $('review-lead').textContent = state.demo ? 'This is the demo, so nothing will be installed.' : 'Nothing is installed until you choose Install.';
+    $('start-install').textContent = state.demo ? 'Run demo install' : 'Install';
+  }
+
+  function startInstall() {
+    const { preset, customDataDir, ...request } = choices;
+    runOperation({
+      name: 'install', title: state.demo ? 'Demo: installing' : 'Installing', request, back: 'review', onDone: finishInstall,
+    });
+  }
+
+  // --------------------------------------------- Progress, for every operation
+  async function runOperation(options) {
+    if (running) return;
+    const stages = state.stages[options.name].map((s) => ({ ...s, label: state.demo ? `Demo: ${s.label}` : s.label, status: 'pending', detail: '' }));
+    running = { ...options, stages };
+    const label = state.demo && !options.title.startsWith('Demo') ? `Demo: ${options.title}` : options.title;
+    $('progress-title').textContent = label;
+    $('progress-lead').textContent = state.stages[options.name].some((s) => s.id === 'download')
+      ? 'Keep this window open. Downloading can take several minutes.' : 'Keep this window open until this finishes.';
+    $('progress-error').replaceChildren();
+    $('progress-log').textContent = '';
+    for (const id of ['progress-retry', 'progress-cancel', 'progress-back']) $(id).hidden = true;
+    setBusy($('progress-cancel'), false);
+    renderStages();
+    show('progress');
+
+    const result = await ask(options.name, options.request);
+    const finished = running;
+    running = null;
+    $('progress-cancel').hidden = true;
+    if (result.ok) {
+      if (options.onDone) options.onDone(result.data);
+      else finishOnDashboard(result.data, options.message);
+      return;
+    }
+    renderSteps(options.name === 'install' ? stepIndex('review') : -1);
+    showOperationError(finished, result.error);
+  }
+
+  function renderStages() {
+    const { stages } = running;
+    $('stage-list').replaceChildren(...stages.map((s) => {
+      const row = statusRow(s);
+      if (s.status === 'active') row.setAttribute('aria-current', 'step');
+      if (s.status === 'active' && Number.isFinite(s.percent)) {
+        row.querySelector('.status-main').append(h('progress', { max: '100', value: String(s.percent), 'aria-label': s.label }));
+      }
+      return row;
+    }));
+  }
+
+  function onProgress(update) {
+    const stage = running?.name === update.operation && running.stages.find((s) => s.id === update.stage);
+    if (!stage) return;
+    const changed = stage.status !== update.status;
+    Object.assign(stage, { status: update.status, detail: update.detail, percent: update.percent });
+    renderStages();
+    const cancel = $('progress-cancel');
+    // Hiding a focused button would drop focus to the top of the page.
+    if (!update.cancellable && document.activeElement === cancel) $('progress-title').focus();
+    cancel.hidden = !update.cancellable;
+    if (changed && update.status === 'active') announce(`${stage.label}: in progress`);
+  }
+
+  function onLog({ line }) {
+    if (!running) return;
+    const pre = $('progress-log');
+    const lines = pre.textContent.split('\n').slice(-500);
+    pre.textContent = [...lines, line].join('\n').trimStart();
+    pre.scrollTop = pre.scrollHeight;
+  }
+
+  async function cancel() {
+    setBusy($('progress-cancel'), true, 'Cancelling…');
+    await ask('cancelInstall');
+  }
+
+  function showOperationError(operation, error) {
+    const retry = () => runOperation(operation);
+    const fix = fixFor(error, retry, { wizard: operation.name === 'install' });
+    const isRetry = fix.run === retry;
+    const box = problemBox(error, { fixLabel: fix.label, onFix: fix.run });
+    $('progress-error').replaceChildren(box);
+    $('progress-retry').hidden = isRetry;
+    $('progress-retry').onclick = retry;
+    $('progress-back').hidden = false;
+    $('progress-back').textContent = operation.back === 'dashboard' ? 'Back to dashboard' : 'Back';
+    $('progress-back').onclick = () => show(operation.back);
+    box.focus();
+  }
+
+  const HELP = {
+    'check-disk-space': 'Empty the bin, or move files to another drive. Docker’s own settings can also remove apps you no longer use. Then try again.',
+    'open-permissions-help': 'Open your install folder and make sure your user account owns it and can save files there. If you use Docker without its desktop program, the README has the exact command under Troubleshooting.',
+    'open-existing-install-help': 'Another copy of these apps exists. If you set them up from a different folder, open that folder in a terminal and run: docker compose down. Your files are kept. Then try again.',
+    'change-port': 'Close the other program that uses this port number, then start your apps again.',
+  };
+
+  /** Turn a suggested fix into something this window can do right now. */
+  function fixFor(error, retry, { wizard = false } = {}) {
+    const go = (target, before) => () => {
+      before?.();
+      show(target);
+    };
+    const change = (target, id) => go(target, () => {
+      toReview = true;
+      if (id) $(id).open = true;
+    });
+    const doc = checkFixUrl(error.fixAction);
+    if (doc) return { label: error.fixLabel, run: () => openPage(doc) };
+    const actions = {
+      retry,
+      'restart-stack': retry,
+      'start-docker': startDocker,
+      'open-logs': wizard || running === null && view === 'progress' ? openTechnicalLog : go('logs'),
+      'open-vpn-settings': wizard ? change('connect') : go('vpn'),
+      'replace-wireguard-key': wizard ? change('connect') : go('vpn'),
+      'open-settings': wizard ? change('connect') : go('vpn'),
+      'enter-qbt-login': go('login'),
+      'choose-folder': wizard ? change('location') : go('dashboard'),
+      'change-services': wizard ? change('services') : go('change-services'),
+      'go-back': go(wizard ? 'review' : 'dashboard'),
+      'go-start': async () => {
+        await loadState();
+        show('welcome');
+      },
+      'update-anyway': () => startUpdate(true),
+    };
+    if (wizard && error.fixAction === 'change-port') return { label: error.fixLabel, run: change('location', 'location-advanced') };
+    if (actions[error.fixAction]) return { label: error.fixLabel, run: actions[error.fixAction] };
+    const help = HELP[error.fixAction];
+    if (!help) return { label: 'Try again', run: retry };
+    return {
+      label: 'Show me what to do',
+      run(event) {
+        const box = event.target.closest('.problem');
+        if (!box.querySelector('.fix-help')) event.target.closest('.actions').before(h('p', { class: 'fix-help', tabindex: '-1' }, help));
+        box.querySelector('.fix-help').focus();
+      },
+    };
+  }
+
+  const checkFixUrl = (action) => ({
+    'install-docker': DOCS.install[state.platform] ?? DOCS.install.linux,
+    'update-docker': DOCS.update[state.platform] ?? DOCS.update.linux,
+    'open-docker-permission-help': DOCS.permission,
+  }[action]);
+
+  function openTechnicalLog() {
+    $('progress-log-details').open = true;
+    $('progress-log').focus();
+  }
+
+  // 7 ----------------------------------------------------------------- Done
+  const checkRows = (verification) => verification.checks.map((c) => statusRow({
+    status: c.ok ? 'passed' : 'unconfirmed', label: c.label, detail: c.detail, text: c.isDemo ? 'Sample' : undefined,
+  }));
+
+  async function finishInstall(data) {
+    choices.wireguardPrivateKey = '';
+    $('connect-form').reset();
+    const refreshed = await ask('getState');
+    if (refreshed.ok) state = refreshed.data;
+    renderDone(data);
+    show('done');
+  }
+
+  function renderDone({ verification, protection, temporaryPassword, warnings = [] }) {
+    const notRunning = verification.verdict === 'not-running';
+    if (state.demo) {
+      $('done-title').textContent = 'Demo finished — nothing was installed';
+      $('done-lead').textContent = 'This is what you would see after a real setup. The results below are samples, and no VPN is in use.';
+    } else if (protection.confirmed) {
+      $('done-title').textContent = 'Your downloads are running and protected';
+      $('done-lead').textContent = `${protection.detail} The dashboard repeats these checks whenever you open it.`;
+    } else {
+      $('done-title').textContent = notRunning ? 'Installed, but downloads are not running yet' : protection.headline;
+      $('done-lead').textContent = protection.detail;
+    }
+    $('done-warnings').replaceChildren(...warnings.map((w) => notice('warn', w)));
+    $('done-checks').replaceChildren(...checkRows(verification));
+    $('done-next').hidden = state.demo || protection.confirmed;
+    $('done-next-list').replaceChildren(...protection.nextSteps.map((s) => h('li', {}, s)));
+    if (temporaryPassword) {
+      $('done-password-value').textContent = temporaryPassword;
+      $('done-password').hidden = false;
+    }
+    // One main button: the page when it can open, otherwise the dashboard.
+    $('done-open').hidden = notRunning;
+    $('done-dashboard').classList.toggle('button-primary', notRunning);
+    $('done-message').replaceChildren();
+  }
+
+  function forgetPassword() {
+    $('done-password-value').textContent = '';
+    $('done-password').hidden = true;
+  }
+
+  async function recheck() {
+    setBusy($('done-recheck'), true, 'Checking…');
+    const result = await ask('getDashboard');
+    setBusy($('done-recheck'), false);
+    if (view !== 'done') return;
+    if (!result.ok) {
+      $('done-message').replaceChildren(notice('warn', `${result.error.whatHappened} ${result.error.why}`));
+      return;
+    }
+    renderDone(result.data);
+    $('done-title').focus();
+  }
+
+  async function openApp(id, messageSlot) {
+    const result = await ask('openApp', { service: id });
+    const slot = $(messageSlot);
+    if (!result.ok) slot.replaceChildren(notice('warn', `${result.error.whatHappened} ${result.error.why}`));
+    else if (!result.data.opened) slot.replaceChildren(notice('ok', `Demo: this would open ${result.data.url} in your browser.`));
+    else slot.replaceChildren();
+  }
+
+  async function copy(text, button) {
+    const result = await ask('copyText', { text });
+    announce(result.ok ? 'Password copied' : 'The password could not be copied');
+    setBusy(button, true, result.ok ? 'Copied' : 'Not copied');
+    setTimeout(() => {
+      // Put the original hidden text back too.
+      button.replaceChildren('Copy', h('span', { class: 'visually-hidden' }, ' temporary password'));
+      delete button.dataset.label;
+      button.removeAttribute('aria-disabled');
+    }, 2000);
+  }
+
+  // -------------------------------------------------------------- Dashboard
+  let refreshing = false;
+  let acting = false;
+
+  async function refreshDashboard({ byUser = false } = {}) {
+    if (refreshing) return;
+    refreshing = true;
+    if (!dashboard) replace($('verdict'), [icon('spinner', 'active'), h('div', {}, h('h2', {}, 'Checking your apps'), h('p', {}, 'This takes a few seconds.'))]);
+    const result = await ask('getDashboard');
+    refreshing = false;
+    if (view !== 'dashboard') return;
+
+    const { checkedAt, ...content } = result.ok ? result.data : { error: result.error };
+    const key = JSON.stringify(content);
+    if (key !== dashboardKey) {
+      dashboardKey = key;
+      $('dashboard-body').hidden = !result.ok;
+      if (result.ok) {
+        dashboard = result.data;
+        $('dashboard-error').replaceChildren();
+        renderDashboard(result.data);
+      } else {
+        const retry = () => refreshDashboard({ byUser: true });
+        const fix = fixFor(result.error, retry);
+        replace($('dashboard-error'), problemBox(result.error, { fixLabel: fix.label, onFix: fix.run }));
+        if (fix.run !== retry) {
+          $('dashboard-error').querySelector('.actions').append(h('button', { type: 'button', class: 'button', dataset: { key: 'retry' }, onclick: retry }, 'Check again'));
+        }
+      }
+    }
+    if (byUser) announce(result.ok ? `Refreshed. ${headline(result.data).title}` : result.error.title);
+  }
+
+  /** What the top of the dashboard may say. Protection needs its own proof. */
+  function headline({ health, protection, isDemo }) {
+    const tones = { running: 'ok', starting: 'active', stopped: 'muted', 'downloads-stopped': 'muted', 'needs-attention': 'warn' };
+    if (isDemo || health.verdict !== 'running') {
+      return { icon: health.icon, tone: tones[health.verdict], title: health.headline, detail: isDemo ? `${health.detail} ${protection.detail}` : health.detail };
+    }
+    return {
+      icon: protection.confirmed ? 'check-circle' : 'alert-triangle', tone: protection.confirmed ? 'ok' : 'warn', title: protection.headline, detail: protection.detail,
+    };
+  }
+
+  function renderDashboard(data) {
+    const top = headline(data);
+    const title = h('h2', {}, top.title);
+    const nextSteps = data.health.verdict === 'running' ? data.protection.nextSteps : [];
+    replace($('verdict'), [icon(top.icon, top.tone), h('div', {}, title, h('p', {}, top.detail), nextSteps.map((s) => h('p', {}, s)))]);
+    announce(top.title);
+
+    const downloads = data.services.find((s) => s.id === 'qbittorrent');
+    const canOpen = downloads.state === 'running';
+    const allStopped = data.health.verdict === 'stopped';
+    $('dash-open').hidden = !canOpen;
+    $('dash-start').hidden = data.services.every((s) => s.state === 'running');
+    $('dash-start').classList.toggle('button-primary', !canOpen);
+    $('dash-restart').hidden = allStopped;
+    $('dash-stop').hidden = allStopped;
+
+    replace($('service-rows'), data.services.map((s) => {
+      const isRunning = s.state !== 'stopped';
+      const button = (label, onclick, key, off) => h('button', {
+        type: 'button', class: 'button', onclick, 'aria-disabled': off ? 'true' : null, dataset: { key: `${s.id}-${key}` },
+      }, label, h('span', { class: 'visually-hidden' }, ` ${s.plainName}`));
+      const actions = [button(isRunning ? 'Stop' : 'Start', () => act(isRunning ? 'stop' : 'start', s.id), 'toggle')];
+      if (isRunning) actions.unshift(button('Restart', () => act('restart', s.id), 'restart'));
+      if (s.hasPage && s.state === 'running') actions.unshift(button('Open', () => openApp(s.id, 'dashboard-message'), 'open'));
+      return statusRow({ status: s.state, label: s.plainName, detail: s.appName, text: s.statusText, actions });
+    }));
+    replace($('dashboard-checks'), checkRows(data.verification));
+  }
+
+  async function act(action, id) {
+    if (acting) return;
+    acting = true;
+    const words = { start: ['Starting', 'Started'], stop: ['Stopping', 'Stopped'], restart: ['Restarting', 'Restarted'] }[action];
+    const name = id === 'all' ? 'your apps' : service(id).plainName;
+    const buttons = document.querySelectorAll('#dashboard-actions .button, #service-rows .button');
+    buttons.forEach((b) => b.setAttribute('aria-disabled', 'true'));
+    $('dashboard-message').replaceChildren(notice('ok', `${words[0]} ${name}. This can take a minute.`));
+    const result = await ask('serviceAction', { action, service: id });
+    acting = false;
+    $('dashboard-actions').querySelectorAll('.button').forEach((b) => b.removeAttribute('aria-disabled'));
+    dashboardKey = '';
+    if (view !== 'dashboard') return;
+    if (result.ok) {
+      const both = id === 'gluetun' ? ' Downloads always follow the VPN.' : '';
+      $('dashboard-message').replaceChildren(notice('ok', `${result.isDemo ? 'Demo: ' : ''}${words[1]} ${name}.${both}`));
+    } else {
+      showDashboardProblem(result.error, () => act(action, id));
+    }
+    await refreshDashboard();
+  }
+
+  function showDashboardProblem(error, retry) {
+    const fix = fixFor(error, retry);
+    const box = problemBox(error, { fixLabel: fix.label, onFix: fix.run, primary: false });
+    $('dashboard-message').replaceChildren(box);
+    box.focus();
+  }
+
+  function finishOnDashboard(data, message) {
+    const parts = [`${state.demo ? 'Demo: ' : ''}${message}`];
+    if (data.backupPath) parts.push(`Backup: ${data.backupPath}`);
+    if (data.protection && !data.protection.confirmed && !state.demo) parts.push(data.protection.headline);
+    $('dashboard-message').replaceChildren(notice(data.protection?.confirmed || state.demo ? 'ok' : 'warn', ...parts));
+    dashboard = null;
+    dashboardKey = '';
+    show('dashboard');
+  }
+
+  async function backUp() {
+    const button = $('dash-backup');
+    setBusy(button, true, 'Backing up…');
+    const result = await ask('backup');
+    setBusy(button, false);
+    if (!result.ok) {
+      showDashboardProblem(result.error, backUp);
+      return;
+    }
+    if (result.data.cancelled) return;
+    const { path, complete, skipped } = result.data;
+    $('dashboard-message').replaceChildren(complete
+      ? notice('ok', state.demo ? 'Demo: no backup was made.' : `Backup saved to ${path}`, 'A real backup holds your VPN key and passwords, so keep it private. Downloads are not included.')
+      : notice('warn', `The backup is not complete. ${skipped.length} items could not be copied, starting with ${skipped[0]?.path ?? 'the settings folder'}.`, `What could be copied is in ${path}`));
+    $('dashboard-message').scrollIntoView({ block: 'nearest' });
+  }
+
+  function startUpdate(allowIncompleteBackup = false) {
+    runOperation({
+      name: 'update', title: 'Updating your apps', request: { allowIncompleteBackup }, back: 'dashboard', message: 'Your apps have been updated.',
+    });
+  }
+
+  // -------------------------------------------------------- VPN and sign-in
+  const savedSettings = () => dashboard?.settings ?? state.install?.settings ?? {};
+
+  function renderVpn() {
+    clearFormErrors($('vpn-form'));
+    $('new-key').value = '';
+    $('new-countries').value = (savedSettings().serverCountries ?? '').replaceAll(',', ', ');
+    $('new-cities').value = (savedSettings().serverCities ?? '').replaceAll(',', ', ');
+  }
+
+  async function submitVpn(event) {
+    event.preventDefault();
+    if (await vpnProblems($('vpn-form'), $('new-key'), [$('new-countries'), $('new-cities')], { keyOptional: true })) return;
+    const request = {
+      wireguardPrivateKey: $('new-key').value.trim(), serverCountries: $('new-countries').value, serverCities: $('new-cities').value,
+    };
+    $('new-key').value = '';
+    runOperation({ name: 'changeVpn', title: 'Reconnecting the VPN', request, back: 'dashboard', message: 'Your VPN settings are saved.' });
+  }
+
+  function renderLogin() {
+    clearFormErrors($('login-form'));
+    $('login-form').reset();
+    $('found-password').replaceChildren();
+  }
+
+  function submitLogin(event) {
+    event.preventDefault();
+    const problems = [$('qbt-username'), $('qbt-password')].filter((input) => !input.value.trim())
+      .map((input) => ({ input, message: `${keyLabel(input)}: enter the one you set in qBittorrent.` }));
+    if (problems.length) {
+      showFormErrors($('login-form'), problems);
+      return;
+    }
+    const request = { username: $('qbt-username').value, password: $('qbt-password').value };
+    $('login-form').reset();
+    runOperation({ name: 'changeLogin', title: 'Saving your sign-in', request, back: 'dashboard', message: 'Your qBittorrent sign-in is saved.' });
+  }
+
+  async function findPassword() {
+    const result = await ask('getTemporaryPassword');
+    const slot = $('found-password');
+    if (!result.ok) slot.replaceChildren(notice('warn', `${result.error.whatHappened} ${result.error.why}`));
+    else if (!result.data.password) slot.replaceChildren(notice('warn', 'No temporary password was found. If you have not set your own yet, restart Downloads from the dashboard and look again.'));
+    else {
+      const { password } = result.data;
+      const button = h('button', { type: 'button', class: 'button' }, 'Copy', h('span', { class: 'visually-hidden' }, ' temporary password'));
+      button.addEventListener('click', () => copy(password, button));
+      slot.replaceChildren(h('dl', { class: 'review' }, h('div', {}, h('dt', {}, 'Password'), h('dd', {}, h('code', {}, password), button))));
+    }
+  }
+
+  // ----------------------------------------------------------- Activity log
+  function renderLogs() {
+    const ids = dashboard?.services.map((s) => s.id) ?? state.install?.services ?? alwaysOn();
+    const current = $('log-service').value;
+    $('log-service').replaceChildren(...ids.map((id) => h('option', { value: id }, `${service(id).plainName} (${service(id).appName})`)));
+    $('log-service').value = ids.includes(current) ? current : 'gluetun';
+    return loadLog();
+  }
+
+  async function loadLog() {
+    const id = $('log-service').value;
+    setBusy($('load-log'), true, 'Loading…');
+    const result = await ask('getLogs', { service: id });
+    setBusy($('load-log'), false);
+    if (view !== 'logs') return;
+    $('log-details').hidden = !result.ok;
+    if (!result.ok) {
+      const fix = fixFor(result.error, loadLog);
+      const useful = result.error.fixAction !== 'open-logs';
+      $('log-results').replaceChildren(problemBox(result.error, { fixLabel: useful ? fix.label : 'Try again', onFix: useful ? fix.run : loadLog, primary: false }));
+      return;
+    }
+    const { problems, lines } = result.data;
+    const name = service(id).plainName;
+    $('log-lines').textContent = lines.join('\n') || 'Nothing has been recorded yet.';
+    $('log-results').replaceChildren(
+      h('h2', {}, problems.length ? `Possible problems with ${name}` : `No known problems found for ${name}`),
+      h('p', { class: 'hint' }, problems.length
+        ? 'Found in recent activity. Some of these may already be fixed.'
+        : 'Nothing in the recent activity matches a problem this app recognises.'),
+      ...problems.map((p) => h('div', { class: 'notice notice-warn' }, h('p', {}, h('strong', {}, p.title)), h('p', {}, p.whatHappened), h('p', {}, p.why))),
+    );
+  }
+
+  // -------------------------------------------------------------- Uninstall
+  function renderUninstall() {
+    $('uninstall-form').reset();
+    clearFormErrors($('uninstall-form'));
+    const dir = dashboard?.installDir ?? state.install?.installDir ?? state.defaults.installDir;
+    $('uninstall-path').textContent = dir;
+    updateUninstall();
+  }
+
+  function updateUninstall() {
+    const deleting = $('delete-data').checked;
+    const { configDir, dataDir } = savedSettings();
+    const dir = $('uninstall-path').textContent;
+    // The character after the folder must be a separator: /a/b does not hold /a/bc.
+    const inside = (folder) => Boolean(folder) && folder.startsWith(dir) && /^[\\/]/.test(folder.slice(dir.length));
+    $('delete-warning').hidden = !deleting;
+    $('delete-path').textContent = [configDir, dataDir].filter(inside).join('\n') || dir;
+    $('delete-outside').textContent = [configDir, dataDir].some((d) => d && !inside(d))
+      ? `Not deleted, because it is outside the install folder: ${[configDir, dataDir].filter((d) => d && !inside(d)).join(', ')}` : '';
+    $('uninstall-confirm-label').textContent = deleting
+      ? 'I understand my downloads, media and settings will be deleted for good' : 'I want to remove these apps';
+    $('uninstall-submit').textContent = deleting ? 'Uninstall and delete everything' : 'Uninstall';
+  }
+
+  function submitUninstall(event) {
+    event.preventDefault();
+    if (!$('uninstall-confirm').checked) {
+      showFormErrors($('uninstall-form'), [{ input: $('uninstall-confirm'), message: 'Tick the box to confirm you want to uninstall.' }]);
+      return;
+    }
+    runOperation({
+      name: 'uninstall',
+      title: 'Uninstalling',
+      request: { keepData: $('keep-data').checked, confirm: 'uninstall-confirmed' },
+      back: 'dashboard',
+      async onDone({ kept }) {
+        await loadState();
+        await show('welcome');
+        const lines = state.demo ? ['Demo: nothing was really removed.'] : ['The apps have been removed.'];
+        if (kept.length) lines.push(`Still on your computer: ${kept.join(', ')}`);
+        const box = notice('ok', ...lines);
+        box.setAttribute('role', 'status');
+        box.id = 'uninstall-result';
+        $('uninstall-result')?.remove();
+        document.querySelector('[data-view="welcome"] .lead').after(box);
+      },
+    });
+  }
+
+  // ----------------------------------------------------------------- Wiring
+  const click = (id, action) => $(id).addEventListener('click', () => action());
+
+  function wire() {
+    // Buttons that look unavailable must also do nothing.
+    document.addEventListener('click', (event) => {
+      if (event.target.closest('[aria-disabled="true"]')) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }, true);
+    document.addEventListener('click', (event) => {
+      const go = event.target.closest('[data-go]');
+      if (go) show(go.dataset.go);
+    });
+    document.querySelector('.skip-link').addEventListener('click', (event) => {
+      event.preventDefault();
+      document.querySelector(`[data-view="${view}"] h1`).focus();
+    });
+    for (const button of document.querySelectorAll('[data-reveal]')) {
+      button.addEventListener('click', () => {
+        const input = $(button.dataset.reveal);
+        const reveal = input.type === 'password';
+        input.type = reveal ? 'text' : 'password';
+        button.setAttribute('aria-pressed', String(reveal));
+      });
+    }
+
+    click('try-demo', () => setDemo(true));
+    click('leave-demo', () => setDemo(false));
+    click('check-again', runChecks);
+    click('check-continue', () => next('connect'));
+    $('connect-form').addEventListener('submit', submitConnect);
+    $('services-form').addEventListener('submit', submitServices);
+    $('services-form').addEventListener('change', updateServices);
+    click('services-back', () => show(changing ? 'dashboard' : 'connect'));
+    $('location-form').addEventListener('submit', submitLocation);
+    click('pick-install', () => pick('install'));
+    click('pick-data', () => pick('data'));
+    $('allow-network').addEventListener('change', () => { $('allow-network-warning').hidden = !$('allow-network').checked; });
+    click('start-install', startInstall);
+    click('progress-cancel', cancel);
+    click('copy-password', () => copy($('done-password-value').textContent, $('copy-password')));
+    click('done-open', () => openApp('qbittorrent', 'done-message'));
+    click('done-recheck', recheck);
+    click('dash-open', () => openApp('qbittorrent', 'dashboard-message'));
+    click('dash-refresh', () => refreshDashboard({ byUser: true }));
+    for (const button of document.querySelectorAll('[data-service-action]')) {
+      button.addEventListener('click', () => act(button.dataset.serviceAction, 'all'));
+    }
+    click('dash-backup', backUp);
+    click('start-update', () => startUpdate());
+    $('vpn-form').addEventListener('submit', submitVpn);
+    $('login-form').addEventListener('submit', submitLogin);
+    click('find-password', findPassword);
+    click('load-log', loadLog);
+    $('uninstall-form').addEventListener('submit', submitUninstall);
+    $('uninstall-form').addEventListener('change', updateUninstall);
+
+    // Check a field once it has been filled in, and clear its error on typing.
+    for (const id of ['wg-key', 'new-key']) {
+      $(id).addEventListener('blur', async () => {
+        if ($(id).value.trim()) setFieldError($(id), await keyProblem($(id)) ?? '');
+      });
+    }
+    for (const id of ['countries', 'cities', 'new-countries', 'new-cities']) {
+      $(id).addEventListener('blur', () => setFieldError($(id), placesProblem($(id)) ?? ''));
+    }
+    $('qbt-port').addEventListener('blur', () => setFieldError($('qbt-port'), portProblem() ?? ''));
+    document.addEventListener('input', (event) => {
+      if (event.target.getAttribute('aria-invalid')) setFieldError(event.target);
+    });
+
+    api.onProgress(onProgress);
+    api.onLog(onLog);
+    setInterval(() => {
+      if (view === 'dashboard' && !document.hidden && !acting && !running) refreshDashboard();
+    }, REFRESH_MS);
+    window.addEventListener('hashchange', followHash);
+  }
+
+  /** In the demo any screen can be opened directly, for example #/dashboard. */
+  async function followHash() {
+    const name = /^#\/([a-z-]+)$/.exec(location.hash)?.[1];
+    if (!name || !state.demo || running) return false;
+    if (name === 'done') {
+      const sample = await ask('getDashboard');
+      if (!sample.ok) return false;
+      renderDone({ ...sample.data, temporaryPassword: 'demo-only' });
+    }
+    if (name === 'progress' || (name !== 'change-services' && !document.querySelector(`[data-view="${name}"]`))) return false;
+    await show(name);
+    return true;
+  }
+
+  async function begin() {
+    const loaded = await loadState();
+    if (!loaded.ok) {
+      const box = problemBox(loaded.error, { fixLabel: 'Try again', onFix: () => window.location.reload() });
+      $('main').replaceChildren(h('h1', { tabindex: '-1' }, 'The app could not start'), box);
+      $('steps').hidden = true;
+      return;
+    }
+    wire();
+    if (!(await followHash())) await show('welcome', { focus: false });
+  }
+
+  begin();
+})();

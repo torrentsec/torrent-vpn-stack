@@ -1,0 +1,24 @@
+'use strict';
+
+// Runs sandboxed: only the electron module can be loaded here, so the list of
+// requests is repeated from validate.js. A test keeps the two in step.
+const { contextBridge, ipcRenderer } = require('electron');
+
+const METHODS = [
+  'getState', 'setDemo', 'checkComputer', 'checkFolders', 'pickFolder', 'validateKey', 'install', 'cancelInstall',
+  'getDashboard', 'serviceAction', 'update', 'changeServices', 'changeVpn', 'changeLogin', 'getTemporaryPassword',
+  'getLogs', 'openApp', 'openDocker', 'backup', 'uninstall', 'copyText',
+];
+
+const api = {};
+for (const name of METHODS) api[name] = (request) => ipcRenderer.invoke(`stack:${name}`, request);
+
+const subscribe = (channel) => (callback) => {
+  const listener = (_event, data) => callback(data);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+};
+api.onProgress = subscribe('install:progress');
+api.onLog = subscribe('install:log');
+
+contextBridge.exposeInMainWorld('api', api);

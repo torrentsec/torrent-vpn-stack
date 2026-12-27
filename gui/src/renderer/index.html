@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Stack Setup</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="site-header">
+    <p class="app-name">Stack Setup</p>
+    <div class="demo-banner" id="demo-banner" hidden>
+      <p><strong>Demo — nothing is installed</strong></p>
+      <button type="button" class="button" id="leave-demo">Leave the demo</button>
+    </div>
+  </header>
+
+  <div class="layout" id="layout">
+    <nav class="steps" id="steps" aria-label="Setup steps">
+      <p class="step-count" id="step-count">Step 1 of 6</p>
+      <progress id="step-progress" max="6" value="1" aria-labelledby="step-count"></progress>
+      <ol id="step-list"></ol>
+    </nav>
+    <nav class="back-nav" id="back-nav" aria-label="Dashboard" hidden>
+      <button type="button" class="button button-quiet" data-go="dashboard">Back to dashboard</button>
+    </nav>
+
+    <main id="main">
+      <!-- 1 -->
+      <section data-view="welcome">
+        <h1 tabindex="-1">Private downloads, set up for you</h1>
+        <p class="lead">This app sets up a downloads app that can only reach the internet through your ProtonVPN connection. You can add TV, film and music apps too.</p>
+        <div id="welcome-existing" class="notice notice-ok" hidden>
+          <p><strong>You already have a setup on this computer.</strong></p>
+          <p class="path" id="welcome-existing-path"></p>
+        </div>
+        <div id="welcome-needs">
+          <h2>What you need</h2>
+          <ul class="plain-list">
+            <li><strong>A paid ProtonVPN plan.</strong> The free plan cannot accept the incoming connections downloads need.</li>
+            <li><strong>Docker.</strong> A free program that runs the apps. The next step helps you get it.</li>
+            <li><strong>About 10 minutes,</strong> plus time for the apps to download.</li>
+          </ul>
+        </div>
+        <div class="actions">
+          <button type="button" class="button button-primary" id="open-dashboard" data-go="dashboard" hidden>Open dashboard</button>
+          <button type="button" class="button button-primary" id="get-started" data-go="check">Get started</button>
+          <button type="button" class="button" id="try-demo">Try the demo</button>
+        </div>
+        <p class="hint" id="demo-explained">The demo shows every screen with sample data. It installs nothing.</p>
+      </section>
+
+      <!-- 2 -->
+      <section data-view="check" hidden>
+        <h1 tabindex="-1">Check this computer</h1>
+        <p class="lead">Docker is a free program that runs each app in its own sealed box, separate from the rest of your computer.</p>
+        <ul class="status-list" id="check-rows" aria-label="Results"></ul>
+        <div id="check-error"></div>
+        <p class="hint" id="check-blocked" hidden>You can continue once Docker is installed, running and up to date.</p>
+        <div class="actions">
+          <button type="button" class="button button-primary" id="check-continue">Continue</button>
+          <button type="button" class="button" id="check-again">Check again</button>
+          <button type="button" class="button button-quiet" data-go="welcome">Back</button>
+        </div>
+      </section>
+
+      <!-- 3 -->
+      <section data-view="connect" hidden>
+        <h1 tabindex="-1">Connect ProtonVPN</h1>
+        <p class="lead">Create a key on the ProtonVPN website and paste it here. It lets your downloads use your VPN.</p>
+        <div class="notice notice-warn">
+          <p><strong>Turn on NAT-PMP (Port Forwarding) when you create the key.</strong> Downloads need it, and it only works on a paid ProtonVPN plan.</p>
+        </div>
+        <ol class="instructions">
+          <li>Open the ProtonVPN website and sign in.
+            <p><a class="button" href="https://account.proton.me/u/0/vpn/WireGuard" target="_blank" rel="noreferrer">Open ProtonVPN website<span class="visually-hidden"> (opens in your browser)</span></a></p>
+          </li>
+          <li>Give the new configuration any name you like.</li>
+          <li>Turn on <strong>NAT-PMP (Port Forwarding)</strong>.</li>
+          <li>Choose <strong>Create</strong>, then copy the long value after <strong>PrivateKey =</strong>.</li>
+        </ol>
+        <form id="connect-form" novalidate>
+          <div class="error-summary" id="connect-errors" role="alert" tabindex="-1" hidden></div>
+          <div class="field">
+            <label for="wg-key">ProtonVPN private key</label>
+            <p class="hint" id="wg-key-hint">44 characters, ending in “=”. It is saved only on this computer.</p>
+            <p class="field-error" id="wg-key-error" hidden></p>
+            <div class="input-row">
+              <input type="password" id="wg-key" name="wg-key" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="wg-key-hint wg-key-error">
+              <button type="button" class="button" data-reveal="wg-key" aria-pressed="false">Show<span class="visually-hidden"> ProtonVPN private key</span></button>
+            </div>
+          </div>
+          <details>
+            <summary>Advanced: choose where the VPN connects</summary>
+            <div class="field">
+              <label for="countries">Countries</label>
+              <p class="hint" id="countries-hint">Optional. Separate names with commas, for example: Netherlands, Sweden. Leave empty for any country.</p>
+              <p class="field-error" id="countries-error" hidden></p>
+              <input type="text" id="countries" name="countries" autocomplete="off" aria-describedby="countries-hint countries-error">
+            </div>
+            <div class="field">
+              <label for="cities">Cities</label>
+              <p class="hint" id="cities-hint">Optional. A narrow choice can leave no server that works, so most people leave this empty.</p>
+              <p class="field-error" id="cities-error" hidden></p>
+              <input type="text" id="cities" name="cities" autocomplete="off" aria-describedby="cities-hint cities-error">
+            </div>
+          </details>
+          <div class="actions">
+            <button type="submit" class="button button-primary">Continue</button>
+            <button type="button" class="button button-quiet" data-go="check">Back</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- 4, and "Change your apps" from the dashboard -->
+      <section data-view="services" hidden>
+        <h1 tabindex="-1" id="services-title">Choose what to install</h1>
+        <p class="lead" id="services-lead">You can change this at any time.</p>
+        <form id="services-form" novalidate>
+          <fieldset class="cards">
+            <legend>What would you like?</legend>
+            <label class="card" for="preset-just-downloads">
+              <input type="radio" id="preset-just-downloads" name="preset" value="just-downloads">
+              <span class="card-title">Just downloads</span>
+              <span class="card-text">Add downloads yourself, protected by the VPN.</span>
+            </label>
+            <label class="card" for="preset-tv-and-films">
+              <input type="radio" id="preset-tv-and-films" name="preset" value="tv-and-films">
+              <span class="card-title">Downloads + TV &amp; films</span>
+              <span class="card-text">Find shows and films, add subtitles, and watch them on any screen.</span>
+            </label>
+            <label class="card" for="preset-everything">
+              <input type="radio" id="preset-everything" name="preset" value="everything">
+              <span class="card-title">Everything</span>
+              <span class="card-text">TV and films, plus music and a page where your household can ask for things.</span>
+            </label>
+            <label class="card" for="preset-custom">
+              <input type="radio" id="preset-custom" name="preset" value="custom">
+              <span class="card-title">Choose myself</span>
+              <span class="card-text">Pick each app from a list.</span>
+            </label>
+          </fieldset>
+          <div id="custom-services" hidden>
+            <fieldset class="cards">
+              <legend>Apps to add</legend>
+              <div class="card-grid" id="service-cards"></div>
+            </fieldset>
+            <fieldset class="cards">
+              <legend>Automatic updates</legend>
+              <label class="card" for="service-watchtower">
+                <input type="checkbox" id="service-watchtower" name="service" value="watchtower" aria-describedby="watchtower-risk">
+                <span class="card-title">Update my apps every night</span>
+                <span class="card-text">Watchtower · No web page</span>
+              </label>
+              <div class="notice notice-warn" id="watchtower-risk">
+                <p><strong>Risk: this gives one app full control of Docker.</strong> It needs access to the Docker socket, which is as powerful as an administrator account on this computer. Leave it off unless you accept that.</p>
+              </div>
+            </fieldset>
+          </div>
+          <p class="summary-line" id="services-summary" aria-live="polite"></p>
+          <div class="actions">
+            <button type="submit" class="button button-primary" id="services-submit">Continue</button>
+            <button type="button" class="button button-quiet" id="services-back">Back</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- 5 -->
+      <section data-view="location" hidden>
+        <h1 tabindex="-1">Choose where files live</h1>
+        <p class="lead">The suggested folders work well for most people.</p>
+        <form id="location-form" novalidate>
+          <div class="error-summary" id="location-errors" role="alert" tabindex="-1" hidden></div>
+          <div class="field">
+            <label for="install-dir">Install folder</label>
+            <p class="hint" id="install-dir-hint">App settings are kept here, and your downloads too unless you change the folder below.</p>
+            <p class="field-error" id="install-dir-error" hidden></p>
+            <div class="input-row">
+              <input type="text" id="install-dir" name="install-dir" readonly aria-describedby="install-dir-hint install-dir-error">
+              <button type="button" class="button" id="pick-install">Choose<span class="visually-hidden"> install folder</span></button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="data-dir">Downloads and media folder</label>
+            <p class="hint" id="data-dir-hint">Downloads and your library share this one folder, so finished files move instantly instead of being copied.</p>
+            <p class="field-error" id="data-dir-error" hidden></p>
+            <div class="input-row">
+              <input type="text" id="data-dir" name="data-dir" readonly aria-describedby="data-dir-hint data-dir-error free-space">
+              <button type="button" class="button" id="pick-data">Choose<span class="visually-hidden"> downloads and media folder</span></button>
+            </div>
+            <p class="hint" id="free-space" aria-live="polite"></p>
+          </div>
+          <details id="location-advanced">
+            <summary>Advanced: network and port</summary>
+            <div class="field">
+              <div class="check-row">
+                <input type="checkbox" id="allow-network" name="allow-network" aria-describedby="allow-network-hint">
+                <label for="allow-network">Allow other devices on my home network</label>
+              </div>
+              <p class="hint" id="allow-network-hint">Lets your phone or TV open these apps. Off means only this computer can.</p>
+              <div aria-live="polite">
+                <div class="notice notice-warn" id="allow-network-warning" hidden>
+                  <p><strong>Anyone on your network will be able to open these apps.</strong> Set a password in each app, and do not use this on a shared or public network.</p>
+                </div>
+              </div>
+            </div>
+            <div class="field">
+              <label for="qbt-port">qBittorrent port</label>
+              <p class="hint" id="qbt-port-hint">The number at the end of the downloads page address. Change it only if 8080 is taken. Use 1024 to 65535.</p>
+              <p class="field-error" id="qbt-port-error" hidden></p>
+              <input type="text" inputmode="numeric" class="short" id="qbt-port" name="qbt-port" autocomplete="off" aria-describedby="qbt-port-hint qbt-port-error">
+            </div>
+          </details>
+          <div class="actions">
+            <button type="submit" class="button button-primary">Continue</button>
+            <button type="button" class="button button-quiet" data-go="services">Back</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- 6 -->
+      <section data-view="review" hidden>
+        <h1 tabindex="-1">Review and install</h1>
+        <p class="lead" id="review-lead">Nothing has been changed on this computer yet.</p>
+        <dl class="review" id="review-list"></dl>
+        <div id="review-warnings"></div>
+        <div class="actions">
+          <button type="button" class="button button-primary" id="start-install">Install</button>
+          <button type="button" class="button button-quiet" data-go="location">Back</button>
+        </div>
+      </section>
+
+      <!-- Progress for installing and for every later change -->
+      <section data-view="progress" hidden>
+        <h1 tabindex="-1" id="progress-title">Installing</h1>
+        <p class="lead" id="progress-lead">Keep this window open. Downloading can take several minutes.</p>
+        <ol class="status-list" id="stage-list" aria-label="Progress"></ol>
+        <div id="progress-error"></div>
+        <details class="log" id="progress-log-details">
+          <summary>Technical log</summary>
+          <pre id="progress-log" tabindex="0" role="region" aria-label="Technical log"></pre>
+        </details>
+        <div class="actions" id="progress-actions">
+          <button type="button" class="button" id="progress-retry" hidden>Try again</button>
+          <button type="button" class="button" id="progress-cancel" hidden>Cancel</button>
+          <button type="button" class="button button-quiet" id="progress-back" hidden>Back</button>
+        </div>
+      </section>
+
+      <!-- 7 -->
+      <section data-view="done" hidden>
+        <h1 tabindex="-1" id="done-title">Setup finished</h1>
+        <p class="lead" id="done-lead"></p>
+        <div id="done-warnings"></div>
+        <h2>What was checked</h2>
+        <ul class="status-list" id="done-checks" aria-label="Checks"></ul>
+        <div id="done-next" hidden>
+          <h2>What to try</h2>
+          <ul class="plain-list" id="done-next-list"></ul>
+          <button type="button" class="button" id="done-recheck">Check again</button>
+        </div>
+        <div class="password-box" id="done-password" hidden>
+          <h2>Your temporary sign-in</h2>
+          <p>Shown once. Use it for your first visit to qBittorrent, then set your own password.</p>
+          <dl class="review">
+            <div><dt>Username</dt><dd><code>admin</code></dd></div>
+            <div><dt>Password</dt><dd><code id="done-password-value"></code>
+              <button type="button" class="button" id="copy-password">Copy<span class="visually-hidden"> temporary password</span></button></dd></div>
+          </dl>
+        </div>
+        <h2>Finish in qBittorrent</h2>
+        <p>This app cannot do or check these steps for you. In qBittorrent, open <strong>Tools</strong>, then <strong>Options</strong>. Tick each one off as you go.</p>
+        <div class="checklist">
+          <div class="check-row">
+            <input type="checkbox" id="todo-password">
+            <label for="todo-password">On the <strong>Web UI</strong> tab, set your own password.</label>
+          </div>
+          <div class="check-row">
+            <input type="checkbox" id="todo-bypass">
+            <label for="todo-bypass">On the same tab, turn on <strong>Bypass authentication for clients on localhost</strong>. Or save your new sign-in from this app’s dashboard. The VPN needs one of these to keep your connection open.</label>
+          </div>
+          <div class="check-row">
+            <input type="checkbox" id="todo-path">
+            <label for="todo-path">On the <strong>Downloads</strong> tab, set Default Save Path to <code>/data/torrents</code>.</label>
+          </div>
+          <div class="check-row">
+            <input type="checkbox" id="todo-incomplete">
+            <label for="todo-incomplete">Turn on <strong>Keep incomplete torrents in</strong> and enter <code>/data/torrents/incomplete</code>.</label>
+          </div>
+        </div>
+        <div id="done-message" role="status"></div>
+        <div class="actions">
+          <button type="button" class="button button-primary" id="done-open">Open qBittorrent</button>
+          <button type="button" class="button" id="done-dashboard" data-go="dashboard">Go to dashboard</button>
+        </div>
+      </section>
+
+      <!-- Dashboard -->
+      <section data-view="dashboard" hidden>
+        <h1 tabindex="-1">Dashboard</h1>
+        <div id="dashboard-message" role="status"></div>
+        <div id="dashboard-error"></div>
+        <div id="dashboard-body">
+          <div class="verdict" id="verdict"></div>
+          <div class="actions" id="dashboard-actions">
+            <button type="button" class="button button-primary" id="dash-start" data-service-action="start" hidden>Start everything</button>
+            <button type="button" class="button button-primary" id="dash-open">Open qBittorrent</button>
+            <button type="button" class="button" id="dash-restart" data-service-action="restart">Restart everything</button>
+            <button type="button" class="button" id="dash-stop" data-service-action="stop">Stop everything</button>
+            <button type="button" class="button button-quiet" id="dash-refresh">Refresh</button>
+          </div>
+          <h2>Your apps</h2>
+          <ul class="status-list" id="service-rows" aria-label="Your apps"></ul>
+          <details id="dashboard-checks-details">
+            <summary>What was checked</summary>
+            <ul class="status-list" id="dashboard-checks" aria-label="Checks"></ul>
+          </details>
+        </div>
+        <h2>Look after your setup</h2>
+        <ul class="tasks">
+          <li><button type="button" class="button" data-go="change-services">Change your apps</button><span>Add or remove apps.</span></li>
+          <li><button type="button" class="button" data-go="vpn">Change VPN key or country</button><span>Use a new key, or connect somewhere else.</span></li>
+          <li><button type="button" class="button" data-go="login">Save qBittorrent sign-in</button><span>Lets the VPN pass its port number to your downloads.</span></li>
+          <li><button type="button" class="button" data-go="update">Update your apps</button><span>Your settings are backed up first.</span></li>
+          <li><button type="button" class="button" id="dash-backup">Back up settings</button><span>Saves a copy to a folder you choose.</span></li>
+          <li><button type="button" class="button" data-go="logs">View activity log</button><span>See problems in plain words first.</span></li>
+          <li><button type="button" class="button button-danger-outline" data-go="uninstall">Uninstall</button><span>Remove the apps. You choose what happens to your files.</span></li>
+        </ul>
+      </section>
+
+      <section data-view="update" hidden>
+        <h1 tabindex="-1">Update your apps</h1>
+        <p class="lead">This downloads the newest version of each app that its makers have released.</p>
+        <ul class="plain-list">
+          <li>Your settings are backed up first, to a “backups” folder inside your install folder.</li>
+          <li>Your apps restart, so downloads pause for a few minutes. Any app you stopped is started again.</li>
+          <li>For the safest backup, stop your apps before you update.</li>
+          <li>New versions come from the makers of each app and can change how it works.</li>
+        </ul>
+        <div class="actions">
+          <button type="button" class="button button-primary" id="start-update">Back up and update</button>
+          <button type="button" class="button button-quiet" data-go="dashboard">Cancel</button>
+        </div>
+      </section>
+
+      <section data-view="vpn" hidden>
+        <h1 tabindex="-1">Change VPN key or country</h1>
+        <p class="lead">Downloads pause while the VPN reconnects.</p>
+        <form id="vpn-form" novalidate>
+          <div class="error-summary" id="vpn-errors" role="alert" tabindex="-1" hidden></div>
+          <div class="field">
+            <label for="new-key">New ProtonVPN private key</label>
+            <p class="hint" id="new-key-hint">Leave empty to keep the key you have. A new key needs NAT-PMP (Port Forwarding) turned on.</p>
+            <p class="field-error" id="new-key-error" hidden></p>
+            <div class="input-row">
+              <input type="password" id="new-key" name="new-key" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="new-key-hint new-key-error">
+              <button type="button" class="button" data-reveal="new-key" aria-pressed="false">Show<span class="visually-hidden"> new ProtonVPN private key</span></button>
+            </div>
+            <p><a class="button" href="https://account.proton.me/u/0/vpn/WireGuard" target="_blank" rel="noreferrer">Create a key on the ProtonVPN website<span class="visually-hidden"> (opens in your browser)</span></a></p>
+          </div>
+          <div class="field">
+            <label for="new-countries">Countries</label>
+            <p class="hint" id="new-countries-hint">Separate names with commas, for example: Netherlands, Sweden. Leave empty for any country.</p>
+            <p class="field-error" id="new-countries-error" hidden></p>
+            <input type="text" id="new-countries" name="new-countries" autocomplete="off" aria-describedby="new-countries-hint new-countries-error">
+          </div>
+          <div class="field">
+            <label for="new-cities">Cities</label>
+            <p class="hint" id="new-cities-hint">Leave empty for any city.</p>
+            <p class="field-error" id="new-cities-error" hidden></p>
+            <input type="text" id="new-cities" name="new-cities" autocomplete="off" aria-describedby="new-cities-hint new-cities-error">
+          </div>
+          <div class="actions">
+            <button type="submit" class="button button-primary">Save and reconnect</button>
+            <button type="button" class="button button-quiet" data-go="dashboard">Cancel</button>
+          </div>
+        </form>
+      </section>
+
+      <section data-view="login" hidden>
+        <h1 tabindex="-1">Save your qBittorrent sign-in</h1>
+        <p class="lead">Enter the username and password you set in qBittorrent. The VPN uses them to pass on its port number, which keeps your connection open.</p>
+        <p>You can skip this if you turned on <strong>Bypass authentication for clients on localhost</strong> in qBittorrent.</p>
+        <form id="login-form" novalidate>
+          <div class="error-summary" id="login-errors" role="alert" tabindex="-1" hidden></div>
+          <div class="field">
+            <label for="qbt-username">qBittorrent username</label>
+            <p class="hint" id="qbt-username-hint">Usually “admin”.</p>
+            <p class="field-error" id="qbt-username-error" hidden></p>
+            <input type="text" id="qbt-username" name="qbt-username" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="qbt-username-hint qbt-username-error">
+          </div>
+          <div class="field">
+            <label for="qbt-password">qBittorrent password</label>
+            <p class="hint" id="qbt-password-hint">Saving it here does not change it in qBittorrent.</p>
+            <p class="field-error" id="qbt-password-error" hidden></p>
+            <div class="input-row">
+              <input type="password" id="qbt-password" name="qbt-password" autocomplete="off" aria-describedby="qbt-password-hint qbt-password-error">
+              <button type="button" class="button" data-reveal="qbt-password" aria-pressed="false">Show<span class="visually-hidden"> qBittorrent password</span></button>
+            </div>
+          </div>
+          <div class="actions">
+            <button type="submit" class="button button-primary">Save sign-in</button>
+            <button type="button" class="button button-quiet" data-go="dashboard">Cancel</button>
+          </div>
+        </form>
+        <h2>Never signed in?</h2>
+        <p>qBittorrent makes a temporary password when it starts. It only works until you set your own.</p>
+        <button type="button" class="button" id="find-password">Show temporary password</button>
+        <div id="found-password" role="status"></div>
+      </section>
+
+      <section data-view="logs" hidden>
+        <h1 tabindex="-1">Activity log</h1>
+        <div class="field">
+          <label for="log-service">App</label>
+          <div class="input-row">
+            <select id="log-service"></select>
+            <button type="button" class="button button-primary" id="load-log">Show activity</button>
+          </div>
+        </div>
+        <div id="log-results" aria-live="polite"></div>
+        <details class="log" id="log-details">
+          <summary>Full technical log</summary>
+          <p class="hint">The newest 300 lines. Keys and passwords are hidden.</p>
+          <pre id="log-lines" tabindex="0" role="region" aria-label="Full technical log"></pre>
+        </details>
+      </section>
+
+      <section data-view="uninstall" hidden>
+        <h1 tabindex="-1">Uninstall</h1>
+        <p class="lead">This stops and removes the apps. Docker itself stays on your computer.</p>
+        <form id="uninstall-form" novalidate>
+          <div class="error-summary" id="uninstall-errors" role="alert" tabindex="-1" hidden></div>
+          <p>Install folder: <span class="path" id="uninstall-path"></span></p>
+          <fieldset class="cards">
+            <legend>What should happen to your files?</legend>
+            <label class="card" for="keep-data">
+              <input type="radio" id="keep-data" name="uninstall-data" value="keep" checked>
+              <span class="card-title">Keep my downloads and settings</span>
+              <span class="card-text">Your files stay where they are, and you can set up again later.</span>
+            </label>
+            <label class="card card-danger" for="delete-data">
+              <input type="radio" id="delete-data" name="uninstall-data" value="delete">
+              <span class="card-title">Delete everything</span>
+              <span class="card-text">Deletes your downloads, media library and app settings.</span>
+            </label>
+          </fieldset>
+          <div aria-live="polite">
+            <div class="notice notice-danger" id="delete-warning" hidden>
+              <p><strong>Deleted files cannot be brought back.</strong> This includes everything in:</p>
+              <p class="path" id="delete-path"></p>
+              <p id="delete-outside"></p>
+            </div>
+          </div>
+          <div class="field">
+            <p class="field-error" id="uninstall-confirm-error" hidden></p>
+            <div class="check-row">
+              <input type="checkbox" id="uninstall-confirm" aria-describedby="uninstall-confirm-error">
+              <label for="uninstall-confirm" id="uninstall-confirm-label">I want to remove these apps</label>
+            </div>
+          </div>
+          <div class="actions">
+            <button type="submit" class="button button-danger" id="uninstall-submit">Uninstall</button>
+            <button type="button" class="button button-quiet" data-go="dashboard">Cancel</button>
+          </div>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <footer class="site-footer">
+    <p>Provided as is, without support or guaranteed updates. Not affiliated with Proton or Docker.</p>
+  </footer>
+  <div class="visually-hidden" id="announcer" aria-live="polite"></div>
+
+  <script src="ui.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

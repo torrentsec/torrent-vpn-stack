@@ -3,12 +3,12 @@
 A desktop app that installs and looks after the qBittorrent + ProtonVPN stack
 in this repository, without using a terminal.
 
-> **Status: in development.** There is nothing to download yet. The core
-> library and its tests are in place; the app window (`src/main/`, and the
-> interface it opens) has not been added, so `npm start` does not work yet.
+> **No longer maintained.** Like the rest of this repository, the app is provided
+> as is. It will not receive updates, fixes or support, and there is no ready-made
+> download. You are welcome to fork it and build it yourself.
 
-This page is for developers. **Installation instructions for users will be
-added in a later step.** Until then, follow the [main README](../README.md).
+This page is for people who want to run or change the app from source. To set up
+the stack without it, follow the [main README](../README.md).
 
 ## Developer quick start
 
@@ -20,17 +20,27 @@ cd gui
 npm test
 ```
 
-Once the app window exists:
+To open the app:
 
 ```sh
 npm install                      # downloads Electron, which is large
 npm start
-STACK_SETUP_DEMO=1 npm start     # demo mode
+STACK_SETUP_DEMO=1 npm start     # demo mode; or: npm start -- --demo
 ```
 
-Demo mode will use sample data from `src/core/mock.js`. It runs no commands and
-changes no files. Every result is marked `isDemo: true`, and the interface must
-show the "Demo — nothing is installed" banner.
+Demo mode uses sample data. It runs no commands, changes no files and shows
+"Demo — nothing is installed" on every screen. It can also be started from the
+first screen. In the demo, any screen can be opened directly by its address, for
+example `#/dashboard`.
+
+To save pictures of the demo screens to `out/screenshots/`:
+
+```sh
+node scripts/screenshot.js
+xvfb-run -a node scripts/screenshot.js out/screenshots -- --disable-gpu   # no display
+```
+
+In a container running as root, Electron also needs `--no-sandbox` after the `--`.
 
 `npm run dist` builds an installer for the current system: NSIS on Windows, DMG
 on macOS, AppImage on Linux. `compose.yaml` and `services/` are bundled from the
@@ -49,7 +59,19 @@ src/core/        no Electron code; usable from Node directly
   health.js      container states → plain-language status
   errors.js      error text → explanation and suggested fix
   mock.js        demo backend
-src/main/        Electron main process (planned)
+src/main/
+  main.js        window, permissions, links, desktop dialogs
+  preload.js     the fixed list of requests the window may make
+  validate.js    checks every request before anything acts on it
+  backend.js     what each request does; no Electron code
+  demo.js        the same requests answered with sample data
+  protection.js  decides when "protected" may be said
+  problems.js    errors → what the window shows, secrets removed
+  stages.js      progress steps and their names
+  settings.js    remembers the install folder and demo choice, nothing else
+  links.js       websites that may open in the browser
+src/renderer/    the window: one HTML page, one stylesheet, two scripts
+scripts/         screenshot.js
 test/            node:test suites
 ```
 
@@ -61,10 +83,13 @@ Rules the core keeps:
   returns only whether a secret is set, and `redactSecrets` must be applied to
   any log text before it is shown or exported. Pass it the secret values too.
 - **"Protected" needs proof.** `verifyInstall` says so only when Gluetun is
-  healthy, a forwarded port is in its logs, and qBittorrent is running.
+  healthy, a forwarded port is in its logs, and qBittorrent is running. The app
+  also needs the qBittorrent page to answer before it says so on screen.
 - **Careful deletion.** Uninstalling needs the `.stack-setup.json` marker,
   refuses home and root folders, and never deletes outside the install folder.
-  Run `docker compose down` first; `uninstall` only removes files.
+  The app runs `docker compose down` first and deletes nothing if that fails.
+- **The window is untrusted.** It is sandboxed, has no Node access, loads nothing
+  from the internet, and every request it makes is checked.
 
 The product name is defined in `src/core/config.js` and mirrored in
 `package.json`. A test checks that they match.
