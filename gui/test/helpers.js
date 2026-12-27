@@ -8,7 +8,9 @@ const path = require('node:path');
 const REPO_ROOT = path.resolve(__dirname, '../..');
 
 function tempDir(t) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stack-setup-test-')));
+  // .native matters on Windows: it expands 8.3 short names (RUNNER~1) the way
+  // the async fs.realpath used by the app does; plain realpathSync does not.
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'stack-setup-test-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
