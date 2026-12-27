@@ -61,6 +61,10 @@ const UI = (() => {
     starting: ['clock', 'active', 'Starting'],
     stopped: ['stop-circle', 'muted', 'Stopped'],
     attention: ['alert-triangle', 'warn', 'Needs attention'],
+    entered: ['info', 'muted', 'Entered, not tested'],
+    limited: ['alert-triangle', 'warn', 'Not available'],
+    soon: ['clock', 'warn', 'Runs out soon'],
+    expired: ['x-circle', 'danger', 'Run out'],
   };
 
   /** One row: icon, name, detail, status in words, then any buttons. */
@@ -90,7 +94,8 @@ const UI = (() => {
 
   /** Mark a field as wrong (or right again, with no message). */
   function setFieldError(input, message = '') {
-    const slot = $(`${input.id}-error`);
+    // Radio buttons share one message for the whole group.
+    const slot = $(input.dataset.error ?? `${input.id}-error`);
     slot.textContent = message;
     slot.hidden = !message;
     if (message) input.setAttribute('aria-invalid', 'true');

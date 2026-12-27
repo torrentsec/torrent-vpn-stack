@@ -2,15 +2,30 @@
 
 const path = require('node:path');
 const { ALWAYS_ON, getPreset, getService, serviceUrl } = require('../core/config');
-const { validateWireGuardKey } = require('../core/env');
 const { translateLogLines } = require('../core/errors');
 const { summariseHealth } = require('../core/health');
-const { createMockBackend } = require('../core/mock');
+const { DEMO_PORT, createMockBackend } = require('../core/mock');
+const { getProvider } = require('../core/providers');
 const { problem } = require('./problems');
 const { assessProtection } = require('./protection');
 const { STAGES } = require('./stages');
+const {
+  describeVpn, incomingWords, needsEnteredPort, portAdvice, vpnChoices, vpnProblems, vpnWarnings,
+} = require('./vpn');
 
 const DEMO_PASSWORD = 'demo-only';
+const DEMO_PROVIDER = 'airvpn'; // shows a port that was entered by hand
+
+/** Port settings for the demo. A sample stands in for whatever was left empty. */
+function samplePort({ provider: id, fields, portType }) {
+  const provider = getProvider(id);
+  if (!needsEnteredPort(provider) || portType === 'later') return { forwardedPort: '', forwardedPortExpires: '' };
+  const inSixDays = new Date(Date.now() + 6 * 864e5).toISOString().slice(0, 10);
+  return {
+    forwardedPort: fields.forwardedPort || String(DEMO_PORT),
+    forwardedPortExpires: portType === 'ephemeral' ? fields.forwardedPortExpires || inSixDays : '',
+  };
+}
 
 /**
  * Answers every request with sample data. Nothing here runs Docker, writes a
@@ -22,13 +37,15 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
   let stopped;
   let installed;
   let choices;
+  let vpn; // the provider and settings that are safe to show again
   let run = null; // { cancelled, cancellable }
 
   function reset() {
-    mock = createMockBackend({ delayMs });
+    mock = createMockBackend({ delayMs, provider: DEMO_PROVIDER });
+    vpn = { provider: DEMO_PROVIDER, serverCountries: '', serverCities: '', serverRegions: '', ...samplePort({ provider: DEMO_PROVIDER, fields: {}, portType: null }) };
     stopped = new Set();
     installed = false;
-    choices = { services: getPreset('tv-and-films'), qbtPort: 8080, serverCountries: '', serverCities: '', allowNetwork: false };
+    choices = { services: getPreset('tv-and-films'), qbtPort: 8080, allowNetwork: false };
   }
   reset();
 
@@ -41,8 +58,7 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
       installDir,
       services: activeServices(),
       settings: {
-        serverCountries: choices.serverCountries,
-        serverCities: choices.serverCities,
+        ...vpn,
         qbtPort: choices.qbtPort,
         bindAddress: choices.allowNetwork ? '0.0.0.0' : '127.0.0.1',
         configDir: path.join(installDir, 'config'),
@@ -55,8 +71,12 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
   }
 
   async function verified() {
-    const verification = await mock.verify();
-    return { verification, protection: assessProtection(verification, { demo: true }) };
+    const verification = await mock.verify({ env: { FORWARDED_PORT: vpn.forwardedPort, FORWARDED_PORT_EXPIRES: vpn.forwardedPortExpires } });
+    return {
+      verification,
+      protection: assessProtection(verification, { demo: true }),
+      portAdvice: portAdvice(getProvider(vpn.provider), vpn.forwardedPort),
+    };
   }
 
   /** Play the stages of an operation with pauses, as the real one would. */
@@ -86,10 +106,26 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
     }
   }
 
-  async function applyServices(services) {
-    choices.services = services;
+  function restart() {
     stopped.clear();
-    mock = createMockBackend({ services, delayMs: 0 });
+    mock = createMockBackend({ services: choices.services, delayMs: 0, provider: vpn.provider });
+  }
+
+  /** Keep places and ports only. Keys and passwords typed in the demo are dropped. */
+  function applyVpn(request, mode = 'new') {
+    const { serverCountries = '', serverCities = '', serverRegions = '' } = vpnChoices(request);
+    if (mode !== 'port') vpn = { ...vpn, provider: request.provider, serverCountries, serverCities, serverRegions };
+    if (mode !== 'edit') Object.assign(vpn, samplePort(request));
+    restart();
+  }
+
+  /** Mistakes are pointed out as usual, but anything may be left empty. */
+  const problemsIn = (request, mode, qbtPort) => vpnProblems(request, { mode, qbtPort, blankAllowed: true });
+
+  function assertVpn(request, mode, qbtPort = choices.qbtPort) {
+    const [first] = problemsIn(request, mode, qbtPort);
+    if (first) throw problem('INVALID_CHOICES', first.message, { field: first.field });
+    if (mode !== 'new' && request.provider !== vpn.provider) throw problem('INVALID_REQUEST', 'These details are for a different VPN provider from the one in use.');
   }
 
   const handlers = {
@@ -123,14 +159,19 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
       return kind === 'data' ? { path: picked } : { path: picked, dataDir: path.join(picked, 'data') };
     },
 
-    async validateKey({ key }) {
-      return key.trim() ? validateWireGuardKey(key) : { valid: true, reason: null }; // no key needed to look around
+    async checkVpn({ vpn: request, mode, qbtPort }) {
+      const problems = problemsIn(request, mode, qbtPort);
+      const port = samplePort(request);
+      const invented = port.forwardedPort !== (request.fields.forwardedPort ?? '');
+      const words = problems.length ? '' : incomingWords({ ...request, fields: { ...request.fields, ...port } });
+      return { problems, warnings: problems.length ? [] : vpnWarnings(request), incoming: invented && words ? `Sample: ${words}` : words };
     },
 
-    install(request) {
+    async install({ vpn: request, ...rest }) {
+      assertVpn(request, 'new', rest.qbtPort);
       return play('install', async () => {
-        choices = { ...request };
-        await applyServices(request.services);
+        choices = { ...rest };
+        applyVpn(request);
         installed = true;
         return { ...(await verified()), installDir, warnings: [], temporaryPassword: DEMO_PASSWORD };
       });
@@ -146,8 +187,10 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
       const { entries } = await mock.ps();
       const sample = entries.map((e) => (stopped.has(e.service) ? { ...e, state: 'exited', health: '', status: 'Exited (0) (demo)' } : e));
       const health = summariseHealth(sample, choices.services);
+      const checked = await verified();
       return {
-        ...(await verified()),
+        ...checked,
+        vpn: describeVpn({ settings: summary().settings, checks: checked.verification.checks }),
         health: { ...health, headline: `Demo: ${health.headline}` },
         installDir,
         settings: summary().settings,
@@ -171,13 +214,32 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
 
     update: () => play('update', async () => ({ ...(await verified()), backupPath: path.join(installDir, 'backups', 'demo') })),
     changeServices: ({ services }) => play('changeServices', async () => {
-      await applyServices(services);
+      choices.services = services;
+      restart();
       return verified();
     }),
-    changeVpn: ({ serverCountries, serverCities }) => play('changeVpn', async () => {
-      Object.assign(choices, { serverCountries, serverCities });
-      return verified();
-    }),
+    async changeVpn({ vpn: request }) {
+      assertVpn(request, 'edit');
+      return play('changeVpn', async () => {
+        applyVpn(request, 'edit');
+        return verified();
+      });
+    },
+    async changePort({ vpn: request }) {
+      if (!needsEnteredPort(getProvider(request.provider))) throw problem('INVALID_REQUEST', 'This VPN provider has no port to enter.');
+      assertVpn(request, 'port');
+      return play('changePort', async () => {
+        applyVpn(request, 'port');
+        return verified();
+      });
+    },
+    async changeProvider({ vpn: request }) {
+      assertVpn(request, 'new');
+      return play('changeProvider', async () => {
+        applyVpn(request);
+        return { ...(await verified()), backupPath: path.join(installDir, 'backups', 'demo') };
+      });
+    },
     changeLogin: () => play('changeLogin', verified),
 
     async getTemporaryPassword() {

@@ -9,7 +9,8 @@
   const STEPS = [
     ['welcome', 'Welcome'],
     ['check', 'Check this computer'],
-    ['connect', 'Connect ProtonVPN'],
+    ['providers', 'Choose your VPN'],
+    ['connect', 'Connect your VPN'],
     ['services', 'Choose what to install'],
     ['location', 'Choose where files live'],
     ['review', 'Review and install'],
@@ -34,6 +35,8 @@
   let furthest = 0; // the last wizard step reached
   let toReview = false; // came from a "Change" link on the review screen
   let changing = false; // the app chooser was opened from the dashboard
+  let switching = null; // VPN details for "Change VPN provider", until it is done or left
+  let connectToken = null; // which VPN details the connect form was drawn for
   let choices = null; // wizard answers, only ever kept in memory
   let running = null; // the operation shown on the progress screen
   let dashboard = null;
@@ -42,6 +45,12 @@
   const service = (id) => state.services.find((s) => s.id === id);
   const plainNames = (ids) => ids.map((id) => service(id).plainName);
   const alwaysOn = () => state.services.filter((s) => !s.optional).map((s) => s.id);
+  const providerById = (id) => state.providers.list.find((p) => p.id === id);
+  const newVpn = (provider = null) => ({
+    provider, fields: {}, portType: null, noPortAccepted: false, warnings: [], incoming: '', token: {},
+  });
+  const vpnDraft = () => switching ?? choices.vpn;
+  const vpnRequest = ({ provider, fields, portType, noPortAccepted }) => ({ provider, fields, portType, noPortAccepted });
   const stepIndex = (name) => STEPS.findIndex(([id]) => id === name);
   const openPage = (url) => window.open(url, '_blank', 'noreferrer');
 
@@ -61,9 +70,7 @@
 
   function freshChoices() {
     return {
-      wireguardPrivateKey: '',
-      serverCountries: '',
-      serverCities: '',
+      vpn: newVpn(state.lastProvider),
       preset: 'tv-and-films',
       services: [...state.presets['tv-and-films']],
       installDir: state.defaults.installDir,
@@ -79,11 +86,15 @@
   const onEnter = {
     welcome: renderWelcome,
     check: () => runChecks(),
+    providers: renderProviders,
+    connect: renderConnect,
+    'confirm-provider': renderSwitch,
     services: renderServices,
     location: renderLocation,
     review: renderReview,
     dashboard: () => refreshDashboard(),
     vpn: renderVpn,
+    port: renderPort,
     login: renderLogin,
     logs: renderLogs,
     uninstall: renderUninstall,
@@ -96,6 +107,15 @@
     } else if (name === 'services') {
       changing = false;
     }
+    const asked = name;
+    if (name === 'change-provider') {
+      switching = newVpn();
+      name = 'providers';
+    } else if (switching && !['providers', 'connect', 'confirm-provider', 'progress'].includes(name)) {
+      switching = null; // left part-way, so forget what was typed
+      clearConnect();
+    }
+    if ((name === 'connect' && !vpnDraft().provider) || (name === 'confirm-provider' && !switching)) name = 'providers';
     if (view === 'done' && name !== 'done') forgetPassword();
     // Old messages should not greet someone who comes back later.
     if (view === 'dashboard' && name !== 'dashboard') $('dashboard-message').replaceChildren();
@@ -103,7 +123,7 @@
     view = name;
     delete document.body.dataset.ready;
 
-    const step = changing && name === 'services' ? -1 : stepIndex(name === 'progress' && running?.name === 'install' ? 'review' : name);
+    const step = switching || (changing && name === 'services') ? -1 : stepIndex(name === 'progress' && running?.name === 'install' ? 'review' : name);
     if (step > furthest) furthest = step;
     renderSteps(step);
     for (const section of document.querySelectorAll('[data-view]')) section.hidden = section.dataset.view !== name;
@@ -113,7 +133,7 @@
     window.scrollTo(0, 0);
     if (focus) heading.focus({ preventScroll: true });
     await entering;
-    if (view === name) document.body.dataset.ready = changing && name === 'services' ? 'change-services' : name;
+    if (view === name) document.body.dataset.ready = changing && name === 'services' ? 'change-services' : asked;
   }
 
   function renderSteps(step) {
@@ -170,12 +190,15 @@
     dashboardKey = '';
     $('demo-banner').hidden = !state.demo;
     $('leave-demo').hidden = state.demoForced;
-    $('connect-form').reset();
-    $('wg-key-hint').textContent = state.demo
-      ? 'You can leave this empty in the demo. A real key has 44 characters, ending in “=”.'
-      : '44 characters, ending in “=”. It is saved only on this computer.';
+    switching = null;
+    clearConnect();
     renderServiceCards();
     return result;
+  }
+
+  async function refreshState() {
+    const result = await ask('getState');
+    if (result.ok) state = result.data;
   }
 
   // 2 ---------------------------------------------------- Check this computer
@@ -231,42 +254,142 @@
     announce(message);
   }
 
-  // 3 ------------------------------------------------------ Connect ProtonVPN
-  const keyLabel = (input) => input.labels[0].textContent;
-
-  async function keyProblem(input) {
-    const result = await ask('validateKey', { key: input.value });
-    if (!result.ok) return result.error.whatHappened;
-    return result.data.valid ? null : `${keyLabel(input)}: ${result.data.reason}`;
+  // 3 -------------------------------------------------------- Choose your VPN
+  async function renderProviders() {
+    const forSwitch = Boolean(switching);
+    $('providers-title').textContent = forSwitch ? 'Change VPN provider' : 'Choose your VPN';
+    $('providers-lead').textContent = forSwitch
+      ? 'Choose the VPN you want to move to. Nothing changes until you confirm.'
+      : 'Choose the one you already pay for, or compare them here. The main difference is incoming connections, which other people need to download from you.';
+    $('providers-cost').textContent = `${state.providers.costFact} Prices were checked in ${state.providers.checked}.`;
+    $('providers-back').textContent = forSwitch ? 'Cancel' : 'Back';
+    clearFormErrors($('providers-form'));
+    const current = forSwitch ? (await ensureSettings()).provider : null;
+    if (view !== 'providers') return;
+    $('provider-cards').replaceChildren(...state.providers.list.map((p) => VPN.providerCard(p, {
+      checked: p.id === vpnDraft().provider, checkedDate: state.providers.checked, inUse: p.id === current,
+    })));
   }
 
-  /** The same rule the main process applies, so mistakes show up here first. */
-  function placesProblem(input) {
-    const words = input.value.split(',').map((s) => s.trim()).filter(Boolean);
-    const fine = input.value.length <= 200 && words.every((w) => /^[\p{L}\p{M}][\p{L}\p{M} .'’()&-]*$/u.test(w));
-    return fine ? null : `${keyLabel(input)}: use names separated by commas, for example Netherlands, Sweden.`;
+  function submitProviders(event) {
+    event.preventDefault();
+    const radios = [...document.querySelectorAll('input[name="provider"]')];
+    const picked = radios.find((radio) => radio.checked);
+    let message = null;
+    if (!picked) message = 'Choose a VPN to continue.';
+    else if (switching && picked.value === savedSettings().provider) {
+      message = `You already use ${providerById(picked.value).displayName}. Choose a different VPN, or go back and use “Change VPN details”.`;
+    }
+    if (message) {
+      showFormErrors($('providers-form'), [{ input: picked ?? radios[0], message }]);
+      return;
+    }
+    // One provider's details never work with another, so start again.
+    if (vpnDraft().provider !== picked.value) Object.assign(vpnDraft(), newVpn(picked.value));
+    show('connect');
   }
 
-  async function vpnProblems(form, keyInput, placeInputs, { keyOptional = false } = {}) {
-    const found = [];
-    if (!keyOptional || keyInput.value.trim()) found.push({ input: keyInput, message: await keyProblem(keyInput) });
-    for (const input of placeInputs) found.push({ input, message: placesProblem(input) });
-    const problems = found.filter((p) => p.message);
-    if (problems.length) showFormErrors(form, problems);
-    else clearFormErrors(form);
-    return problems.length > 0;
+  // 4 ------------------------------------------------------- Connect your VPN
+  const labelText = (input) => input.labels[0].textContent;
+
+  function clearConnect() {
+    connectToken = null;
+    clearFormErrors($('connect-form'));
+    $('connect-form').reset();
+    $('connect-fields').replaceChildren();
+  }
+
+  function renderConnect() {
+    const draft = vpnDraft();
+    const provider = providerById(draft.provider);
+    $('connect-title').textContent = `Connect ${provider.displayName}`;
+    if (connectToken === draft.token) return; // keep what was typed
+    clearConnect();
+    connectToken = draft.token;
+    $('connect-warnings').replaceChildren(...provider.warnings.map((w) => notice('warn', w)));
+    $('connect-steps').replaceChildren(...VPN.steps(provider));
+    $('connect-fields').replaceChildren(...VPN.newFields(provider, {
+      prefix: 'connect', values: draft.fields, portType: draft.portType, demo: state.demo,
+    }));
+    VPN.updatePortFields($('connect-fields'));
+    $('accept-field').hidden = provider.pfType !== 'none';
+  }
+
+  // The three forms for VPN details, and which rules the main process applies.
+  const VPN_FORMS = {
+    connect: { mode: 'new', provider: () => providerById(vpnDraft().provider), qbtPort: () => (switching ? savedSettings().qbtPort : choices.qbtPort) },
+    vpn: { mode: 'edit', provider: () => providerById(savedSettings().provider), qbtPort: () => savedSettings().qbtPort },
+    port: { mode: 'port', provider: () => providerById(savedSettings().provider), qbtPort: () => savedSettings().qbtPort },
+  };
+  const vpnInput = (name, field) => (field === 'noPortAccepted' ? $('accept-no-port') : $(`${name}-${field}`));
+
+  function askAboutVpn(name) {
+    const { mode, provider, qbtPort } = VPN_FORMS[name];
+    const vpn = VPN.read($(`${name}-fields`), provider(), name === 'connect' && $('accept-no-port').checked);
+    return ask('checkVpn', { vpn, mode, qbtPort: qbtPort() ?? state.defaults.qbtPort }).then((result) => ({ vpn, result }));
+  }
+
+  /** Check a whole form. Shows the problems, or returns the details. */
+  async function checkVpnForm(name) {
+    const form = $(`${name}-form`);
+    const { vpn, result } = await askAboutVpn(name);
+    const problems = result.ok ? result.data.problems : [{ field: result.error.field, message: result.error.whatHappened }];
+    if (problems.length) {
+      showFormErrors(form, problems.map(({ field, message }) => ({ input: vpnInput(name, field), message })));
+      return null;
+    }
+    clearFormErrors(form);
+    return { ...vpn, warnings: result.data.warnings, incoming: result.data.incoming };
+  }
+
+  /** Check one field when it is left, unless it is still empty. */
+  async function checkVpnField(name, input) {
+    if (!input.dataset.choice || !input.value.trim()) return;
+    const { result } = await askAboutVpn(name);
+    if (!result.ok || !input.isConnected) return;
+    setFieldError(input, result.data.problems.find((p) => p.field === input.dataset.choice)?.message ?? '');
   }
 
   async function submitConnect(event) {
     event.preventDefault();
-    if (await vpnProblems($('connect-form'), $('wg-key'), [$('countries'), $('cities')])) return;
-    choices.wireguardPrivateKey = $('wg-key').value.trim();
-    choices.serverCountries = $('countries').value;
-    choices.serverCities = $('cities').value;
-    next('services');
+    const details = await checkVpnForm('connect');
+    if (!details || view !== 'connect') return;
+    Object.assign(vpnDraft(), details);
+    if (switching) show('confirm-provider');
+    else next('services');
   }
 
-  // 4 -------------------------------------------------- Choose what to install
+  const placesText = ({ serverCities, serverCountries, serverRegions }) => [serverCities, serverCountries, serverRegions]
+    .map((s) => (s ?? '').trim()).filter(Boolean).join('; ') || 'Any place';
+
+  /** What was chosen, for either review screen. */
+  function vpnSummary(draft) {
+    const provider = providerById(draft.provider);
+    const given = provider.credentialFields.some((f) => f.required && draft.fields[f.choice]);
+    return [
+      ['VPN', provider.displayName, 'providers'],
+      ['VPN sign-in', given ? 'Details added' : 'No details added', 'connect'],
+      ['Incoming connections', draft.incoming, 'connect'],
+      ['VPN location', placesText(draft.fields), 'connect'],
+    ];
+  }
+
+  // ------------------------------------------- Change VPN provider: the review
+  function renderSwitch() {
+    const from = providerById(savedSettings().provider)?.displayName ?? 'Not recognised';
+    $('switch-list').replaceChildren(...[['VPN now', from], ...vpnSummary(switching)].map(([name, value]) => h('div', {},
+      h('dt', {}, name === 'VPN' ? 'New VPN' : name), h('dd', {}, h('span', {}, value)))));
+    $('switch-warnings').replaceChildren(...switching.warnings.map((w) => notice('warn', w)));
+    $('start-switch').textContent = state.demo ? 'Run demo change' : 'Change provider';
+  }
+
+  function startSwitch() {
+    runOperation({
+      name: 'changeProvider', title: 'Changing your VPN provider', request: { vpn: vpnRequest(switching) }, back: 'dashboard', advice: true, message: `Your VPN provider is now ${providerById(switching.provider).displayName}.`,
+    });
+  }
+
+  // 5 -------------------------------------------------- Choose what to install
   function renderServiceCards() {
     $('service-cards').replaceChildren(...state.services.filter((s) => s.optional && !s.dockerSocketWarning).map((s) => (
       h('label', { class: 'card', for: `service-${s.id}` },
@@ -327,7 +450,7 @@
     next('location');
   }
 
-  // 5 ------------------------------------------------- Choose where files live
+  // 6 ------------------------------------------------- Choose where files live
   function renderLocation() {
     $('install-dir').value = choices.installDir;
     $('data-dir').value = choices.dataDir;
@@ -339,7 +462,7 @@
   }
 
   const FIELD_INPUTS = {
-    installDir: 'install-dir', dataDir: 'data-dir', qbtPort: 'qbt-port', wireguardPrivateKey: 'wg-key', serverCountries: 'countries', serverCities: 'cities',
+    installDir: 'install-dir', dataDir: 'data-dir', qbtPort: 'qbt-port',
   };
 
   async function checkFolders() {
@@ -376,6 +499,9 @@
     const text = $('qbt-port').value.trim();
     const number = Number(text);
     if (!/^\d+$/.test(text) || number < 1024 || number > 65535) return 'qBittorrent port: use a number from 1024 to 65535.';
+    const { provider, fields, portType } = choices.vpn;
+    const entered = providerById(provider)?.needsEnteredPort && portType !== 'later' ? fields.forwardedPort : '';
+    if (entered && Number(entered) === number) return 'qBittorrent port: use a different number from your forwarded port.';
     return null;
   }
 
@@ -392,19 +518,17 @@
     const result = await checkFolders();
     if (!result.ok) {
       const input = $(FIELD_INPUTS[result.error.field] ?? 'install-dir');
-      showFormErrors(form, [{ input, message: `${keyLabel(input).trim()}: ${result.error.whatHappened}` }]);
+      showFormErrors(form, [{ input, message: `${labelText(input).trim()}: ${result.error.whatHappened}` }]);
       return;
     }
     clearFormErrors(form);
     next('review');
   }
 
-  // 6 ------------------------------------------------------ Review and install
+  // 7 ------------------------------------------------------ Review and install
   function renderReview() {
-    const places = [choices.serverCities, choices.serverCountries].map((s) => s.trim()).filter(Boolean).join('; ');
     const rows = [
-      ['VPN', choices.wireguardPrivateKey ? 'ProtonVPN key added' : 'No key added', 'connect'],
-      ['VPN location', places || 'Any country', 'connect'],
+      ...vpnSummary(choices.vpn),
       ['Apps', listNames(plainNames([...alwaysOn(), ...choices.services])), 'services'],
       ['Install folder', choices.installDir, 'location'],
       ['Downloads and media', choices.dataDir, 'location'],
@@ -421,7 +545,7 @@
           show(target);
         },
       }, 'Change', h('span', { class: 'visually-hidden' }, ` ${name}`))))));
-    const warnings = [];
+    const warnings = choices.vpn.warnings.map((w) => notice('warn', w));
     if (choices.services.some((id) => service(id).dockerSocketWarning)) warnings.push(notice('warn', 'Nightly updates are on. That app will have full control of Docker on this computer.'));
     if (choices.allowNetwork) warnings.push(notice('warn', 'Anyone on your network will be able to open these apps. Set a password in each one.'));
     $('review-warnings').replaceChildren(...warnings);
@@ -430,7 +554,8 @@
   }
 
   function startInstall() {
-    const { preset, customDataDir, ...request } = choices;
+    const { preset, customDataDir, vpn, ...rest } = choices;
+    const request = { ...rest, vpn: vpnRequest(vpn) };
     runOperation({
       name: 'install', title: state.demo ? 'Demo: installing' : 'Installing', request, back: 'review', onDone: finishInstall,
     });
@@ -456,9 +581,13 @@
     const finished = running;
     running = null;
     $('progress-cancel').hidden = true;
+    // Settings may have changed even if a later stage failed.
+    dashboard = null;
+    dashboardKey = '';
+    await refreshState();
     if (result.ok) {
       if (options.onDone) options.onDone(result.data);
-      else finishOnDashboard(result.data, options.message);
+      else finishOnDashboard(result.data, options);
       return;
     }
     renderSteps(options.name === 'install' ? stepIndex('review') : -1);
@@ -509,6 +638,9 @@
     const isRetry = fix.run === retry;
     const box = problemBox(error, { fixLabel: fix.label, onFix: fix.run });
     $('progress-error').replaceChildren(box);
+    if (operation.name === 'changeProvider' && operation.stages.find((s) => s.id === 'settings').status === 'done') {
+      box.after(notice('warn', 'Your new VPN details are saved, but the change did not finish.', 'A copy of your earlier settings is in the file listed under “Backing up your settings”. This app cannot put them back for you.'));
+    }
     $('progress-retry').hidden = isRetry;
     $('progress-retry').onclick = retry;
     $('progress-back').hidden = false;
@@ -542,6 +674,8 @@
       'start-docker': startDocker,
       'open-logs': wizard || running === null && view === 'progress' ? openTechnicalLog : go('logs'),
       'open-vpn-settings': wizard ? change('connect') : go('vpn'),
+      'update-forwarded-port': wizard ? change('connect') : go('port'),
+      'change-provider': wizard ? change('providers') : go('change-provider'),
       'replace-wireguard-key': wizard ? change('connect') : go('vpn'),
       'open-settings': wizard ? change('connect') : go('vpn'),
       'enter-qbt-login': go('login'),
@@ -579,21 +713,26 @@
     $('progress-log').focus();
   }
 
-  // 7 ----------------------------------------------------------------- Done
+  // --------------------------------------------------------------------- Done
+  /** A port that was typed in has not been tested, so it never says "Passed". */
+  function checkStatus({ id, ok }) {
+    if (id === 'no-port-forwarding') return 'limited';
+    if (!ok) return 'unconfirmed';
+    return id === 'entered-port' ? 'entered' : 'passed';
+  }
+
   const checkRows = (verification) => verification.checks.map((c) => statusRow({
-    status: c.ok ? 'passed' : 'unconfirmed', label: c.label, detail: c.detail, text: c.isDemo ? 'Sample' : undefined,
+    status: checkStatus(c), label: c.label, detail: c.detail, text: c.isDemo ? 'Sample' : undefined,
   }));
 
   async function finishInstall(data) {
-    choices.wireguardPrivateKey = '';
-    $('connect-form').reset();
-    const refreshed = await ask('getState');
-    if (refreshed.ok) state = refreshed.data;
+    choices = freshChoices(); // forgets the VPN sign-in
+    clearConnect();
     renderDone(data);
     show('done');
   }
 
-  function renderDone({ verification, protection, temporaryPassword, warnings = [] }) {
+  function renderDone({ verification, protection, portAdvice, temporaryPassword, warnings = [] }) {
     const notRunning = verification.verdict === 'not-running';
     if (state.demo) {
       $('done-title').textContent = 'Demo finished — nothing was installed';
@@ -601,14 +740,22 @@
     } else if (protection.confirmed) {
       $('done-title').textContent = 'Your downloads are running and protected';
       $('done-lead').textContent = `${protection.detail} The dashboard repeats these checks whenever you open it.`;
+    } else if (protection.limited) {
+      $('done-title').textContent = protection.headline;
+      $('done-lead').textContent = protection.detail;
     } else {
       $('done-title').textContent = notRunning ? 'Installed, but downloads are not running yet' : protection.headline;
       $('done-lead').textContent = protection.detail;
     }
     $('done-warnings').replaceChildren(...warnings.map((w) => notice('warn', w)));
     $('done-checks').replaceChildren(...checkRows(verification));
-    $('done-next').hidden = state.demo || protection.confirmed;
+    $('done-next').hidden = state.demo || settled(protection);
     $('done-next-list').replaceChildren(...protection.nextSteps.map((s) => h('li', {}, s)));
+    $('todo-bypass-row').hidden = verification.pfType !== 'auto'; // only an automatic port needs it
+    $('todo-port-row').hidden = !portAdvice.task;
+    $('todo-port-value').textContent = portAdvice.port ?? '';
+    $('todo-port-note').hidden = portAdvice.task;
+    $('todo-port-note').textContent = portAdvice.text;
     if (temporaryPassword) {
       $('done-password-value').textContent = temporaryPassword;
       $('done-password').hidden = false;
@@ -618,6 +765,9 @@
     $('done-dashboard').classList.toggle('button-primary', notRunning);
     $('done-message').replaceChildren();
   }
+
+  /** Every check that can pass with this provider has passed. */
+  const settled = (protection) => protection.confirmed || protection.limited;
 
   function forgetPassword() {
     $('done-password-value').textContent = '';
@@ -697,7 +847,7 @@
       return { icon: health.icon, tone: tones[health.verdict], title: health.headline, detail: isDemo ? `${health.detail} ${protection.detail}` : health.detail };
     }
     return {
-      icon: protection.confirmed ? 'check-circle' : 'alert-triangle', tone: protection.confirmed ? 'ok' : 'warn', title: protection.headline, detail: protection.detail,
+      icon: settled(protection) ? 'check-circle' : 'alert-triangle', tone: settled(protection) ? 'ok' : 'warn', title: protection.headline, detail: protection.detail,
     };
   }
 
@@ -708,6 +858,7 @@
     replace($('verdict'), [icon(top.icon, top.tone), h('div', {}, title, h('p', {}, top.detail), nextSteps.map((s) => h('p', {}, s)))]);
     announce(top.title);
 
+    renderDashboardVpn(data);
     const downloads = data.services.find((s) => s.id === 'qbittorrent');
     const canOpen = downloads.state === 'running';
     const allStopped = data.health.verdict === 'stopped';
@@ -729,6 +880,27 @@
     }));
     replace($('dashboard-checks'), checkRows(data.verification));
   }
+
+  function renderDashboardVpn({ vpn, isDemo }) {
+    const portButton = (key, label) => h('button', { type: 'button', class: 'button', dataset: { key }, onclick: () => show('port') }, label);
+    replace($('vpn-alert'), vpn.alert ? h('div', { class: 'notice notice-warn' },
+      h('p', {}, h('strong', {}, `${isDemo ? 'Sample: ' : ''}${vpn.alert.title}`)), h('p', {}, vpn.alert.detail),
+      h('div', { class: 'actions' }, portButton('new-port', 'Enter a new port'))) : []);
+    let connection = vpn.connected ? 'Connected' : undefined;
+    if (isDemo) connection = 'Sample';
+    replace($('vpn-rows'), [
+      statusRow({ status: vpn.connected ? 'passed' : 'unconfirmed', label: vpn.name, detail: vpn.words, text: connection }),
+      statusRow({
+        ...vpn.port, label: 'Incoming connections', text: isDemo ? 'Sample' : vpn.port.text, actions: vpn.canUpdatePort && !vpn.alert ? [portButton('port', 'Update port')] : [],
+      }),
+    ]);
+    $('task-port').hidden = !vpn.canUpdatePort;
+    $('task-login-text').textContent = usesPortSync(vpn.pfType)
+      ? 'Lets the VPN pass its port number to your downloads.' : 'Not needed with your VPN, but you can look up the temporary password here.';
+  }
+
+  // Unknown providers are treated as if they might.
+  const usesPortSync = (pfType) => !pfType || pfType === 'auto';
 
   async function act(action, id) {
     if (acting) return;
@@ -759,13 +931,12 @@
     box.focus();
   }
 
-  function finishOnDashboard(data, message) {
+  function finishOnDashboard(data, { message, advice }) {
     const parts = [`${state.demo ? 'Demo: ' : ''}${message}`];
     if (data.backupPath) parts.push(`Backup: ${data.backupPath}`);
     if (data.protection && !data.protection.confirmed && !state.demo) parts.push(data.protection.headline);
-    $('dashboard-message').replaceChildren(notice(data.protection?.confirmed || state.demo ? 'ok' : 'warn', ...parts));
-    dashboard = null;
-    dashboardKey = '';
+    if (advice) parts.push(data.portAdvice.text);
+    $('dashboard-message').replaceChildren(notice(state.demo || (data.protection && settled(data.protection)) ? 'ok' : 'warn', ...parts));
     show('dashboard');
   }
 
@@ -795,33 +966,81 @@
   // -------------------------------------------------------- VPN and sign-in
   const savedSettings = () => dashboard?.settings ?? state.install?.settings ?? {};
 
-  function renderVpn() {
+  /** Settings of the install in use, asked for if no screen has needed them yet. */
+  async function ensureSettings() {
+    if (!savedSettings().qbtPort) {
+      const result = await ask('getDashboard');
+      if (result.ok) dashboard = result.data;
+    }
+    return savedSettings();
+  }
+
+  async function renderVpn() {
     clearFormErrors($('vpn-form'));
-    $('new-key').value = '';
-    $('new-countries').value = (savedSettings().serverCountries ?? '').replaceAll(',', ', ');
-    $('new-cities').value = (savedSettings().serverCities ?? '').replaceAll(',', ', ');
+    $('vpn-fields').replaceChildren();
+    const saved = await ensureSettings();
+    if (view !== 'vpn') return;
+    const provider = providerById(saved.provider);
+    if (!provider) {
+      show('change-provider');
+      return;
+    }
+    $('vpn-lead').textContent = `You use ${provider.displayName}. Downloads pause while the VPN reconnects.`;
+    $('vpn-steps').replaceChildren(...VPN.steps(provider, (s) => !s.port));
+    $('vpn-fields').replaceChildren(...VPN.editFields(provider, { prefix: 'vpn', values: saved }));
   }
 
   async function submitVpn(event) {
     event.preventDefault();
-    if (await vpnProblems($('vpn-form'), $('new-key'), [$('new-countries'), $('new-cities')], { keyOptional: true })) return;
-    const request = {
-      wireguardPrivateKey: $('new-key').value.trim(), serverCountries: $('new-countries').value, serverCities: $('new-cities').value,
-    };
-    $('new-key').value = '';
-    runOperation({ name: 'changeVpn', title: 'Reconnecting the VPN', request, back: 'dashboard', message: 'Your VPN settings are saved.' });
+    const details = await checkVpnForm('vpn');
+    if (!details || view !== 'vpn') return;
+    $('vpn-fields').replaceChildren();
+    runOperation({ name: 'changeVpn', title: 'Reconnecting the VPN', request: { vpn: vpnRequest(details) }, back: 'dashboard', message: 'Your VPN details are saved.' });
+  }
+
+  async function renderPort() {
+    clearFormErrors($('port-form'));
+    $('port-fields').replaceChildren();
+    const saved = await ensureSettings();
+    if (view !== 'port') return;
+    const provider = providerById(saved.provider);
+    if (!provider?.needsEnteredPort) {
+      show('vpn');
+      return;
+    }
+    $('port-lead').textContent = `${saved.forwardedPort ? `You use port ${saved.forwardedPort} from` : 'You have not entered a port from'} ${provider.displayName}. Downloads pause while the VPN reconnects.`;
+    $('port-steps').replaceChildren(...VPN.steps(provider, (s) => s.port));
+    $('port-fields').replaceChildren(...VPN.portFields(provider, {
+      prefix: 'port', values: {}, portType: saved.forwardedPort && !saved.forwardedPortExpires ? 'static' : 'ephemeral', canWait: false,
+    }));
+    VPN.updatePortFields($('port-fields'));
+  }
+
+  async function submitPort(event) {
+    event.preventDefault();
+    const details = await checkVpnForm('port');
+    if (!details || view !== 'port') return;
+    runOperation({
+      name: 'changePort', title: 'Saving your new port', request: { vpn: vpnRequest(details) }, back: 'dashboard', advice: true, message: 'Your forwarded port is saved.',
+    });
   }
 
   function renderLogin() {
     clearFormErrors($('login-form'));
     $('login-form').reset();
     $('found-password').replaceChildren();
+    const provider = providerById(savedSettings().provider);
+    const synced = usesPortSync(provider?.pfType);
+    $('login-purpose').textContent = synced
+      ? 'The VPN uses them to pass on its port number, which keeps your connection open.'
+      : `With ${provider.displayName} you do not need to save them. There is no port number to pass on.`;
+    $('login-skip').hidden = !synced;
   }
 
   function submitLogin(event) {
     event.preventDefault();
     const problems = [$('qbt-username'), $('qbt-password')].filter((input) => !input.value.trim())
-      .map((input) => ({ input, message: `${keyLabel(input)}: enter the one you set in qBittorrent.` }));
+      .map((input) => ({ input, message: `${labelText(input)}: enter the one you set in qBittorrent.` }));
     if (problems.length) {
       showFormErrors($('login-form'), problems);
       return;
@@ -946,20 +1165,30 @@
       event.preventDefault();
       document.querySelector(`[data-view="${view}"] h1`).focus();
     });
-    for (const button of document.querySelectorAll('[data-reveal]')) {
-      button.addEventListener('click', () => {
-        const input = $(button.dataset.reveal);
-        const reveal = input.type === 'password';
-        input.type = reveal ? 'text' : 'password';
-        button.setAttribute('aria-pressed', String(reveal));
-      });
-    }
+    // Some of these are made later, so one listener covers them all.
+    document.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-reveal]');
+      if (!button) return;
+      const input = $(button.dataset.reveal);
+      const reveal = input.type === 'password';
+      input.type = reveal ? 'text' : 'password';
+      button.setAttribute('aria-pressed', String(reveal));
+    });
 
     click('try-demo', () => setDemo(true));
     click('leave-demo', () => setDemo(false));
     click('check-again', runChecks);
-    click('check-continue', () => next('connect'));
+    click('check-continue', () => next('providers'));
+    $('providers-form').addEventListener('submit', submitProviders);
+    $('providers-form').addEventListener('change', () => clearFormErrors($('providers-form')));
+    click('providers-back', () => show(switching ? 'dashboard' : 'check'));
     $('connect-form').addEventListener('submit', submitConnect);
+    click('connect-back', () => show('providers'));
+    click('start-switch', startSwitch);
+    for (const name of Object.keys(VPN_FORMS)) {
+      $(`${name}-form`).addEventListener('focusout', (event) => checkVpnField(name, event.target));
+      $(`${name}-form`).addEventListener('change', () => VPN.updatePortFields($(`${name}-fields`)));
+    }
     $('services-form').addEventListener('submit', submitServices);
     $('services-form').addEventListener('change', updateServices);
     click('services-back', () => show(changing ? 'dashboard' : 'connect'));
@@ -980,6 +1209,7 @@
     click('dash-backup', backUp);
     click('start-update', () => startUpdate());
     $('vpn-form').addEventListener('submit', submitVpn);
+    $('port-form').addEventListener('submit', submitPort);
     $('login-form').addEventListener('submit', submitLogin);
     click('find-password', findPassword);
     click('load-log', loadLog);
@@ -987,14 +1217,6 @@
     $('uninstall-form').addEventListener('change', updateUninstall);
 
     // Check a field once it has been filled in, and clear its error on typing.
-    for (const id of ['wg-key', 'new-key']) {
-      $(id).addEventListener('blur', async () => {
-        if ($(id).value.trim()) setFieldError($(id), await keyProblem($(id)) ?? '');
-      });
-    }
-    for (const id of ['countries', 'cities', 'new-countries', 'new-cities']) {
-      $(id).addEventListener('blur', () => setFieldError($(id), placesProblem($(id)) ?? ''));
-    }
     $('qbt-port').addEventListener('blur', () => setFieldError($('qbt-port'), portProblem() ?? ''));
     document.addEventListener('input', (event) => {
       if (event.target.getAttribute('aria-invalid')) setFieldError(event.target);
@@ -1017,7 +1239,7 @@
       if (!sample.ok) return false;
       renderDone({ ...sample.data, temporaryPassword: 'demo-only' });
     }
-    if (name === 'progress' || (name !== 'change-services' && !document.querySelector(`[data-view="${name}"]`))) return false;
+    if (name === 'progress' || (!['change-services', 'change-provider'].includes(name) && !document.querySelector(`[data-view="${name}"]`))) return false;
     await show(name);
     return true;
   }

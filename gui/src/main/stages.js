@@ -18,6 +18,8 @@ const ORDER = {
   update: ['backup', 'download', 'start', 'verify'],
   changeServices: ['settings', 'download', 'start', 'verify'],
   changeVpn: ['settings', 'start', 'verify'],
+  changePort: ['settings', 'start', 'verify'],
+  changeProvider: ['backup', 'settings', 'start', 'verify'],
   changeLogin: ['settings', 'start', 'verify'],
   uninstall: ['stop', 'remove'],
 };

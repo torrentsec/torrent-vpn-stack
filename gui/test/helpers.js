@@ -15,4 +15,19 @@ function tempDir(t) {
 
 const sampleKey = () => crypto.randomBytes(32).toString('base64');
 
-module.exports = { REPO_ROOT, sampleKey, tempDir };
+/** Just enough of a page for ui.js and vpn.js to build elements in. */
+function fakeDocument() {
+  class Element {
+    constructor(tag) { Object.assign(this, { tag, attributes: {}, dataset: {}, children: [] }); }
+    set className(value) { this.attributes.class = value; }
+    setAttribute(name, value) { this.attributes[name] = String(value); }
+    addEventListener() {}
+    append(...nodes) { this.children.push(...nodes); }
+    get textContent() { return this.children.map((c) => (typeof c === 'string' ? c : c.textContent)).join(''); }
+    all(tag) { return this.children.flatMap((c) => (typeof c === 'string' ? [] : [...(c.tag === tag ? [c] : []), ...c.all(tag)])); }
+  }
+  const createElement = (tag) => new Element(tag);
+  return { createElement, createElementNS: (_ns, tag) => createElement(tag), getElementById: () => null };
+}
+
+module.exports = { fakeDocument, REPO_ROOT, sampleKey, tempDir };

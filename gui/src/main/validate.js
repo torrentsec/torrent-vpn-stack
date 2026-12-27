@@ -2,10 +2,10 @@
 
 const path = require('node:path');
 const { SERVICES, OPTIONAL, normaliseSelection } = require('../core/config');
+const { getProvider } = require('../core/providers');
+const { PORT_TYPES, VPN_RESERVED_PORTS, placesValid, splitPlaces, tidyPort } = require('./vpn');
 
 const UNINSTALL_TOKEN = 'uninstall-confirmed';
-// qBittorrent shares the VPN's network, where these are already taken.
-const RESERVED_PORTS = Object.freeze([8000, 9999]);
 
 function invalid(message, field) {
   return Object.assign(new Error(message), { code: 'INVALID_REQUEST', field });
@@ -53,7 +53,7 @@ function port(value) {
   if (!Number.isInteger(value) || value < 1024 || value > 65535) {
     throw invalid('Choose a port number between 1024 and 65535.', 'qbtPort');
   }
-  if (RESERVED_PORTS.includes(value)) {
+  if (VPN_RESERVED_PORTS.includes(value)) {
     throw invalid(`Port ${value} is used by the VPN. Choose another number.`, 'qbtPort');
   }
   return value;
@@ -61,11 +61,33 @@ function port(value) {
 
 /** "Netherlands, Sweden" → "Netherlands,Sweden" */
 function places(value, field) {
-  const words = text(value, { field }).split(',').map((s) => s.trim()).filter(Boolean);
-  if (!words.every((w) => /^[\p{L}\p{M}][\p{L}\p{M} .'’()&-]*$/u.test(w))) {
+  if (!placesValid(text(value, { field }))) {
     throw invalid('Use names separated by commas, for example: Netherlands, Sweden.', field);
   }
-  return words.join(',');
+  return splitPlaces(value).join(',');
+}
+
+/**
+ * VPN details. Only a listed provider and the fields it has are let through.
+ * With `draft`, mistakes in server names pass, so they can be explained beside
+ * the field instead.
+ */
+function vpn(value, { draft = false } = {}) {
+  shape(value, ['provider', 'fields', 'portType', 'noPortAccepted']);
+  const provider = typeof value.provider === 'string' ? getProvider(value.provider) : null;
+  if (!provider) throw invalid('Choose one of the listed VPN providers.', 'provider');
+  if (value.portType !== null) oneOf(value.portType, PORT_TYPES);
+  if (provider.pfType === 'ephemeral' && value.portType === null) throw invalid('Choose which kind of port you have.', 'portType');
+  const allowed = [...provider.credentialFields, ...provider.serverFields];
+  shape(value.fields, allowed.map((f) => f.choice));
+  const fields = {};
+  for (const [name, raw] of Object.entries(value.fields)) {
+    const { envKey } = allowed.find((f) => f.choice === name);
+    text(raw, { field: name, max: draft ? 1000 : 200 });
+    if (envKey === 'OPENVPN_PASSWORD') fields[name] = raw; // may start or end with a space
+    else fields[name] = envKey.startsWith('SERVER_') && !draft ? places(raw, name) : raw.trim();
+  }
+  return tidyPort({ provider: provider.id, fields, portType: value.portType, noPortAccepted: boolean(value.noPortAccepted) });
 }
 
 const nothing = (value) => {
@@ -93,13 +115,15 @@ const VALIDATORS = Object.freeze({
     shape(v, ['kind', 'current']);
     return { kind: oneOf(v.kind, ['install', 'data']), current: folder(v.current) };
   },
-  validateKey: (v) => ({ key: text(shape(v, ['key']).key, { max: 1000 }) }),
+  checkVpn(v) {
+    shape(v, ['vpn', 'mode', 'qbtPort']);
+    if (!Number.isInteger(v.qbtPort)) throw invalid('Unexpected request.');
+    return { vpn: vpn(v.vpn, { draft: true }), mode: oneOf(v.mode, ['new', 'edit', 'port']), qbtPort: v.qbtPort };
+  },
   install(v) {
-    shape(v, ['wireguardPrivateKey', 'serverCountries', 'serverCities', 'services', 'installDir', 'dataDir', 'qbtPort', 'allowNetwork']);
+    shape(v, ['vpn', 'services', 'installDir', 'dataDir', 'qbtPort', 'allowNetwork']);
     return {
-      wireguardPrivateKey: text(v.wireguardPrivateKey, { field: 'wireguardPrivateKey' }).trim(),
-      serverCountries: places(v.serverCountries, 'serverCountries'),
-      serverCities: places(v.serverCities, 'serverCities'),
+      vpn: vpn(v.vpn),
       services: services(v.services),
       installDir: folder(v.installDir, 'installDir'),
       dataDir: folder(v.dataDir, 'dataDir'),
@@ -118,14 +142,9 @@ const VALIDATORS = Object.freeze({
   },
   update: (v) => ({ allowIncompleteBackup: boolean(shape(v, ['allowIncompleteBackup']).allowIncompleteBackup) }),
   changeServices: (v) => ({ services: services(shape(v, ['services']).services) }),
-  changeVpn(v) {
-    shape(v, ['wireguardPrivateKey', 'serverCountries', 'serverCities']);
-    return {
-      wireguardPrivateKey: text(v.wireguardPrivateKey, { field: 'wireguardPrivateKey' }).trim(),
-      serverCountries: places(v.serverCountries, 'serverCountries'),
-      serverCities: places(v.serverCities, 'serverCities'),
-    };
-  },
+  changeVpn: (v) => ({ vpn: vpn(shape(v, ['vpn']).vpn) }),
+  changePort: (v) => ({ vpn: vpn(shape(v, ['vpn']).vpn) }),
+  changeProvider: (v) => ({ vpn: vpn(shape(v, ['vpn']).vpn) }),
   changeLogin(v) {
     shape(v, ['username', 'password']);
     return {
@@ -149,4 +168,4 @@ const VALIDATORS = Object.freeze({
   copyText: (v) => ({ text: text(shape(v, ['text']).text, { max: 200, required: true }) }),
 });
 
-module.exports = { RESERVED_PORTS, UNINSTALL_TOKEN, VALIDATORS };
+module.exports = { UNINSTALL_TOKEN, VALIDATORS };

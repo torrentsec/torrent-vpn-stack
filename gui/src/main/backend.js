@@ -5,15 +5,19 @@ const os = require('node:os');
 const path = require('node:path');
 const config = require('../core/config');
 const { MIN_COMPOSE_VERSION, createDockerClient, freeDiskSpace, isPortFree, parseComposePs } = require('../core/docker');
-const { SECRET_KEYS, parseEnv, redactSecrets, validateWireGuardKey } = require('../core/env');
+const { SECRET_KEYS, parseEnv, redactSecrets } = require('../core/env');
 const { translateError, translateLogLines } = require('../core/errors');
 const { summariseHealth } = require('../core/health');
 const install = require('../core/install');
+const { getProvider } = require('../core/providers');
 const { createDemoHandlers } = require('./demo');
 const { describeProblem, problem, technicalText } = require('./problems');
 const { assessProtection } = require('./protection');
 const { STAGES, stageLabel } = require('./stages');
 const { VALIDATORS } = require('./validate');
+const {
+  describeVpn, incomingWords, needsEnteredPort, portAdvice, providersForWindow, secretsIn, vpnChoices, vpnProblems, vpnWarnings,
+} = require('./vpn');
 
 const { getService } = config;
 const LOW_DISK_BYTES = 10e9;
@@ -63,10 +67,12 @@ function createBackend({
   sleepImpl = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
   verifyAttempts = 24,
   demoDelayMs = 700,
+  clock = () => new Date(),
 }) {
   const defaultInstallDir = path.join(homedir, 'stack-setup');
   let operation = null; // { name, controller, cancellable }
   const knownSecrets = new Set();
+  let activeProvider = null; // id, so that errors get advice that fits
 
   const isDemo = () => forcedDemo || settings.get().demo;
   const secrets = () => [...knownSecrets];
@@ -84,6 +90,7 @@ function createBackend({
       const found = dir && await install.readInstall(dir);
       if (found) {
         await rememberSecretsIn(found.installDir);
+        activeProvider = found.settings.provider;
         return found;
       }
     }
@@ -94,6 +101,25 @@ function createBackend({
     const found = await findInstall();
     if (!found) throw problem('NOT_INSTALLED', 'No setup was found on this computer.');
     return found;
+  }
+
+  async function requireProvider() {
+    const found = await requireInstall();
+    if (!found.settings.provider) throw problem('UNKNOWN_PROVIDER', 'The VPN provider in your settings is not one this app knows.');
+    return found;
+  }
+
+  /** The same rules the form shows, applied again before anything is saved. */
+  function assertVpn(vpn, options) {
+    const [first] = vpnProblems(vpn, { now: clock(), ...options });
+    if (first) throw problem('INVALID_CHOICES', first.message, { field: first.field });
+  }
+
+  /** Changes to the provider in use must be meant for that provider. */
+  function assertSameProvider(vpn, found) {
+    if (vpn.provider !== found.settings.provider) {
+      throw problem('INVALID_REQUEST', 'These details are for a different VPN provider from the one in use.');
+    }
   }
 
   function assertNotCancelled() {
@@ -117,7 +143,7 @@ function createBackend({
     } catch (caught) {
       const error = operation.controller.signal.aborted ? problem('CANCELLED', 'You cancelled before it finished.') : caught;
       if (error === caught) technicalText(error).split('\n').forEach(log);
-      if (current) report(current, 'failed', { detail: describeProblem(error, secrets()).title });
+      if (current) report(current, 'failed', { detail: describeProblem(error, secrets(), { provider: activeProvider }).title });
       throw error;
     } finally {
       operation = null;
@@ -158,17 +184,21 @@ function createBackend({
   }
 
   async function verify(dir, attempts = verifyAttempts) {
-    const verification = await install.verifyInstall({ docker, installDir: dir, fetchImpl, sleepImpl, attempts });
+    const verification = await install.verifyInstall({ docker, installDir: dir, fetchImpl, sleepImpl, attempts, now: clock() });
     return { verification, protection: assessProtection(verification) };
   }
 
   async function verifyStage(dir, report) {
     report('verify', 'active', { detail: 'This can take up to two minutes.' });
     const result = await verify(dir);
-    report('verify', 'done', {
-      detail: result.protection.confirmed ? 'VPN protection confirmed.' : 'Finished, but protection could not be confirmed yet.',
-    });
-    return result;
+    const { confirmed, limited, headline } = result.protection;
+    let detail = `Finished. ${headline}.`;
+    // Only an automatic port was seen working; one that was typed in was not.
+    if (confirmed) detail = result.verification.pfType === 'auto' ? 'VPN protection confirmed.' : 'VPN connection confirmed. Your port has not been tested.';
+    if (limited) detail = 'VPN connection confirmed. Incoming connections are not available.';
+    report('verify', 'done', { detail });
+    const { settings: saved } = await install.readInstall(dir);
+    return { ...result, portAdvice: portAdvice(getProvider(saved.provider), saved.forwardedPort) };
   }
 
   async function startStage(dir, args, report, options = {}) {
@@ -176,6 +206,22 @@ function createBackend({
     await compose(dir, ['up', '-d', ...args]);
     assertNotCancelled();
     report('start', 'done');
+  }
+
+  /** Save VPN settings and restart the two apps that share the connection. */
+  async function applyVpn(dir, choices, report) {
+    report('settings', 'active');
+    await install.writeInstall({ installDir: dir, templateDir, choices, homedir });
+    activeProvider = choices.provider;
+    settings.update({ provider: choices.provider });
+    report('settings', 'done');
+    await startStage(dir, ['--force-recreate', 'gluetun', 'qbittorrent'], report);
+    return verifyStage(dir, report);
+  }
+
+  async function assertDockerReady() {
+    const state = await docker.checkDocker();
+    if (!state.installed || !state.running || !state.composeOk) throw new Error(state.error);
   }
 
   /**
@@ -196,7 +242,7 @@ function createBackend({
     if (!names.some((name) => name !== '.DS_Store' && name !== 'desktop.ini')) return;
     if (await install.readInstall(dir)) return;
     const env = parseEnv(await fs.promises.readFile(path.join(dir, '.env'), 'utf8').catch(() => ''));
-    if (env.GSP_GTN_API_KEY && env.WIREGUARD_PRIVATE_KEY) return; // kept from an earlier uninstall
+    if (env.GSP_GTN_API_KEY && (env.WIREGUARD_PRIVATE_KEY || env.OPENVPN_PASSWORD)) return; // kept from an earlier uninstall
     throw problem('FOLDER_NOT_EMPTY', `Choose an empty folder instead of ${dir}`, { field: 'installDir' });
   }
 
@@ -281,28 +327,28 @@ function createBackend({
       return { path: target, dataDir: path.join(target, 'data') };
     },
 
-    async validateKey({ key }) {
-      return validateWireGuardKey(key);
+    async checkVpn({ vpn, mode, qbtPort }) {
+      const problems = vpnProblems(vpn, { mode, qbtPort, now: clock() });
+      return { problems, warnings: problems.length ? [] : vpnWarnings(vpn), incoming: problems.length ? '' : incomingWords(vpn) };
     },
 
     install(choices) {
-      remember(choices.wireguardPrivateKey);
+      remember(...secretsIn(choices.vpn));
+      activeProvider = choices.vpn.provider;
       return exclusive('install', async (report) => {
         report('check', 'active');
+        assertVpn(choices.vpn, { qbtPort: choices.qbtPort });
         await assertFolderUsable(choices.installDir);
         assertDataFolder(choices.installDir, choices.dataDir);
         const wanted = {
-          wireguardPrivateKey: choices.wireguardPrivateKey,
-          serverCountries: choices.serverCountries,
-          serverCities: choices.serverCities,
+          ...vpnChoices(choices.vpn),
           services: choices.services,
           qbtPort: choices.qbtPort,
           bindAddress: choices.allowNetwork ? '0.0.0.0' : '127.0.0.1',
           dataDir: choices.dataDir === path.join(choices.installDir, 'data') ? './data' : choices.dataDir,
         };
         const plan = assertPlan(wanted);
-        const state = await docker.checkDocker();
-        if (!state.installed || !state.running || !state.composeOk) throw new Error(state.error);
+        await assertDockerReady();
         // On a retry the ports may be held by the apps from the first attempt.
         if (!(await install.readInstall(choices.installDir))) {
           const [busy] = await busyPorts(choices.services, choices.qbtPort, wanted.bindAddress);
@@ -315,7 +361,7 @@ function createBackend({
         report('files', 'active');
         const written = await install.writeInstall({ installDir: choices.installDir, templateDir, choices: wanted, homedir });
         const dir = written.installDir;
-        settings.update({ installDir: dir });
+        settings.update({ installDir: dir, provider: choices.vpn.provider });
         await rememberSecretsIn(dir);
         report('files', 'done');
 
@@ -355,6 +401,8 @@ function createBackend({
       const checked = await verify(found.installDir, 1);
       return {
         ...checked,
+        vpn: describeVpn({ settings: found.settings, checks: checked.verification.checks, now: clock() }),
+        portAdvice: portAdvice(getProvider(found.settings.provider), found.settings.forwardedPort),
         health,
         installDir: found.installDir,
         settings: found.settings,
@@ -412,16 +460,38 @@ function createBackend({
       });
     },
 
-    async changeVpn(choices) {
-      const { installDir } = await requireInstall();
-      remember(choices.wireguardPrivateKey);
-      assertPlan(choices);
-      return exclusive('changeVpn', async (report) => {
-        report('settings', 'active');
-        await install.writeInstall({ installDir, templateDir, choices, homedir });
-        report('settings', 'done');
-        await startStage(installDir, ['--force-recreate', 'gluetun', 'qbittorrent'], report);
-        return verifyStage(installDir, report);
+    /** New sign-in or location for the provider in use. Blank keeps what is there. */
+    async changeVpn({ vpn }) {
+      const found = await requireProvider();
+      remember(...secretsIn(vpn));
+      assertSameProvider(vpn, found);
+      assertVpn(vpn, { mode: 'edit' });
+      return exclusive('changeVpn', (report) => applyVpn(found.installDir, vpnChoices(vpn, 'edit'), report));
+    },
+
+    async changePort({ vpn }) {
+      const found = await requireProvider();
+      assertSameProvider(vpn, found);
+      if (!needsEnteredPort(getProvider(vpn.provider))) throw problem('INVALID_REQUEST', 'This VPN provider has no port to enter.');
+      assertVpn(vpn, { mode: 'port', qbtPort: found.settings.qbtPort });
+      return exclusive('changePort', (report) => applyVpn(found.installDir, vpnChoices(vpn, 'port'), report));
+    },
+
+    /**
+     * Move to another provider. Everything is checked and the old settings are
+     * copied before the first change, so a refusal leaves them as they were.
+     */
+    async changeProvider({ vpn }) {
+      const found = await requireInstall();
+      const { installDir } = found;
+      remember(...secretsIn(vpn));
+      assertVpn(vpn, { qbtPort: found.settings.qbtPort });
+      return exclusive('changeProvider', async (report) => {
+        report('backup', 'active');
+        await assertDockerReady();
+        const { path: backupPath } = await install.backupEnv({ installDir, now: clock() });
+        report('backup', 'done', { detail: backupPath });
+        return { ...(await applyVpn(installDir, vpnChoices(vpn), report)), backupPath };
       });
     },
 
@@ -445,7 +515,7 @@ function createBackend({
     },
 
     async getLogs({ service }) {
-      const { installDir, services } = await requireInstall();
+      const { installDir, services, settings: saved } = await requireInstall();
       if (!services.includes(service)) throw problem('INVALID_REQUEST', 'That app is not part of your setup.');
       // Reading the password first means it is also hidden from the log.
       if (service === 'qbittorrent') await temporaryPassword(installDir);
@@ -453,7 +523,7 @@ function createBackend({
       if (!result.ok) throw Object.assign(new Error('docker compose logs failed'), { stderr: result.stderr });
       const lines = `${result.stdout}\n${result.stderr}`.split(/\r?\n/).filter(Boolean)
         .map((line) => redactSecrets(cleanLine(line), secrets()));
-      return { service, problems: translateLogLines(lines), lines };
+      return { service, problems: translateLogLines(lines, { provider: saved.provider }), lines };
     },
 
     async openApp({ service }) {
@@ -514,6 +584,8 @@ function createBackend({
     services: config.SERVICES.map((s) => ({ ...s })),
     presets: Object.fromEntries(Object.entries(config.PRESETS).map(([id, list]) => [id, [...list]])),
     stages: STAGES,
+    providers: providersForWindow(),
+    lastProvider: isDemo() ? null : settings.get().provider,
     defaults: { installDir: defaultInstallDir, dataDir: path.join(defaultInstallDir, 'data'), qbtPort: 8080 },
   });
 
@@ -536,7 +608,7 @@ function createBackend({
       }
       return { ok: true, data: { ...data, isDemo: demoMode }, isDemo: demoMode };
     } catch (error) {
-      return { ok: false, error: describeProblem(error, secrets()), isDemo: demoMode };
+      return { ok: false, error: describeProblem(error, secrets(), { provider: demoMode ? null : activeProvider }), isDemo: demoMode };
     }
   }
 

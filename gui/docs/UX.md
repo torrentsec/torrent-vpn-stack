@@ -34,21 +34,21 @@ in `renderer/index.html`.
 | 3. User control and freedom | Offer a way back, and a way to stop long work. | Back and Cancel buttons; Change links on `review`; Cancel while downloading, and while starting a first install | Test: *install can be cancelled while downloading or starting, and runs one at a time* | Partial: no undo for a finished change, no restore button for backups, and the protection check cannot be cancelled |
 | 4. Consistency and standards | One button style per role, one status vocabulary, native controls. | `renderer/styles.css`; `STATUS` in `renderer/ui.js` | Test: *each screen has one heading and at most one main button at a time* | Done |
 | 5. Error prevention | Check before acting. | `check` screen; `main/validate.js`; folder and port checks in `main/backend.js` | Tests: *computer check blocks until Docker is ready*; *install protects folders that hold other files*; *a busy port is explained before anything is written* | Done |
-| 6. Recognition rather than recall | Show choices and current values so nothing has to be remembered. | `services` cards, `review` list, prefilled places on `vpn` | Source | Done |
+| 6. Recognition rather than recall | Show choices and current values so nothing has to be remembered. | `services` cards, `review` list, prefilled places on `vpn`, provider cards on `providers` | Source | Done |
 | 7. Flexibility and efficiency | Defaults for most people, detail for those who want it. | Presets and "Choose myself" on `services`; Advanced sections on `connect` and `location` | Test: *presets* (contents only) | Partial: no shortcuts of its own, and port, network access and data folder cannot be changed after installing |
 | 8. Aesthetic and minimalist design | One purpose and one main action per screen. | All screens | Test: *each screen has one heading and at most one main button at a time* | Partial: `dashboard` is dense when many apps are installed |
 | 9. Recognise, diagnose and recover from errors | Say what happened, why, and give one button that helps. | `core/errors.js`, `main/problems.js`, `problemBox` in `renderer/ui.js` | Tests: *translateError: …* (one per rule); *a failed start is explained, hides secrets and can be retried* | Done |
-| 10. Help and documentation | Put help where it is needed. | Hints beside fields, steps on `connect` and `done`, "What to try" lists | Source | Partial: no help screen or link to the README. One message mentions the README without linking to it |
+| 10. Help and documentation | Put help where it is needed. | Hints beside fields, steps on `connect`, `port` and `done`, "What to try" lists | Source | Partial: no help screen or link to the README. One message mentions the README without linking to it |
 
 ## Reducing effort
 
 | Theory | Rule | Where | How checked | Status |
 |---|---|---|---|---|
 | Progressive disclosure | Hide what most people do not need until they ask. | Advanced sections; technical log and details; the app list appears only for "Choose myself" | Source | Done |
-| Hick's law | Few choices at each decision. | Four options on `services`; one main button per screen | Test: *each screen has one heading and at most one main button at a time* | Partial: `dashboard` shows up to three buttons per app plus seven tasks |
-| Miller's law | Break long work into small groups. | Six numbered steps; stages on `progress` | Test: *the wizard has every step* | Done |
+| Hick's law | Few choices at each decision. | Four options on `services`; six, best for seeding first, on `providers`; one main button per screen | Test: *each screen has one heading and at most one main button at a time* | Partial: `dashboard` shows up to three buttons per app plus up to nine tasks, and six provider cards need scrolling |
+| Miller's law | Break long work into small groups. | Seven numbered steps; stages on `progress` | Test: *the wizard has every step* | Done |
 | Tesler's law | The app takes on the complexity it can. | Generates the internal key, detects time zone and user ids, creates folders, writes `.env`: `core/env.js`, `core/install.js` | Tests: *defaultsForPlatform*; *generateApiKey*; *writeInstall creates the marker, templates, .env and folders* | Partial: qBittorrent's first sign-in and settings, and connecting the *arr apps to each other, are left to the user |
-| Goal-gradient effect | Show progress towards the end. | "Step 1 of 6", progress bar and ticks in the step list; stages and download count on `progress` | Tests: *the wizard has every step*; *install writes settings, starts the apps and reports each stage* | Partial: the download count relies on Docker's output wording and has only been tested with simulated output |
+| Goal-gradient effect | Show progress towards the end. | "Step 1 of 7", progress bar and ticks in the step list; stages and download count on `progress` | Tests: *the wizard has every step*; *install writes settings, starts the apps and reports each stage* | Partial: the download count relies on Docker's output wording and has only been tested with simulated output |
 | Peak-end rule | End on a clear, truthful result. | `done`: outcome, what was checked, temporary sign-in, remaining steps | Test: *protection is only claimed when the downloads page also opens* (wording only) | Partial: ends with manual qBittorrent steps the app cannot do or check |
 
 ## Forms (GOV.UK patterns)
@@ -91,22 +91,34 @@ This is a design target, not a claim of conformance. No audit has been done.
 | Warn before closing | Closing during a change asks first. | Window close handler in `main/main.js` | Source | Done |
 | Restore from a backup | Put saved settings back. | Nowhere in the app | Not applicable | Not done: files must be copied back by hand |
 
+## Choosing a VPN provider
+
+| Theory | Rule | Where | How checked | Status |
+|---|---|---|---|---|
+| No nudging | No provider is chosen in advance, unless the user chose it before. The order is by fit for seeding, and the screen says so. | `providers` | Tests: *no provider is chosen in advance and the no-port warning has a tick box*; *every catalogue link opens, and the window gets providers best first* | Done |
+| Drawbacks in view | Price, incoming connections and the main drawback show on the card. The rest is under "More about". | `providerCard` in `renderer/vpn.js`; `caveatHeadline` in `core/providers.js` | Test: *provider cards show names, incoming connections and drawbacks from the catalogue* | Partial: facts were checked in December 2026 and will age. The date is shown |
+| Informed consent | With no incoming connections, a box must be ticked before continuing. | `connect`; `vpnProblems` in `main/vpn.js` | Test: *providers without incoming connections need an acknowledgement* | Done |
+| Ask only what is needed | Each provider shows its own fields and steps. | `newFields`, `editFields` in `renderer/vpn.js` | Tests: *VPN fields have labels, linked hints and errors, and hide secrets*; *VPN details are checked per provider, in the words of each label* | Done |
+| Honest about ports | Never call an entered port open or tested. | `main/protection.js`, `portStatus` in `main/vpn.js` | Test: *every provider can be installed, and only claims what was checked* | Done |
+| Warn in time | Show the days left on a port, and warn from two days before its last day. | `dashboard` | Tests: *the days left on a port and its warning*; *a forwarded port can be replaced without touching the sign-in* | Partial: only while the app is open |
+| Safe switching | Review first, copy the old settings, and change nothing if refused or cancelled. | `confirm-provider`; `changeProvider` in `main/backend.js` | Test: *switching provider backs up first and refusals change nothing* | Partial: going back is done by hand |
+
 ## Trust
 
 | Theory | Rule | Where | How checked | Status |
 |---|---|---|---|---|
 | Private by default | App pages open only on this computer unless the user opts in, with a warning. | `core/env.js`; `location` and `review` | Test: *defaultsForPlatform* | Done |
 | Honest about risk | Nightly updates (Watchtower) are never in a preset, and the Docker access they need is explained. | `services`, `review`, `core/config.js` | Tests: *core services are always on and only watchtower warns about Docker access*; *presets* | Done |
-| Back up before updating | Copy settings first, and stop if the copy is incomplete unless the user goes ahead. | `update` in `main/backend.js` | Test: *later changes keep the key and run in a safe order* (the backup exists; the stop on an incomplete copy is not tested) | Partial: apps keep running during the backup, so files may change while being copied. Other changes make no backup |
+| Back up before updating | Copy settings first, and stop if the copy is incomplete unless the user goes ahead. | `update` in `main/backend.js` | Test: *later changes keep the key and run in a safe order* (the backup exists; the stop on an incomplete copy is not tested) | Partial: apps keep running during the backup, so files may change while being copied. Changing provider copies `.env` only. Other changes make no backup |
 | Keep or delete, clearly | Keeping files is the default. Say what will stay. | `uninstall` | Tests: *uninstall keeping data allows a later install to resume*; *uninstall deleting data leaves files it did not create* | Done |
 | Label the demo | Never let sample data look real. | Banner outside the screens in `renderer/index.html`; `main/demo.js`, `core/mock.js` | Tests: *demo banner is on every screen*; *every demo result is labelled*; *demo mode touches neither Docker nor the disk* | Done |
-| Never claim unproven protection | Say "protected" only when the VPN is healthy, a port is forwarded, and qBittorrent is running and its page opens. | `verifyInstall` in `core/install.js`, `main/protection.js` | Tests: *verifyInstall verdicts*; *protection is only claimed when the downloads page also opens* | Partial: tested with simulated Docker only. It does not compare public IP addresses or test for leaks |
+| Never claim unproven protection | Say "protected" only when the VPN is healthy, a port is forwarded or entered, and qBittorrent is running and its page opens. Without port forwarding, say seeding is limited. | `verifyInstall` in `core/install.js`, `main/protection.js` | Tests: *verifyInstall verdicts*; *protection is only claimed when the downloads page also opens* | Partial: tested with simulated Docker only. It does not compare public IP addresses or test for leaks |
 | Keep secrets hidden | Remove keys and passwords from logs and errors. | `redactSecrets` in `core/env.js` | Tests: *redactSecrets hides values and assignments*; *readInstall never returns secrets* | Done |
 | Promise nothing | No wording that offers support or updates. | Footer in `renderer/index.html` | Test: *wording makes no promise of support* | Done |
 
 ## Known gaps
 
-- **No real end-to-end test.** Docker, ProtonVPN and the apps are simulated in
+- **No real end-to-end test.** Docker, all six VPN providers and the apps are simulated in
   the tests. A full install, update and uninstall has not been run against a
   live stack.
 - **No screen-reader testing**, and no testing with disabled people.

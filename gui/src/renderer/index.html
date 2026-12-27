@@ -21,8 +21,8 @@
 
   <div class="layout" id="layout">
     <nav class="steps" id="steps" aria-label="Setup steps">
-      <p class="step-count" id="step-count">Step 1 of 6</p>
-      <progress id="step-progress" max="6" value="1" aria-labelledby="step-count"></progress>
+      <p class="step-count" id="step-count">Step 1 of 7</p>
+      <progress id="step-progress" max="7" value="1" aria-labelledby="step-count"></progress>
       <ol id="step-list"></ol>
     </nav>
     <nav class="back-nav" id="back-nav" aria-label="Dashboard" hidden>
@@ -33,7 +33,7 @@
       <!-- 1 -->
       <section data-view="welcome">
         <h1 tabindex="-1">Private downloads, set up for you</h1>
-        <p class="lead">This app sets up a downloads app that can only reach the internet through your ProtonVPN connection. You can add TV, film and music apps too.</p>
+        <p class="lead">This app sets up a downloads app that can only reach the internet through your VPN. You can add TV, film and music apps too.</p>
         <div id="welcome-existing" class="notice notice-ok" hidden>
           <p><strong>You already have a setup on this computer.</strong></p>
           <p class="path" id="welcome-existing-path"></p>
@@ -41,7 +41,7 @@
         <div id="welcome-needs">
           <h2>What you need</h2>
           <ul class="plain-list">
-            <li><strong>A paid ProtonVPN plan.</strong> The free plan cannot accept the incoming connections downloads need.</li>
+            <li><strong>A paid VPN plan.</strong> No free privacy-first VPN offers the incoming connections that seeding needs. You can compare six VPNs in a later step.</li>
             <li><strong>Docker.</strong> A free program that runs the apps. The next step helps you get it.</li>
             <li><strong>About 10 minutes,</strong> plus time for the apps to download.</li>
           </ul>
@@ -68,55 +68,68 @@
         </div>
       </section>
 
-      <!-- 3 -->
-      <section data-view="connect" hidden>
-        <h1 tabindex="-1">Connect ProtonVPN</h1>
-        <p class="lead">Create a key on the ProtonVPN website and paste it here. It lets your downloads use your VPN.</p>
-        <div class="notice notice-warn">
-          <p><strong>Turn on NAT-PMP (Port Forwarding) when you create the key.</strong> Downloads need it, and it only works on a paid ProtonVPN plan.</p>
-        </div>
-        <ol class="instructions">
-          <li>Open the ProtonVPN website and sign in.
-            <p><a class="button" href="https://account.proton.me/u/0/vpn/WireGuard" target="_blank" rel="noreferrer">Open ProtonVPN website<span class="visually-hidden"> (opens in your browser)</span></a></p>
-          </li>
-          <li>Give the new configuration any name you like.</li>
-          <li>Turn on <strong>NAT-PMP (Port Forwarding)</strong>.</li>
-          <li>Choose <strong>Create</strong>, then copy the long value after <strong>PrivateKey =</strong>.</li>
-        </ol>
-        <form id="connect-form" novalidate>
-          <div class="error-summary" id="connect-errors" role="alert" tabindex="-1" hidden></div>
-          <div class="field">
-            <label for="wg-key">ProtonVPN private key</label>
-            <p class="hint" id="wg-key-hint">44 characters, ending in “=”. It is saved only on this computer.</p>
-            <p class="field-error" id="wg-key-error" hidden></p>
-            <div class="input-row">
-              <input type="password" id="wg-key" name="wg-key" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="wg-key-hint wg-key-error">
-              <button type="button" class="button" data-reveal="wg-key" aria-pressed="false">Show<span class="visually-hidden"> ProtonVPN private key</span></button>
-            </div>
-          </div>
-          <details>
-            <summary>Advanced: choose where the VPN connects</summary>
-            <div class="field">
-              <label for="countries">Countries</label>
-              <p class="hint" id="countries-hint">Optional. Separate names with commas, for example: Netherlands, Sweden. Leave empty for any country.</p>
-              <p class="field-error" id="countries-error" hidden></p>
-              <input type="text" id="countries" name="countries" autocomplete="off" aria-describedby="countries-hint countries-error">
-            </div>
-            <div class="field">
-              <label for="cities">Cities</label>
-              <p class="hint" id="cities-hint">Optional. A narrow choice can leave no server that works, so most people leave this empty.</p>
-              <p class="field-error" id="cities-error" hidden></p>
-              <input type="text" id="cities" name="cities" autocomplete="off" aria-describedby="cities-hint cities-error">
-            </div>
-          </details>
+      <!-- 3, and "Change VPN provider" from the dashboard -->
+      <section data-view="providers" hidden>
+        <h1 tabindex="-1" id="providers-title">Choose your VPN</h1>
+        <p class="lead" id="providers-lead"></p>
+        <p id="providers-cost"></p>
+        <form id="providers-form" novalidate>
+          <div class="error-summary" id="providers-errors" role="alert" tabindex="-1" hidden></div>
+          <fieldset class="cards">
+            <legend>Which VPN will you use? The best for seeding comes first.</legend>
+            <p class="field-error" id="provider-error" hidden></p>
+            <div id="provider-cards"></div>
+          </fieldset>
           <div class="actions">
             <button type="submit" class="button button-primary">Continue</button>
-            <button type="button" class="button button-quiet" data-go="check">Back</button>
+            <button type="button" class="button button-quiet" id="providers-back">Back</button>
           </div>
         </form>
       </section>
 
-      <!-- 4, and "Change your apps" from the dashboard -->
+      <!-- 4, and the second part of "Change VPN provider" -->
+      <section data-view="connect" hidden>
+        <h1 tabindex="-1" id="connect-title">Connect your VPN</h1>
+        <p class="lead" id="connect-lead">Get these details from your VPN provider’s website and enter them here. They are saved only on this computer.</p>
+        <div id="connect-warnings"></div>
+        <ol class="instructions" id="connect-steps"></ol>
+        <form id="connect-form" novalidate>
+          <div class="error-summary" id="connect-errors" role="alert" tabindex="-1" hidden></div>
+          <div id="connect-fields"></div>
+          <div class="field" id="accept-field" hidden>
+            <p class="field-error" id="accept-no-port-error" hidden></p>
+            <div class="check-row">
+              <input type="checkbox" id="accept-no-port" aria-describedby="accept-no-port-error">
+              <label for="accept-no-port">I understand seeding will be slower, because this VPN has no incoming connections</label>
+            </div>
+          </div>
+          <div class="actions">
+            <button type="submit" class="button button-primary">Continue</button>
+            <button type="button" class="button button-quiet" id="connect-back">Back</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- The last part of "Change VPN provider" -->
+      <section data-view="confirm-provider" hidden>
+        <h1 tabindex="-1">Change VPN provider?</h1>
+        <p class="lead">Nothing has been changed yet.</p>
+        <dl class="review" id="switch-list"></dl>
+        <div id="switch-warnings"></div>
+        <h2>What will happen</h2>
+        <ul class="plain-list">
+          <li>Your current settings file is copied to the “backups” folder inside your install folder.</li>
+          <li>Your old VPN details, server choices and port are replaced.</li>
+          <li>Downloads pause while the VPN reconnects. Your files and other apps are not affected.</li>
+        </ul>
+        <div class="actions">
+          <button type="button" class="button button-primary" id="start-switch">Change provider</button>
+          <button type="button" class="button" data-go="connect">Back</button>
+          <button type="button" class="button button-quiet" data-go="dashboard">Cancel</button>
+        </div>
+      </section>
+
+      <!-- 5, and "Change your apps" from the dashboard -->
       <section data-view="services" hidden>
         <h1 tabindex="-1" id="services-title">Choose what to install</h1>
         <p class="lead" id="services-lead">You can change this at any time.</p>
@@ -169,7 +182,7 @@
         </form>
       </section>
 
-      <!-- 5 -->
+      <!-- 6 -->
       <section data-view="location" hidden>
         <h1 tabindex="-1">Choose where files live</h1>
         <p class="lead">The suggested folders work well for most people.</p>
@@ -222,7 +235,7 @@
         </form>
       </section>
 
-      <!-- 6 -->
+      <!-- 7 -->
       <section data-view="review" hidden>
         <h1 tabindex="-1">Review and install</h1>
         <p class="lead" id="review-lead">Nothing has been changed on this computer yet.</p>
@@ -251,7 +264,7 @@
         </div>
       </section>
 
-      <!-- 7 -->
+      <!-- The end -->
       <section data-view="done" hidden>
         <h1 tabindex="-1" id="done-title">Setup finished</h1>
         <p class="lead" id="done-lead"></p>
@@ -279,9 +292,13 @@
             <input type="checkbox" id="todo-password">
             <label for="todo-password">On the <strong>Web UI</strong> tab, set your own password.</label>
           </div>
-          <div class="check-row">
+          <div class="check-row" id="todo-bypass-row">
             <input type="checkbox" id="todo-bypass">
-            <label for="todo-bypass">On the same tab, turn on <strong>Bypass authentication for clients on localhost</strong>. Or save your new sign-in from this app’s dashboard. The VPN needs one of these to keep your connection open.</label>
+            <label for="todo-bypass">On the <strong>Web UI</strong> tab, turn on <strong>Bypass authentication for clients on localhost</strong>. Or save your new sign-in from this app’s dashboard. The VPN needs one of these to pass on its port.</label>
+          </div>
+          <div class="check-row" id="todo-port-row">
+            <input type="checkbox" id="todo-port">
+            <label for="todo-port">On the <strong>Connection</strong> tab, set the port used for incoming connections to <strong id="todo-port-value">your port</strong>. Turn off <strong>Use UPnP / NAT-PMP port forwarding from my router</strong>.</label>
           </div>
           <div class="check-row">
             <input type="checkbox" id="todo-path">
@@ -292,6 +309,7 @@
             <label for="todo-incomplete">Turn on <strong>Keep incomplete torrents in</strong> and enter <code>/data/torrents/incomplete</code>.</label>
           </div>
         </div>
+        <p class="summary-line" id="todo-port-note"></p>
         <div id="done-message" role="status"></div>
         <div class="actions">
           <button type="button" class="button button-primary" id="done-open">Open qBittorrent</button>
@@ -313,6 +331,9 @@
             <button type="button" class="button" id="dash-stop" data-service-action="stop">Stop everything</button>
             <button type="button" class="button button-quiet" id="dash-refresh">Refresh</button>
           </div>
+          <div id="vpn-alert"></div>
+          <h2>Your VPN</h2>
+          <ul class="status-list" id="vpn-rows" aria-label="Your VPN"></ul>
           <h2>Your apps</h2>
           <ul class="status-list" id="service-rows" aria-label="Your apps"></ul>
           <details id="dashboard-checks-details">
@@ -323,8 +344,10 @@
         <h2>Look after your setup</h2>
         <ul class="tasks">
           <li><button type="button" class="button" data-go="change-services">Change your apps</button><span>Add or remove apps.</span></li>
-          <li><button type="button" class="button" data-go="vpn">Change VPN key or country</button><span>Use a new key, or connect somewhere else.</span></li>
-          <li><button type="button" class="button" data-go="login">Save qBittorrent sign-in</button><span>Lets the VPN pass its port number to your downloads.</span></li>
+          <li id="task-port" hidden><button type="button" class="button" data-go="port">Update forwarded port</button><span>Enter a new port from your VPN provider.</span></li>
+          <li><button type="button" class="button" data-go="vpn">Change VPN details</button><span>Use a new key or password, or connect somewhere else.</span></li>
+          <li><button type="button" class="button" data-go="change-provider">Change VPN provider</button><span>Your current settings are backed up first.</span></li>
+          <li><button type="button" class="button" data-go="login">Save qBittorrent sign-in</button><span id="task-login-text">Lets the VPN pass its port number to your downloads.</span></li>
           <li><button type="button" class="button" data-go="update">Update your apps</button><span>Your settings are backed up first.</span></li>
           <li><button type="button" class="button" id="dash-backup">Back up settings</button><span>Saves a copy to a folder you choose.</span></li>
           <li><button type="button" class="button" data-go="logs">View activity log</button><span>See problems in plain words first.</span></li>
@@ -348,32 +371,15 @@
       </section>
 
       <section data-view="vpn" hidden>
-        <h1 tabindex="-1">Change VPN key or country</h1>
-        <p class="lead">Downloads pause while the VPN reconnects.</p>
+        <h1 tabindex="-1">Change VPN details</h1>
+        <p class="lead" id="vpn-lead">Downloads pause while the VPN reconnects.</p>
+        <details>
+          <summary>How to get new details</summary>
+          <ol class="instructions" id="vpn-steps"></ol>
+        </details>
         <form id="vpn-form" novalidate>
           <div class="error-summary" id="vpn-errors" role="alert" tabindex="-1" hidden></div>
-          <div class="field">
-            <label for="new-key">New ProtonVPN private key</label>
-            <p class="hint" id="new-key-hint">Leave empty to keep the key you have. A new key needs NAT-PMP (Port Forwarding) turned on.</p>
-            <p class="field-error" id="new-key-error" hidden></p>
-            <div class="input-row">
-              <input type="password" id="new-key" name="new-key" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="new-key-hint new-key-error">
-              <button type="button" class="button" data-reveal="new-key" aria-pressed="false">Show<span class="visually-hidden"> new ProtonVPN private key</span></button>
-            </div>
-            <p><a class="button" href="https://account.proton.me/u/0/vpn/WireGuard" target="_blank" rel="noreferrer">Create a key on the ProtonVPN website<span class="visually-hidden"> (opens in your browser)</span></a></p>
-          </div>
-          <div class="field">
-            <label for="new-countries">Countries</label>
-            <p class="hint" id="new-countries-hint">Separate names with commas, for example: Netherlands, Sweden. Leave empty for any country.</p>
-            <p class="field-error" id="new-countries-error" hidden></p>
-            <input type="text" id="new-countries" name="new-countries" autocomplete="off" aria-describedby="new-countries-hint new-countries-error">
-          </div>
-          <div class="field">
-            <label for="new-cities">Cities</label>
-            <p class="hint" id="new-cities-hint">Leave empty for any city.</p>
-            <p class="field-error" id="new-cities-error" hidden></p>
-            <input type="text" id="new-cities" name="new-cities" autocomplete="off" aria-describedby="new-cities-hint new-cities-error">
-          </div>
+          <div id="vpn-fields"></div>
           <div class="actions">
             <button type="submit" class="button button-primary">Save and reconnect</button>
             <button type="button" class="button button-quiet" data-go="dashboard">Cancel</button>
@@ -381,10 +387,26 @@
         </form>
       </section>
 
+      <section data-view="port" hidden>
+        <h1 tabindex="-1">Update forwarded port</h1>
+        <p class="lead" id="port-lead">Downloads pause while the VPN reconnects.</p>
+        <ol class="instructions" id="port-steps"></ol>
+        <form id="port-form" novalidate>
+          <div class="error-summary" id="port-errors" role="alert" tabindex="-1" hidden></div>
+          <div id="port-fields"></div>
+          <p>Afterwards, enter the same number in qBittorrent. This app cannot do that for you.</p>
+          <div class="actions">
+            <button type="submit" class="button button-primary">Save port and reconnect</button>
+            <button type="button" class="button button-quiet" data-go="dashboard">Cancel</button>
+          </div>
+        </form>
+      </section>
+
       <section data-view="login" hidden>
         <h1 tabindex="-1">Save your qBittorrent sign-in</h1>
-        <p class="lead">Enter the username and password you set in qBittorrent. The VPN uses them to pass on its port number, which keeps your connection open.</p>
-        <p>You can skip this if you turned on <strong>Bypass authentication for clients on localhost</strong> in qBittorrent.</p>
+        <p class="lead">Enter the username and password you set in qBittorrent.</p>
+        <p id="login-purpose"></p>
+        <p id="login-skip">You can skip this if you turned on <strong>Bypass authentication for clients on localhost</strong> in qBittorrent.</p>
         <form id="login-form" novalidate>
           <div class="error-summary" id="login-errors" role="alert" tabindex="-1" hidden></div>
           <div class="field">
@@ -473,11 +495,12 @@
   </div>
 
   <footer class="site-footer">
-    <p>Provided as is, without support or guaranteed updates. Not affiliated with Proton or Docker.</p>
+    <p>Provided as is, without support or guaranteed updates. Not affiliated with any VPN provider or with Docker.</p>
   </footer>
   <div class="visually-hidden" id="announcer" aria-live="polite"></div>
 
   <script src="ui.js"></script>
+  <script src="vpn.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

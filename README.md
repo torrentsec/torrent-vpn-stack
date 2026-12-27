@@ -60,9 +60,9 @@ A modular Docker Compose stack:
 
 ## Quick start
 
-You need Docker with the Compose plugin, v2.24 or newer, and a **paid**
-ProtonVPN plan. Port forwarding isn't available on the free plan. To use a
-different VPN, read [VPN providers](#vpn-providers) before step 1.
+You need Docker with the Compose plugin, v2.24 or newer, and a **paid** VPN
+plan. The steps below use ProtonVPN, whose free plan has no port forwarding. For
+a different VPN, use [VPN providers](#vpn-providers) in place of step 1.
 
 ```sh
 git clone https://github.com/torrentsec/qbittorrent-protonvpn-docker.git
@@ -93,16 +93,20 @@ anything, so you can re-run it safely.
    - **Web UI:** set a permanent password. Then either enable **Bypass
      authentication for clients on localhost**, or put the username and
      password in `QBT_USERNAME` and `QBT_PASSWORD` in `.env`. The port-sync
-     mod needs one of the two.
+     mod needs one of the two. With AirVPN, Windscribe, Mullvad and IVPN the mod
+     is off, so you can skip this second part.
    - **Downloads:** set **Default Save Path** to `/data/torrents`. Enable
      **Keep incomplete torrents in** and set it to
      `/data/torrents/incomplete`.
+   - **Connection** (AirVPN and Windscribe only): set the port for incoming
+     connections to your `FORWARDED_PORT`, and turn off UPnP / NAT-PMP.
 
 ## Desktop app (guided setup)
 
 If you'd rather not use a terminal, [`gui/`](gui/README.md) has a desktop app that
-installs the stack step by step, then lets you start, stop, update and uninstall
-it. You still need Docker and a paid ProtonVPN plan. It is provided as-is like the
+installs the stack step by step with any of the [six VPN providers](#vpn-providers),
+then lets you start, stop, update and uninstall it. You still need Docker and a
+paid VPN plan. It is provided as-is like the
 rest of this repository, and you may have to build it yourself.
 
 ## VPN providers
@@ -112,11 +116,11 @@ money. Without a forwarded port, downloads work but seeding is slower, because
 other people can't connect to you. Prices and claims were checked in
 December 2026.
 
-| Provider | Incoming connections | Price | Privacy | Drawbacks |
+| Provider | Incoming connections (port forwarding) | Price | Privacy | Drawbacks |
 |----------|----------------------|-------|---------|-----------|
-| **ProtonVPN** (default) | Automatic | Paid plan needed | – | No port forwarding on the free plan; the key must be made with NAT-PMP on |
+| **ProtonVPN** (default) | Automatic: a port is set up for you | Paid plan needed | – | No port forwarding on the free plan; the key must be made with NAT-PMP on |
 | **AirVPN** | A port you reserve once and keep | About €2.75/month on the 3-year plan; three-day pass €2 | Open-source client, RAM-only servers | Italy (14 Eyes), no independent no-logs audit, small network, not sold to residents of Italy |
-| **Private Internet Access** | Automatic, outside the US only | About $2/month long-term; renews at about $57/year | No-logs claim audited by Deloitte | US company owned by Kape Technologies, email required |
+| **Private Internet Access** | Automatic: a port is set up for you, outside the US only | About $2/month long-term; renews at about $57/year | No-logs claim audited by Deloitte | US company owned by Kape Technologies, email required |
 | **Windscribe** | A port you replace every 7 days (Pro), or keep with a static IP ($24/year) | Build-A-Plan from $3/month; Pro $69/year | Open-source clients, RAM-only servers | Canada (5 Eyes), no dedicated no-logs audit, keeps a 30-day data counter and last-activity time |
 | **Mullvad** | **None** (removed in 2023) | €5/month | No email, cash or Monero, RAM-only servers, published audits | Slower seeding |
 | **IVPN** | **None** (removed in September 2023) | $6/month or $60/year | No email, cash or Monero, open-source apps, annual Cure53 audits, Gibraltar | Slower seeding |
@@ -267,6 +271,9 @@ docker logs gluetun 2>&1 | grep -i "port forwarded"     # ProtonVPN and Private 
 | Gluetun keeps restarting or stays unhealthy | Run `docker logs gluetun`. Usually the key or password is wrong, a setting is left over from another provider, or no port-forwarding server matches your filters. |
 | No forwarded port in Gluetun's logs | **ProtonVPN:** the WireGuard config was made without **NAT-PMP**. Generate a new one and update the key. **Private Internet Access:** choose a region outside the US. **Others:** this is normal. |
 | Seeding stopped on Windscribe | The port ran out. Get a new one, then update `FORWARDED_PORT` and qBittorrent. |
+| Seeding is slow on Mullvad or IVPN | Expected: neither offers port forwarding. |
+| Other people can't connect on AirVPN or Windscribe | `FORWARDED_PORT` and qBittorrent's port for incoming connections must match, and must differ from `QBT_WEBUI_PORT`. |
+| Gluetun fails after changing `VPN_PROVIDER` | Change all five provider settings together and clear the old sign-in, server filters and port. `scripts/setup.sh` lists mismatches. |
 | qBittorrent's port never updates | Check the port-sync messages in `docker logs qbittorrent`. A 401 from Gluetun means `GSP_GTN_API_KEY` doesn't match. A qBittorrent auth error means localhost bypass is off and `QBT_USERNAME`/`QBT_PASSWORD` aren't set. |
 | Sonarr or Radarr can't reach qBittorrent | Use host `gluetun`, not `qbittorrent`. |
 | Imports are copies, not hardlinks | `DATA_DIR` spans more than one filesystem, or an app has a different mount. Use the paths in [Wiring](#wiring-the-apps-together). |

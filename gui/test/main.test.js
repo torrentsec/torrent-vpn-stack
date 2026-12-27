@@ -7,6 +7,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { createBackend, dockerRows } = require('../src/main/backend');
 const { isAllowedExternal } = require('../src/main/links');
+const { translateError } = require('../src/core/errors');
+const { PROVIDERS, getProvider } = require('../src/core/providers');
+const {
+  describeVpn, incomingWords, portAdvice, portExpiry, providersForWindow, vpnProblems,
+} = require('../src/main/vpn');
 const { assessProtection } = require('../src/main/protection');
 const { createSettings } = require('../src/main/settings');
 const { VALIDATORS } = require('../src/main/validate');
@@ -17,6 +22,19 @@ const source = (name) => fs.readFileSync(path.join(__dirname, '../src/main', nam
 const PASSWORD = 'TempPass99';
 const READY = {
   installed: true, version: '29.0.0', composeVersion: '2.40.0', composeOk: true, running: true, error: null,
+};
+
+const vpnOf = (provider, fields = {}, more = {}) => ({ provider, fields, portType: null, noPortAccepted: false, ...more });
+const NOW = new Date(2027, 0, 1, 12);
+const wireguard = () => ({ wireguardPrivateKey: sampleKey(), wireguardAddresses: '10.64.0.2/32' });
+/** Complete details for each provider. */
+const DETAILS = {
+  protonvpn: () => vpnOf('protonvpn', { wireguardPrivateKey: sampleKey() }),
+  mullvad: () => vpnOf('mullvad', wireguard(), { noPortAccepted: true }),
+  ivpn: () => vpnOf('ivpn', wireguard(), { noPortAccepted: true }),
+  airvpn: () => vpnOf('airvpn', { ...wireguard(), wireguardPresharedKey: sampleKey(), forwardedPort: '51820' }),
+  pia: () => vpnOf('pia', { openvpnUser: 'p1234567', openvpnPassword: ' pia secret 1' }),
+  windscribe: () => vpnOf('windscribe', { ...wireguard(), forwardedPort: '40123', forwardedPortExpires: '2027-01-07' }, { portType: 'ephemeral' }),
 };
 
 /** Docker stand-in that records commands and tracks what is running. */
@@ -35,6 +53,7 @@ function fakeDocker({ fail = {}, hang = [] } = {}) {
       }
       if (fail[args[0]]) return { ok: false, code: 1, stdout: '', stderr: fail[args[0]] };
       const env = parseEnv(fs.readFileSync(path.join(dir, '.env'), 'utf8'));
+      const auto = env.VPN_PORT_FORWARDING === 'on';
       const all = ['gluetun', 'qbittorrent', ...env.COMPOSE_PROFILES.split(',').filter(Boolean)];
       const named = args.slice(1).filter((a) => !a.startsWith('-') && a !== 'json');
       let stdout = '';
@@ -42,7 +61,7 @@ function fakeDocker({ fail = {}, hang = [] } = {}) {
       if (args[0] === 'down') (named.length ? named : [...on]).forEach((id) => on.delete(id));
       if (args[0] === 'pull') all.forEach((id) => onLine?.(` ${id} Pulled `, 'stderr'));
       if (args[0] === 'ps') stdout = JSON.stringify([...on].map((Service) => ({ Service, State: 'running', Health: Service === 'gluetun' ? 'healthy' : '' })));
-      if (args[0] === 'logs' && args.includes('gluetun')) stdout = `[port forwarding] port forwarded is 51234\nWIREGUARD_PRIVATE_KEY=${env.WIREGUARD_PRIVATE_KEY}\nkey ${env.WIREGUARD_PRIVATE_KEY} seen\n`;
+      if (args[0] === 'logs' && args.includes('gluetun')) stdout = `${auto ? '[port forwarding] port forwarded is 51234' : ''}\nWIREGUARD_PRIVATE_KEY=${env.WIREGUARD_PRIVATE_KEY}\nkey ${env.WIREGUARD_PRIVATE_KEY} seen\n`;
       if (args[0] === 'logs' && args.includes('qbittorrent')) stdout = `A temporary password is provided for this session: ${PASSWORD}\n`;
       return { ok: true, code: 0, stdout, stderr: '' };
     },
@@ -71,7 +90,7 @@ function setUp(t, options = {}) {
   const key = sampleKey();
   const installDir = path.join(homedir, 'stack-setup');
   const choices = (more = {}) => ({
-    wireguardPrivateKey: key, serverCountries: 'Netherlands, Sweden', serverCities: '', services: ['sonarr', 'radarr'], installDir, dataDir: path.join(installDir, 'data'), qbtPort: 8080, allowNetwork: false, ...more,
+    vpn: vpnOf('protonvpn', { wireguardPrivateKey: key, serverCountries: 'Netherlands, Sweden' }), services: ['sonarr', 'radarr'], installDir, dataDir: path.join(installDir, 'data'), qbtPort: 8080, allowNetwork: false, ...more,
   });
   const env = () => parseEnv(fs.readFileSync(path.join(installDir, '.env'), 'utf8'));
   return { homedir, events, opened, docker, backend, key, installDir, choices, env, call: backend.call };
@@ -102,7 +121,10 @@ test('requests with the wrong shape are refused', async (t) => {
     ['nope'], ['constructor'], ['getState', {}], ['setDemo', { on: 'yes' }], ['install', null], ['install', []],
     ['install', { ...choices(), extra: 1 }], ['install', choices({ services: ['sonarr; rm -rf /'] })], ['install', choices({ services: 'sonarr' })],
     ['install', choices({ installDir: 'relative' })], ['install', choices({ qbtPort: '8080' })], ['install', choices({ qbtPort: 80 })], ['install', choices({ qbtPort: 8000 })],
-    ['install', choices({ serverCountries: 'A\nB=1' })], ['install', choices({ serverCities: '$(x)' })],
+    ['install', choices({ vpn: vpnOf('protonvpn', { serverCountries: 'A\nB=1' }) })], ['install', choices({ vpn: vpnOf('protonvpn', { serverCities: '$(x)' }) })],
+    ['install', choices({ vpn: null })], ['install', choices({ vpn: vpnOf('nordvpn') })], ['install', choices({ vpn: vpnOf('constructor') })], ['install', choices({ vpn: vpnOf(['pia']) })],
+    ['install', choices({ vpn: vpnOf('protonvpn', { openvpnPassword: 'x' }) })], ['install', choices({ vpn: vpnOf('pia', { VPN_TYPE: 'x' }) })],
+    ['changeProvider', { vpn: vpnOf('windscribe') }], ['changePort', { vpn: vpnOf('windscribe', {}, { portType: 'free' }) }], ['checkVpn', { vpn: vpnOf('pia'), mode: 'all', qbtPort: 8080 }],
     ['serviceAction', { action: 'exec', service: 'all' }], ['serviceAction', { action: 'stop', service: '--volumes' }],
     ['getLogs', { service: '../x' }], ['openApp', { service: 'gluetun' }], ['openApp', { service: 'http://x' }],
     ['uninstall', { keepData: false }], ['uninstall', { keepData: false, confirm: true }], ['copyText', { text: 5 }],
@@ -131,7 +153,7 @@ test('install writes settings, starts the apps and reports each stage', async (t
   assert.ok(!JSON.stringify(s.events).includes(s.key));
 
   const saved = JSON.parse(fs.readFileSync(path.join(s.homedir, 'app/settings.json'), 'utf8'));
-  assert.deepEqual(saved, { installDir: s.installDir, demo: false });
+  assert.deepEqual(saved, { installDir: s.installDir, demo: false, provider: 'protonvpn' });
   const state = ok(await s.call('getState'));
   assert.equal(state.install.installDir, s.installDir);
   assert.ok(!JSON.stringify(state).includes(s.key) && !JSON.stringify(state).includes(PASSWORD));
@@ -166,7 +188,11 @@ test('install can be cancelled while downloading or starting, and runs one at a 
     const s = setUp(t, { hang: [step] });
     assert.equal(ok(await s.call('cancelInstall')).cancelled, false);
     const pending = s.call('install', s.choices());
-    while (!s.docker.calls.length || s.docker.calls.at(-1)[0] !== step) await new Promise((r) => { setImmediate(r); });
+    const deadline = Date.now() + 5000;
+    while (!s.docker.calls.length || s.docker.calls.at(-1)[0] !== step) {
+      assert.ok(Date.now() < deadline, `never reached ${step}`);
+      await new Promise((r) => { setImmediate(r); });
+    }
     assert.equal((await s.call('update', { allowIncompleteBackup: false })).error.id, 'busy');
     assert.equal(ok(await s.call('cancelInstall')).cancelled, true);
     assert.equal((await pending).error.id, 'cancelled');
@@ -233,12 +259,12 @@ test('later changes keep the key and run in a safe order', async (t) => {
   assert.equal(s.env().COMPOSE_PROFILES, 'radarr,jellyfin');
 
   s.docker.calls.length = 0;
-  ok(await s.call('changeVpn', { wireguardPrivateKey: '', serverCountries: 'Iceland', serverCities: '' }));
+  ok(await s.call('changeVpn', { vpn: vpnOf('protonvpn', { wireguardPrivateKey: '', serverCountries: 'Iceland' }) }));
   assert.equal(s.docker.commands()[0], 'up -d --force-recreate gluetun qbittorrent');
   assert.equal(s.env().WIREGUARD_PRIVATE_KEY, s.key);
   assert.equal(s.env().SERVER_COUNTRIES, 'Iceland');
   assert.equal(s.env().COMPOSE_PROFILES, 'radarr,jellyfin');
-  assert.equal((await s.call('changeVpn', { wireguardPrivateKey: 'bad', serverCountries: '', serverCities: '' })).ok, false);
+  assert.equal((await s.call('changeVpn', { vpn: vpnOf('protonvpn', { wireguardPrivateKey: 'bad' }) })).ok, false);
 
   ok(await s.call('changeLogin', { username: 'admin', password: 'my password 1' }));
   assert.equal(s.env().QBT_PASSWORD, 'my password 1');
@@ -284,10 +310,11 @@ test('computer check blocks until Docker is ready', () => {
 test('demo mode touches neither Docker nor the disk', async (t) => {
   const s = setUp(t, { backend: { forcedDemo: true, settings: createSettings(null) } });
   const requests = [
-    ['getState'], ['checkComputer', { services: [], qbtPort: 8080, dataDir: s.homedir }], ['validateKey', { key: '' }],
-    ['install', s.choices({ wireguardPrivateKey: '' })], ['getDashboard'], ['serviceAction', { action: 'stop', service: 'sonarr' }], ['getDashboard'],
+    ['getState'], ['checkComputer', { services: [], qbtPort: 8080, dataDir: s.homedir }], ['checkVpn', { vpn: vpnOf('pia'), mode: 'new', qbtPort: 8080 }],
+    ['install', s.choices({ vpn: vpnOf('airvpn') })], ['getDashboard'], ['serviceAction', { action: 'stop', service: 'sonarr' }], ['getDashboard'],
     ['update', { allowIncompleteBackup: false }], ['changeServices', { services: ['jellyfin'] }],
-    ['changeVpn', { wireguardPrivateKey: '', serverCountries: '', serverCities: '' }], ['changeLogin', { username: 'a', password: 'b' }],
+    ['changeVpn', { vpn: vpnOf('airvpn') }], ['changePort', { vpn: vpnOf('airvpn', { forwardedPort: '40000' }) }],
+    ['changeProvider', { vpn: vpnOf('mullvad', {}, { noPortAccepted: true }) }], ['getDashboard'], ['changeLogin', { username: 'a', password: 'b' }],
     ['getTemporaryPassword'], ['getLogs', { service: 'gluetun' }], ['openApp', { service: 'jellyfin' }], ['openDocker'], ['backup'],
     ['cancelInstall'], ['uninstall', { keepData: false, confirm: 'uninstall-confirmed' }], ['setDemo', { on: false }], ['getState'],
   ];
@@ -306,7 +333,188 @@ test('settings survive damage and never hold anything else', (t) => {
   const file = path.join(tempDir(t), 'settings.json');
   fs.writeFileSync(file, '{broken');
   const settings = createSettings(file);
-  assert.deepEqual(settings.get(), { installDir: null, demo: false });
-  settings.update({ installDir: os.tmpdir(), key: 'secret' });
-  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { installDir: os.tmpdir(), demo: false });
+  assert.deepEqual(settings.get(), { installDir: null, demo: false, provider: null });
+  settings.update({ installDir: os.tmpdir(), key: 'secret', provider: 'nordvpn' });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { installDir: os.tmpdir(), demo: false, provider: null });
+});
+
+test('every provider can be installed, and only claims what was checked', async (t) => {
+  const expected = {
+    protonvpn: ['confirmed', /ProtonVPN opened a port/], pia: ['confirmed', /Private Internet Access opened a port/],
+    airvpn: ['confirmed', /has not been tested/], windscribe: ['confirmed', /has not been tested/],
+    mullvad: ['limited', /does not offer incoming connections/], ivpn: ['limited', /does not offer incoming connections/],
+  };
+  for (const { id, gluetunName, credentialFields, pfType } of PROVIDERS) {
+    const s = setUp(t, { backend: { clock: () => NOW } });
+    const vpn = DETAILS[id]();
+    const data = ok(await s.call('install', s.choices({ vpn })));
+    const [state, words] = expected[id];
+    assert.equal(data.protection[state], true, id);
+    assert.equal(data.protection.confirmed && data.protection.limited, false, id);
+    assert.match(data.protection.detail, words, id);
+    if (pfType !== 'auto') assert.doesNotMatch(data.protection.detail, /opened a port/, id);
+    assert.equal(s.env().VPN_PROVIDER, gluetunName);
+    for (const f of credentialFields) assert.equal(s.env()[f.envKey], vpn.fields[f.choice] ?? '', `${id} ${f.envKey}`);
+    const dashboard = ok(await s.call('getDashboard'));
+    assert.deepEqual([dashboard.vpn.id, dashboard.vpn.connected], [id, true]);
+    const shown = JSON.stringify([data, dashboard, ok(await s.call('getState')), s.events]) + fs.readFileSync(path.join(s.homedir, 'app/settings.json'), 'utf8');
+    for (const f of credentialFields.filter((x) => x.secret && vpn.fields[x.choice])) assert.ok(!shown.includes(vpn.fields[f.choice]), `${id} leaks ${f.choice}`);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(s.homedir, 'app/settings.json'), 'utf8')).provider, id);
+  }
+});
+
+test('providers without incoming connections need an acknowledgement', async (t) => {
+  for (const id of ['mullvad', 'ivpn']) {
+    const vpn = { ...DETAILS[id](), noPortAccepted: false };
+    assert.deepEqual(vpnProblems(vpn).map((p) => p.field), ['noPortAccepted']);
+    assert.deepEqual(vpnProblems({ ...vpn, noPortAccepted: true }), []);
+    const s = setUp(t);
+    assert.equal((await s.call('install', s.choices({ vpn }))).error.field, 'noPortAccepted');
+    assert.ok(!fs.existsSync(s.installDir));
+  }
+  const demo = setUp(t, { backend: { forcedDemo: true, settings: createSettings(null) } });
+  assert.equal((await demo.call('install', demo.choices({ vpn: vpnOf('mullvad') }))).error.field, 'noPortAccepted');
+});
+
+test('VPN details are checked per provider, in the words of each label', () => {
+  const problems = (vpn, options) => vpnProblems(vpn, { now: NOW, qbtPort: 8080, ...options });
+  for (const { id, credentialFields } of PROVIDERS) {
+    assert.deepEqual(problems(DETAILS[id]()), [], id);
+    const blank = problems(vpnOf(id, {}, { portType: 'later', noPortAccepted: true }));
+    assert.deepEqual(blank.map((p) => p.field), credentialFields.filter((f) => f.required).map((f) => f.choice), id);
+    for (const { field, message } of blank) assert.ok(message.startsWith(`${credentialFields.find((f) => f.choice === field).label}: `), message);
+    assert.deepEqual(problems(vpnOf(id, {}, { portType: 'later' }), { mode: 'edit' }), [], `${id}: blank keeps everything`);
+  }
+  const windscribe = (fields, portType) => problems(vpnOf('windscribe', { ...wireguard(), ...fields }, { portType })).map((p) => p.field);
+  assert.deepEqual(windscribe({}, 'later'), []);
+  assert.deepEqual(windscribe({}, 'ephemeral'), ['forwardedPort', 'forwardedPortExpires']);
+  assert.deepEqual(windscribe({ forwardedPort: '40000' }, 'static'), []);
+  assert.deepEqual(windscribe({ forwardedPort: '40000', forwardedPortExpires: '2026-12-31' }, 'ephemeral'), ['forwardedPortExpires']);
+  for (const port of ['8080', '8000', '80', 'x']) assert.deepEqual(windscribe({ forwardedPort: port }, 'static'), ['forwardedPort'], port);
+  assert.deepEqual(problems(vpnOf('airvpn', { wireguardPrivateKey: sampleKey() }), { mode: 'edit' }).map((p) => p.field), ['wireguardPresharedKey', 'wireguardAddresses']);
+  assert.deepEqual(problems({ ...DETAILS.pia(), fields: { ...DETAILS.pia().fields, serverRegions: '$(x)' } }).map((p) => p.field), ['serverRegions']);
+});
+
+test('switching provider backs up first and refusals change nothing', async (t) => {
+  const s = setUp(t, { backend: { clock: () => NOW } });
+  ok(await s.call('install', s.choices()));
+  const before = fs.readFileSync(path.join(s.installDir, '.env'), 'utf8');
+  const backups = path.join(s.installDir, 'backups');
+  const unchanged = () => {
+    assert.equal(fs.readFileSync(path.join(s.installDir, '.env'), 'utf8'), before);
+    assert.equal(fs.existsSync(backups), false);
+    assert.deepEqual(s.docker.calls, []);
+  };
+  s.docker.calls.length = 0;
+  const airvpn = DETAILS.airvpn();
+  assert.equal((await s.call('changeProvider', { vpn: { ...airvpn, fields: { ...airvpn.fields, forwardedPort: '8080' } } })).error.field, 'forwardedPort');
+  unchanged();
+  assert.equal((await s.call('changePort', { vpn: airvpn })).ok, false, 'not the provider in use');
+  unchanged();
+  const { checkDocker } = s.docker;
+  s.docker.checkDocker = async () => ({ ...READY, running: false, error: 'Cannot connect to the Docker daemon' });
+  assert.equal((await s.call('changeProvider', { vpn: airvpn })).error.id, 'docker-not-running');
+  unchanged();
+  s.docker.checkDocker = checkDocker;
+
+  const data = ok(await s.call('changeProvider', { vpn: airvpn }));
+  assert.equal(path.dirname(data.backupPath), backups);
+  assert.equal(fs.readFileSync(data.backupPath, 'utf8'), before);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(data.backupPath).mode & 0o777, 0o600);
+  assert.equal(s.docker.commands()[0], 'up -d --force-recreate gluetun qbittorrent');
+  assert.deepEqual([s.env().VPN_PROVIDER, s.env().SERVER_COUNTRIES, s.env().FORWARDED_PORT], ['airvpn', '', '51820']);
+  assert.equal(s.env().COMPOSE_PROFILES, 'sonarr,radarr');
+  assert.match(data.portAdvice.text, /51820/);
+
+  // A second switch in the same second must not replace the first copy.
+  s.docker.fail.up = 'dependency failed to start: container gluetun is unhealthy';
+  assert.equal((await s.call('changeProvider', { vpn: DETAILS.pia() })).ok, false);
+  assert.equal(fs.readdirSync(backups).length, 2);
+  assert.equal(s.env().WIREGUARD_PRIVATE_KEY, '');
+  assert.equal(ok(await s.call('getState')).install.settings.provider, 'pia');
+});
+
+test('a forwarded port can be replaced without touching the sign-in', async (t) => {
+  let now = NOW;
+  const s = setUp(t, { backend: { clock: () => now } });
+  const vpn = DETAILS.windscribe();
+  ok(await s.call('install', s.choices({ vpn })));
+  assert.equal(ok(await s.call('getDashboard')).vpn.alert, null);
+  now = new Date(2027, 0, 9);
+  const late = ok(await s.call('getDashboard'));
+  assert.equal(late.vpn.port.status, 'expired');
+  assert.equal(late.protection.confirmed, false);
+  assert.match(late.protection.headline, /port needs attention/);
+  const port = (fields, portType) => ({ vpn: vpnOf('windscribe', fields, { portType }) });
+  assert.equal((await s.call('changePort', port({ forwardedPort: '41000', forwardedPortExpires: '2027-01-08' }, 'ephemeral'))).ok, false);
+  ok(await s.call('changePort', port({ forwardedPort: '41000', forwardedPortExpires: '2027-01-15' }, 'ephemeral')));
+  assert.deepEqual([s.env().FORWARDED_PORT, s.env().FORWARDED_PORT_EXPIRES, s.env().WIREGUARD_PRIVATE_KEY], ['41000', '2027-01-15', vpn.fields.wireguardPrivateKey]);
+  assert.equal(ok(await s.call('getDashboard')).protection.confirmed, true);
+  ok(await s.call('changePort', port({ forwardedPort: '42000' }, 'static')));
+  assert.equal(s.env().FORWARDED_PORT_EXPIRES, '');
+});
+
+test('the days left on a port and its warning', () => {
+  const state = (date) => portExpiry(date, NOW);
+  assert.deepEqual(['2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03', '2027-01-04'].map((d) => [state(d).state, state(d).daysLeft]), [['expired', -1], ['soon', 0], ['soon', 1], ['soon', 2], ['ok', 3]]);
+  assert.match(state('2027-01-02').text, /^1 day left/);
+  assert.equal(state(''), null);
+  const view = (provider, settings) => describeVpn({ settings: { provider, qbtPort: 8080, ...settings }, now: NOW });
+  assert.match(view('windscribe', { forwardedPort: '40000', forwardedPortExpires: '2027-01-03' }).alert.title, /soon/);
+  assert.match(view('windscribe', { forwardedPort: '40000', forwardedPortExpires: '2026-12-30' }).alert.title, /run out/);
+  assert.equal(view('windscribe', { forwardedPort: '40000' }).port.status, 'entered');
+  assert.equal(view('airvpn', {}).port.status, 'limited');
+  assert.equal(view('mullvad', {}).canUpdatePort, false);
+  assert.equal(view(null, {}).name, 'Unknown VPN provider');
+  assert.equal(portAdvice(getProvider('airvpn'), '51820').task, true);
+  assert.equal(portAdvice(getProvider('pia'), '').task, false);
+  assert.match(portAdvice(getProvider('ivpn'), '').text, /no port to set/);
+  assert.match(incomingWords(vpnOf('windscribe', {}, { portType: 'later' })), /No port yet/);
+});
+
+test('settings kept from an earlier setup are recognised for each kind of sign-in', async (t) => {
+  for (const id of ['pia', 'mullvad']) {
+    const s = setUp(t);
+    ok(await s.call('install', s.choices({ vpn: DETAILS[id]() })));
+    ok(await s.call('uninstall', { keepData: true, confirm: 'uninstall-confirmed' }));
+    assert.equal(ok(await s.call('getState')).lastProvider, id);
+    ok(await s.call('install', s.choices({ vpn: DETAILS[id]() })));
+  }
+});
+
+test('errors and logs give advice for the provider in use', async (t) => {
+  const s = setUp(t);
+  ok(await s.call('install', s.choices({ vpn: DETAILS.pia() })));
+  s.docker.fail.up = 'port forwarding failed: timed out';
+  const { error } = await s.call('changeVpn', { vpn: vpnOf('pia') });
+  assert.match(error.whatHappened, /^Private Internet Access did not open a port/);
+  assert.equal(translateError('forwarded port expired').fixAction, 'update-forwarded-port');
+  const compose = s.docker.compose;
+  s.docker.compose = async (dir, args, options) => (args[0] === 'logs' ? { ok: true, code: 0, stdout: 'gluetun | AUTH_FAILED\nno forwarded port', stderr: '' } : compose(dir, args, options));
+  const { problems } = ok(await s.call('getLogs', { service: 'gluetun' }));
+  assert.deepEqual(problems.map((p) => p.id), ['vpn-credentials', 'no-forwarded-port']);
+  assert.match(problems[1].whatHappened, /Private Internet Access/);
+});
+
+test('every catalogue link opens, and the window gets providers best first', () => {
+  const { list } = providersForWindow();
+  assert.deepEqual(list.map((p) => p.torrentingFit), [1, 2, 3, 4, 5, 6]);
+  for (const step of list.flatMap((p) => p.setupSteps).filter((x) => x.url)) {
+    assert.ok(isAllowedExternal(step.url), step.url);
+    assert.ok(step.linkLabel, step.url);
+  }
+  for (const url of ['http://mullvad.net/', 'https://mullvad.net.evil.example/', 'https://evil.windscribe.com/']) assert.equal(isAllowedExternal(url), false, url);
+});
+
+test('the demo shows a provider other than ProtonVPN and follows the choice', async (t) => {
+  const s = setUp(t, { backend: { forcedDemo: true, settings: createSettings(null) } });
+  const first = ok(await s.call('getDashboard'));
+  assert.deepEqual([first.vpn.id, first.vpn.pfType, first.isDemo], ['airvpn', 'static', true]);
+  const checked = ok(await s.call('checkVpn', { vpn: vpnOf('airvpn'), mode: 'new', qbtPort: 8080 }));
+  assert.deepEqual(checked.problems, []);
+  assert.match(checked.incoming, /^Sample: /);
+  ok(await s.call('changeProvider', { vpn: vpnOf('windscribe', {}, { portType: 'ephemeral' }) }));
+  const next = ok(await s.call('getDashboard'));
+  assert.equal(next.vpn.id, 'windscribe');
+  assert.equal(next.protection.confirmed, false);
 });

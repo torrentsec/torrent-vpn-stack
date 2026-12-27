@@ -14,7 +14,7 @@ const { VALIDATORS } = require('./validate');
 
 const INDEX = path.join(__dirname, '../renderer/index.html');
 const INDEX_URL = pathToFileURL(INDEX).href;
-const SCREENSHOT_VIEWS = ['welcome', 'services', 'dashboard', 'done'];
+const SCREENSHOT_VIEWS = ['welcome', 'providers', 'services', 'dashboard', 'done'];
 
 const screenshotDir = app.commandLine.getSwitchValue('screenshot');
 const forcedDemo = Boolean(screenshotDir) || process.env.STACK_SETUP_DEMO === '1' || app.commandLine.hasSwitch('demo');

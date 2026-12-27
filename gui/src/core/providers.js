@@ -31,6 +31,12 @@ const regions = (hint) => place('SERVER_REGIONS', 'serverRegions', 'Regions', hi
 const NO_PORT_WARNING = (name) => `${name} does not offer port forwarding. Downloads work, but seeding will be slower and some people will not be able to connect to you.`;
 const LISTENING_PORT_STEP = 'In qBittorrent, open Tools → Options → Connection and enter the same port number as the listening port. Turn off "Use UPnP / NAT-PMP port forwarding from my router".';
 
+/*
+ * `caveatHeadline` is the drawback that must never be hidden. In `setupSteps`,
+ * `port` marks where to get a port and `after` marks work that has to wait
+ * until qBittorrent is running. `showServerFields` is for providers where the
+ * place decides whether incoming connections work.
+ */
 const PROVIDERS = Object.freeze([
   {
     id: 'protonvpn',
@@ -39,6 +45,7 @@ const PROVIDERS = Object.freeze([
     summary: 'Sets up incoming connections for you. Needs a paid plan.',
     priceNote: 'Paid plan needed. The free plan has no port forwarding.',
     privacyEvidence: ['Works with a WireGuard key, so your Proton password is never entered here.'],
+    caveatHeadline: 'The free plan is not enough: it has no port forwarding.',
     caveats: ['Port forwarding is not available on the free plan.', 'The key must be created with NAT-PMP (Port Forwarding) turned on.'],
     pfType: 'auto',
     pfPlainWords: 'Good for seeding — a port is set up for you',
@@ -47,7 +54,7 @@ const PROVIDERS = Object.freeze([
     credentialFields: [wireguardKey('The PrivateKey value in the config you create on the ProtonVPN website.')],
     serverFields: [COUNTRIES, CITIES],
     setupSteps: [
-      { text: 'Open the WireGuard page of your Proton account.', url: 'https://account.proton.me/u/0/vpn/WireGuard' },
+      { text: 'Open the WireGuard page of your Proton account.', url: 'https://account.proton.me/u/0/vpn/WireGuard', linkLabel: 'Open the ProtonVPN website' },
       { text: 'Turn on NAT-PMP (Port Forwarding), then create a config for any server.' },
       { text: 'Copy the PrivateKey value.' },
     ],
@@ -60,6 +67,7 @@ const PROVIDERS = Object.freeze([
     summary: 'Very little personal data needed, but no incoming connections.',
     priceNote: '€5 a month, always the same price.',
     privacyEvidence: ['An account number is all you need. No email address.', 'Accepts cash and Monero.', 'Servers run from memory only.', 'Publishes its independent audits.'],
+    caveatHeadline: 'No port forwarding, so seeding is slower.',
     caveats: ['No port forwarding since 2023, so seeding is slower.'],
     pfType: 'none',
     pfPlainWords: 'Seeding will be slower — no incoming connections',
@@ -68,7 +76,7 @@ const PROVIDERS = Object.freeze([
     credentialFields: [wireguardKey('The PrivateKey value in the WireGuard config you generate.'), addresses()],
     serverFields: [COUNTRIES, CITIES],
     setupSteps: [
-      { text: 'Sign in to your Mullvad account and open the WireGuard configuration page.', url: 'https://mullvad.net/en/account' },
+      { text: 'Sign in to your Mullvad account and open the WireGuard configuration page.', url: 'https://mullvad.net/en/account', linkLabel: 'Open the Mullvad website' },
       { text: 'Generate a key and download a config file for any server.' },
       { text: 'Copy the PrivateKey and Address values from the file.' },
     ],
@@ -81,6 +89,7 @@ const PROVIDERS = Object.freeze([
     summary: 'Audited every year and needs no email, but no incoming connections.',
     priceNote: '$6 a month or $60 a year.',
     privacyEvidence: ['An account ID is all you need. No email address.', 'Accepts cash and Monero.', 'Its apps are open source.', 'Audited every year by Cure53.', 'Based in Gibraltar.'],
+    caveatHeadline: 'No port forwarding, so seeding is slower.',
     caveats: ['No port forwarding since September 2023, so seeding is slower.'],
     pfType: 'none',
     pfPlainWords: 'Seeding will be slower — no incoming connections',
@@ -89,7 +98,7 @@ const PROVIDERS = Object.freeze([
     credentialFields: [wireguardKey('The PrivateKey value in the WireGuard config you generate.'), addresses()],
     serverFields: [COUNTRIES, CITIES],
     setupSteps: [
-      { text: 'Sign in to your IVPN account and open the WireGuard section.', url: 'https://www.ivpn.net/account' },
+      { text: 'Sign in to your IVPN account and open the WireGuard section.', url: 'https://www.ivpn.net/account', linkLabel: 'Open the IVPN website' },
       { text: 'Generate a key and download a config file for any server.' },
       { text: 'Copy the PrivateKey and Address values from the file.' },
     ],
@@ -102,6 +111,7 @@ const PROVIDERS = Object.freeze([
     summary: 'You reserve a port once and keep it.',
     priceNote: 'About €2.75 a month on the 3-year plan. A three-day pass is €2.',
     privacyEvidence: ['Its app is open source.', 'Servers run from memory only.'],
+    caveatHeadline: 'Based in Italy, and its no-logs claim has no independent audit.',
     caveats: ['Based in Italy, a member of the 14 Eyes intelligence group.', 'No independent audit of its no-logs claim.', 'A small network.', 'Not sold to residents of Italy.'],
     pfType: 'static',
     pfPlainWords: 'Best for seeding — you set up a port once and keep it',
@@ -115,10 +125,10 @@ const PROVIDERS = Object.freeze([
     ],
     serverFields: [COUNTRIES],
     setupSteps: [
-      { text: 'Sign in to AirVPN and use the Config Generator to make a WireGuard config.', url: 'https://airvpn.org/generator/' },
+      { text: 'Sign in to AirVPN and use the Config Generator to make a WireGuard config.', url: 'https://airvpn.org/generator/', linkLabel: 'Open the AirVPN Config Generator' },
       { text: 'Copy the PrivateKey, PresharedKey and Address values from the file.' },
-      { text: 'Reserve a port for both TCP and UDP, and note its number.', url: 'https://airvpn.org/ports/' },
-      { text: LISTENING_PORT_STEP },
+      { text: 'Reserve a port for both TCP and UDP, and note its number.', url: 'https://airvpn.org/ports/', linkLabel: 'Open the AirVPN ports page', port: true },
+      { text: LISTENING_PORT_STEP, after: true },
     ],
     warnings: ['Reserve a port on the AirVPN website first, then enter the same number here and in qBittorrent. It is not passed on for you.'],
   },
@@ -129,6 +139,7 @@ const PROVIDERS = Object.freeze([
     summary: 'Low starting price, and sets up incoming connections for you.',
     priceNote: 'About $2 a month on a long plan. Renews at about $57 a year.',
     privacyEvidence: ['Its no-logs claim has been audited by Deloitte.'],
+    caveatHeadline: 'A US company owned by Kape Technologies.',
     caveats: ['A US company.', 'Owned by Kape Technologies.', 'An email address is required.', 'No port forwarding on servers in the US.'],
     pfType: 'auto',
     pfPlainWords: 'Good for seeding — a port is set up for you outside the US',
@@ -138,9 +149,10 @@ const PROVIDERS = Object.freeze([
       field('OPENVPN_USER', 'openvpnUser', 'Username', 'Your PIA username. It usually starts with "p", and is not your email address.', 'text'),
       field('OPENVPN_PASSWORD', 'openvpnPassword', 'Password', 'Your PIA password.', 'password', { secret: true }),
     ],
+    showServerFields: true,
     serverFields: [regions('Optional, separated by commas, for example Netherlands. Choose regions outside the US.')],
     setupSteps: [
-      { text: 'Sign in to your PIA account to check your username and password.', url: 'https://www.privateinternetaccess.com' },
+      { text: 'Sign in to your PIA account to check your username and password.', url: 'https://www.privateinternetaccess.com', linkLabel: 'Open the Private Internet Access website' },
       { text: 'Enter them here. If you choose a region, pick one outside the US.' },
     ],
     warnings: ['Servers in the US do not offer port forwarding. Leave the region empty or choose one outside the US.'],
@@ -152,6 +164,7 @@ const PROVIDERS = Object.freeze([
     summary: 'Incoming connections work, but the port must be replaced every 7 days unless you pay for a static IP.',
     priceNote: 'Build-A-Plan from $3 a month. Pro is $69 a year. A static IP adds $24 a year.',
     privacyEvidence: ['Its apps are open source.', 'Servers run from memory only.'],
+    caveatHeadline: 'Based in Canada, and its no-logs claim has no dedicated audit.',
     caveats: ['Based in Canada, a member of the 5 Eyes intelligence group.', 'No audit dedicated to its no-logs claim.', 'Keeps a count of the data you used in the last 30 days and the time you were last active.'],
     pfType: 'ephemeral',
     pfPlainWords: 'Fine for seeding — but you must replace the port every 7 days',
@@ -162,14 +175,15 @@ const PROVIDERS = Object.freeze([
       presharedKey('The PresharedKey value in the same config file. Leave empty if there is none.', { required: false }),
       addresses(),
       field('FORWARDED_PORT', 'forwardedPort', 'Forwarded port', 'The port number Windscribe gave you. Without one, seeding is slower.', 'port', { required: false }),
-      field('FORWARDED_PORT_EXPIRES', 'forwardedPortExpires', 'Port runs out on', 'The last day the port works. Leave empty if you have a static IP.', 'date', { required: false }),
+      field('FORWARDED_PORT_EXPIRES', 'forwardedPortExpires', 'Port runs out on', 'The last day the port works. The dashboard warns you when it is close.', 'date', { required: false }),
     ],
+    showServerFields: true,
     serverFields: [regions('Optional, separated by commas. Use the region your port belongs to.')],
     setupSteps: [
-      { text: 'Sign in to Windscribe and use the config generator to make a WireGuard config.', url: 'https://windscribe.com/myaccount' },
+      { text: 'Sign in to Windscribe and use the config generator to make a WireGuard config.', url: 'https://windscribe.com/myaccount', linkLabel: 'Open the Windscribe website' },
       { text: 'Copy the PrivateKey, PresharedKey and Address values from the file.' },
-      { text: 'On the port forwarding page, request a port. Note its number and when it runs out.' },
-      { text: LISTENING_PORT_STEP },
+      { text: 'In your Windscribe account, open the port forwarding page and request a port. Note its number and when it runs out.', url: 'https://windscribe.com/myaccount', linkLabel: 'Open your Windscribe account', port: true },
+      { text: LISTENING_PORT_STEP, after: true },
     ],
     warnings: ['A Windscribe port stops working after 7 days. Request a new one, then enter it here and in qBittorrent. A port on a static IP does not run out.'],
   },

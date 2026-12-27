@@ -151,7 +151,7 @@ const RULES = [
     whatHappened: 'The port for incoming connections has run out, or none was entered.',
     why: 'You get this port on your VPN provider\'s website. Some ports, such as Windscribe\'s 7-day ones, stop working and must be replaced.',
     fixLabel: 'Enter a new port',
-    fixAction: 'open-vpn-settings',
+    fixAction: 'update-forwarded-port',
   },
   {
     id: 'region-no-port-forwarding',

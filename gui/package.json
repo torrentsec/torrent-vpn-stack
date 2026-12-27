@@ -3,7 +3,7 @@
   "productName": "Stack Setup",
   "version": "0.1.0",
   "private": true,
-  "description": "Desktop app that installs and looks after the qBittorrent + ProtonVPN stack.",
+  "description": "Desktop app that installs and looks after qBittorrent and media apps behind a VPN.",
   "author": "torrentsec",
   "license": "MIT",
   "main": "src/main/main.js",

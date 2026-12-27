@@ -334,6 +334,8 @@ async function verifyInstall({
   return result;
 }
 
+const timestamp = (now) => now.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+
 /**
  * Copy .env and the config folder into a new timestamped folder in destDir.
  * Links are skipped, not followed. `skipped` lists whatever was not copied, and
@@ -353,8 +355,7 @@ async function backupConfig({ installDir, destDir, now = new Date() }) {
     throw fail('UNSAFE_PATH', 'Choose a backup folder outside the settings folder.');
   }
 
-  const stamp = now.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
-  const base = path.join(dest, `stack-setup-backup-${stamp}`);
+  const base = path.join(dest, `stack-setup-backup-${timestamp(now)}`);
   let target = base;
   for (let n = 2; ; n += 1) {
     try {
@@ -390,6 +391,27 @@ async function backupConfig({ installDir, destDir, now = new Date() }) {
   if (configStat) await copy(configDir, path.join(target, 'config'));
   if (configStat?.isSymbolicLink()) complete = false; // none of the settings were copied
   return { path: target, fileCount, skipped, complete };
+}
+
+/**
+ * Copy .env alone into backups/ in the install folder, under a new name each
+ * time. Enough to go back to earlier VPN settings by hand.
+ */
+async function backupEnv({ installDir, now = new Date() }) {
+  const dir = await fsp.realpath(installDir);
+  const folder = path.join(dir, 'backups');
+  await fsp.mkdir(folder, { recursive: true, mode: 0o700 });
+  const text = await fsp.readFile(path.join(dir, '.env'));
+  const base = path.join(folder, `env-${timestamp(now)}`);
+  for (let n = 1; ; n += 1) {
+    const target = n === 1 ? base : `${base}-${n}`;
+    try {
+      await fsp.writeFile(target, text, { mode: 0o600, flag: 'wx' }); // holds secrets
+      return { path: target };
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+  }
 }
 
 /**
@@ -451,6 +473,7 @@ module.exports = {
   DATA_FOLDERS,
   TEMPLATE_FILES,
   backupConfig,
+  backupEnv,
   extractQbtTempPassword,
   findForwardedPort,
   planInstall,

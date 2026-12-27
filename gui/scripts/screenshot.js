@@ -1,7 +1,8 @@
 'use strict';
 
 /*
- * Save pictures of the demo screens: welcome, services, dashboard and done.
+ * Save pictures of the demo screens: welcome, providers, services, dashboard
+ * and done.
  *
  *   node scripts/screenshot.js [folder]        (default: gui/out/screenshots)
  *

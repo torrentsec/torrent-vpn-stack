@@ -1,7 +1,10 @@
 'use strict';
 
+const PROVIDER_HOSTS = Object.freeze([
+  'account.proton.me', 'airvpn.org', 'www.privateinternetaccess.com', 'windscribe.com', 'mullvad.net', 'ivpn.net', 'www.ivpn.net',
+]);
 // The only websites this app will ever hand to the browser.
-const ALLOWED_HOSTS = Object.freeze(['account.proton.me', 'docs.docker.com', 'www.docker.com']);
+const ALLOWED_HOSTS = Object.freeze([...PROVIDER_HOSTS, 'docs.docker.com', 'www.docker.com']);
 
 function isAllowedExternal(value) {
   let url;

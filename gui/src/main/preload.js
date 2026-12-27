@@ -5,8 +5,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const METHODS = [
-  'getState', 'setDemo', 'checkComputer', 'checkFolders', 'pickFolder', 'validateKey', 'install', 'cancelInstall',
-  'getDashboard', 'serviceAction', 'update', 'changeServices', 'changeVpn', 'changeLogin', 'getTemporaryPassword',
+  'getState', 'setDemo', 'checkComputer', 'checkFolders', 'pickFolder', 'checkVpn', 'install', 'cancelInstall',
+  'getDashboard', 'serviceAction', 'update', 'changeServices', 'changeVpn', 'changePort', 'changeProvider', 'changeLogin', 'getTemporaryPassword',
   'getLogs', 'openApp', 'openDocker', 'backup', 'uninstall', 'copyText',
 ];
 

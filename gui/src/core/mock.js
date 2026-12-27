@@ -96,11 +96,12 @@ function createMockBackend({ services = getPreset('tv-and-films'), delayMs = 0, 
       return demo({ steps, services: [...ALWAYS_ON, ...selected] });
     },
 
-    async verify() {
+    /** `env` replaces the sample port settings. */
+    async verify({ env = {} } = {}) {
       const check = (id, label, okDetail) => ({
         id, label: `Demo: ${label}`, ok: running, detail: running ? okDetail : 'Stopped in this demo.', isDemo: true,
       });
-      const incoming = portCheck({ provider, env: { FORWARDED_PORT: String(DEMO_PORT) }, evidencePort: DEMO_PORT });
+      const incoming = portCheck({ provider, env: { FORWARDED_PORT: String(DEMO_PORT), ...env }, evidencePort: DEMO_PORT });
       const summary = portVerdict({ provider, vpnOk: running, downloadsRunning: running, check: incoming });
       return demo({
         ...summary,
@@ -111,7 +112,7 @@ function createMockBackend({ services = getPreset('tv-and-films'), delayMs = 0, 
           check('services', 'Apps are running', 'Sample result.'),
           check('vpn', 'VPN is connected', 'Sample result. No VPN is in use.'),
           {
-            ...check(incoming.id, incoming.label, incoming.ok ? `Sample port ${DEMO_PORT}.` : `Sample result. ${incoming.detail}`),
+            ...check(incoming.id, incoming.label, incoming.ok && provider.pfType === 'auto' ? `Sample port ${DEMO_PORT}.` : `Sample result. ${incoming.detail}`),
             ok: running && incoming.ok,
             ...(incoming.expected && { expected: true }),
           },
@@ -122,4 +123,4 @@ function createMockBackend({ services = getPreset('tv-and-films'), delayMs = 0, 
   };
 }
 
-module.exports = { DEMO_BANNER, DEMO_OTHER_PROVIDER, createMockBackend };
+module.exports = { DEMO_BANNER, DEMO_PORT, DEMO_OTHER_PROVIDER, createMockBackend };

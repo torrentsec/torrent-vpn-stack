@@ -8,8 +8,9 @@ const { translateError } = require('../core/errors');
 const OWN = Object.freeze({
   INVALID_REQUEST: ['Check what you entered', 'Nothing was changed.', 'Go back', 'go-back'],
   INVALID_CHOICES: ['Check your choices', 'Nothing was changed.', 'Go back', 'go-back'],
-  INVALID_WIREGUARD_KEY: ['The ProtonVPN key is not right', 'Nothing can start without a working key.', 'Check VPN settings', 'open-vpn-settings'],
+  INVALID_WIREGUARD_KEY: ['The VPN key is not right', 'Nothing can start without a working key.', 'Check VPN settings', 'open-vpn-settings'],
   UNSAFE_PATH: ['Choose a different folder', 'Using it could put your other files at risk.', 'Choose another folder', 'choose-folder'],
+  UNKNOWN_PROVIDER: ['This VPN provider is not recognised', 'The settings name a provider this app cannot set up.', 'Choose a VPN provider', 'change-provider'],
   FOLDER_IN_USE: ['This folder is already used', 'Nothing in it was changed.', 'Choose another folder', 'choose-folder'],
   FOLDER_NOT_EMPTY: ['This folder has other files in it', 'Keeping this setup in its own folder protects your other files.', 'Choose another folder', 'choose-folder'],
   PORT_BUSY: ['Another program is using the same port', 'Only one program can use a port number at a time.', 'Choose another port', 'change-port'],
@@ -26,8 +27,11 @@ const problem = (code, message, extra) => Object.assign(new Error(message), { co
 
 const technicalText = (error) => [error?.message, error?.stderr].filter(Boolean).join('\n').slice(-4000);
 
-/** Explain any error in the shape the window shows, with secrets removed. */
-function describeProblem(error, secrets = []) {
+/**
+ * Explain any error in the shape the window shows, with secrets removed.
+ * `provider` is the id of the VPN provider in use, for advice that fits it.
+ */
+function describeProblem(error, secrets = [], { provider } = {}) {
   const known = Object.hasOwn(OWN, String(error?.code)) ? OWN[error.code] : null;
   if (known) {
     const [title, why, fixLabel, fixAction] = known;
@@ -42,7 +46,7 @@ function describeProblem(error, secrets = []) {
       technical: redactSecrets(error.stderr ?? '', secrets),
     };
   }
-  return { ...translateError(error), field: null, technical: redactSecrets(technicalText(error), secrets) };
+  return { ...translateError(error, { provider }), field: null, technical: redactSecrets(technicalText(error), secrets) };
 }
 
 module.exports = { describeProblem, problem, technicalText };

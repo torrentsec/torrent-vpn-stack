@@ -4,9 +4,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const { APP_NAME, PRESETS, SERVICES } = require('../src/core/config');
 const { DEMO_BANNER } = require('../src/core/mock');
 const { STAGES } = require('../src/main/stages');
+const { providersForWindow } = require('../src/main/vpn');
+const { fakeDocument } = require('./helpers');
 
 const RENDERER = path.join(__dirname, '../src/renderer');
 const read = (name) => fs.readFileSync(path.join(RENDERER, name), 'utf8');
@@ -27,7 +30,7 @@ test('every form control has a label with words in it', () => {
   for (const control of controls) assert.ok(labels.get(attribute(control, 'id')), `no label for ${control}`);
   // Controls made by script: each checkbox is created next to its label.
   const made = scripts.match(/h\('(?:input|select|textarea)'/g) ?? [];
-  assert.equal(made.length, 1);
+  assert.equal(made.length, 4); // apps, providers, VPN fields and kinds of port; the last three are drawn below
   assert.match(scripts, /h\('label', \{ class: 'card', for: `service-\$\{s\.id\}` \},\s*h\('input', \{ type: 'checkbox', id: `service-\$\{s\.id\}`/);
 });
 
@@ -58,7 +61,8 @@ test('each screen has one heading and at most one main button at a time', () => 
 test('the wizard has every step', () => {
   const headings = {
     check: 'Check this computer',
-    connect: 'Connect ProtonVPN',
+    providers: 'Choose your VPN',
+    connect: 'Connect your VPN',
     services: 'Choose what to install',
     location: 'Choose where files live',
     review: 'Review and install',
@@ -66,8 +70,8 @@ test('the wizard has every step', () => {
   };
   assert.ok(views.has('welcome'));
   for (const [name, heading] of Object.entries(headings)) assert.match(words(views.get(name)), new RegExp(`^${heading}`));
-  assert.match(html, /Step 1 of 6/);
-  assert.match(html, /<progress[^>]*max="6"/);
+  assert.match(html, /Step 1 of 7/);
+  assert.match(html, /<progress[^>]*max="7"/);
   for (const preset of Object.keys(PRESETS)) assert.match(html, new RegExp(`name="preset" value="${preset}"`));
 });
 
@@ -155,4 +159,68 @@ test('the page loads nothing from elsewhere and builds no HTML from text', () =>
   assert.doesNotMatch(css, /@import|url\(/);
   assert.doesNotMatch(scripts, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(/);
   assert.doesNotMatch(html, /\son[a-z]+="|\sstyle="/);
+});
+
+/** Run the real drawing code against a small stand-in for the page. */
+function loadVpn() {
+  const document = fakeDocument();
+  const context = vm.createContext({ document, Intl });
+  vm.runInContext(`${read('ui.js')}\n${read('vpn.js')}\nthis.VPN = VPN;`, context);
+  return { VPN: context.VPN, document };
+}
+const { list: PROVIDER_LIST, checked } = providersForWindow();
+
+test('provider cards show names, incoming connections and drawbacks from the catalogue', () => {
+  const { VPN } = loadVpn();
+  const drawback = { pia: /US company owned by Kape/, windscribe: /Canada/, airvpn: /Italy.*no independent audit/, mullvad: /seeding is slower/, ivpn: /seeding is slower/, protonvpn: /free plan/ };
+  for (const p of PROVIDER_LIST) {
+    const card = VPN.providerCard(p, { checked: false, checkedDate: checked });
+    const [label, details] = card.children;
+    for (const words of [p.displayName, p.pfPlainWords, p.priceNote, p.summary, p.caveatHeadline]) assert.ok(label.textContent.includes(words), `${p.id}: ${words}`);
+    assert.match(label.textContent, drawback[p.id]);
+    assert.equal(label.all('svg').length, 1, 'an icon beside the words');
+    assert.equal(details.tag, 'details');
+    for (const words of [...p.caveats, ...p.privacyEvidence, checked]) assert.ok(details.textContent.includes(words), `${p.id}: ${words}`);
+    const [radio] = label.all('input');
+    assert.deepEqual([radio.attributes.type, radio.attributes.name, 'checked' in radio.attributes], ['radio', 'provider', false]);
+    assert.equal(label.attributes.for, radio.attributes.id);
+  }
+});
+
+test('VPN fields have labels, linked hints and errors, and hide secrets', () => {
+  const { VPN } = loadVpn();
+  const banned = /gluetun|compose|\.env\b|containers?\b|wireguard|openvpn/i;
+  for (const p of PROVIDER_LIST) {
+    const sets = [VPN.newFields(p, { prefix: 'connect' }), VPN.editFields(p, { prefix: 'vpn', values: {} })];
+    if (p.needsEnteredPort) sets.push(VPN.portFields(p, { prefix: 'port', values: {}, canWait: false }));
+    for (const nodes of sets) {
+      const all = (tag) => nodes.flatMap((n) => (n.tag === tag ? [n] : n.all(tag)));
+      const ids = ['p', 'input'].flatMap(all).map((n) => n.attributes.id).filter(Boolean);
+      assert.equal(new Set(ids).size, ids.length);
+      for (const input of all('input')) {
+        const label = all('label').find((l) => l.attributes.for === input.attributes.id);
+        assert.ok(label?.textContent.trim(), input.attributes.id);
+        assert.doesNotMatch(label.textContent, banned);
+        for (const id of (input.attributes['aria-describedby'] ?? '').split(' ').filter(Boolean)) assert.ok(ids.includes(id), id);
+        const field = p.credentialFields.find((f) => f.choice === input.dataset.choice);
+        if (field) {
+          assert.equal(input.attributes.type === 'password', field.secret, `${p.id} ${field.choice}`);
+          assert.equal(all('button').some((b) => b.dataset.reveal === input.attributes.id), field.secret);
+        }
+      }
+    }
+    const asked = sets[0].flatMap((n) => n.all('input')).map((i) => i.dataset.choice).filter(Boolean);
+    assert.deepEqual([...asked].sort(), [...p.credentialFields, ...p.serverFields].map((f) => f.choice).sort(), p.id);
+    const links = VPN.steps(p).flatMap((n) => n.all('a'));
+    assert.ok(links.length >= 1);
+    for (const a of links) assert.doesNotMatch(a.textContent, banned);
+  }
+});
+
+test('no provider is chosen in advance and the no-port warning has a tick box', () => {
+  assert.doesNotMatch(html, /name="provider"/);
+  assert.match(read('app.js'), /vpn: newVpn\(state\.lastProvider\)/);
+  assert.match(words(views.get('connect')), /I understand seeding will be slower/);
+  assert.match(words(views.get('welcome')), /No free privacy-first VPN offers/);
+  assert.doesNotMatch(words(html), /ProtonVPN/);
 });
