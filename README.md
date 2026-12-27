@@ -58,6 +58,7 @@ A modular Docker Compose stack with a desktop app to install and look after it:
 - [Desktop app (guided setup)](#desktop-app-guided-setup)
 - [Quick start (terminal)](#quick-start-terminal)
 - [VPN providers](#vpn-providers)
+- [VPN or seedbox: which suits you?](#vpn-or-seedbox-which-suits-you)
 - [Seedbox mode](#seedbox-mode)
 - [Choosing services](#choosing-services)
 - [How it fits together](#how-it-fits-together)
@@ -168,6 +169,35 @@ To use one of the others:
 Private Internet Access uses OpenVPN here, because Gluetun doesn't support its
 WireGuard servers.
 
+## VPN or seedbox: which suits you?
+
+Both modes end in the same place: files in `data/torrents/`, imported into
+`data/media/`, played by Jellyfin or Plex. They differ in where the torrenting
+happens. In **VPN mode** qBittorrent runs on this computer, forced through a
+VPN. In **seedbox mode** qBittorrent runs on a rented server, and finished
+files are copied here over an encrypted SSH connection.
+
+| | VPN mode (default) | Seedbox mode |
+|---|--------------------|--------------|
+| Seeding | Depends on the provider. With port forwarding (ProtonVPN, AirVPN, Private Internet Access, Windscribe) other people can connect to you; without it (Mullvad, IVPN) seeding is slower. | Full seeding. The seedbox has a public address and open ports, so connectability is never the problem. |
+| Cost | A VPN plan, roughly €3–6 a month for one with port forwarding. | A seedbox, roughly €5–15 a month for a useful amount of storage. No VPN plan needed. |
+| Storage | Your own disks, as large as you like. | Capped by the plan, commonly 1–10 TB. You also need room at home for the library itself. |
+| Speed to your library | Files are already here when they finish. | Everything transfers twice: to the seedbox, then home. A film is watchable later, and the pull uses your home bandwidth. |
+| Privacy and trust | Your home IP address is hidden from the swarm by the VPN. You trust the VPN provider's no-logs claims; the good ones are audited. | Your home IP address never appears in the swarm at all. But the seedbox provider can see your torrent traffic and files, and no seedbox is a privacy tool. Jurisdiction varies by provider. |
+| Home connection | Seeding uses your upload, all day. Behind CGNAT (a shared address from your internet provider) incoming connections may not work even with a forwarded VPN port. | Seeding uses none of your upload. CGNAT at home does not matter. |
+| Machine off | Downloads and seeding stop when this computer is off or asleep. | The seedbox keeps downloading and seeding. Files are pulled next time this computer is on. |
+| Complexity | One plan, one key, everything local. | Two systems to set up: qBittorrent and folders on the seedbox, SSH key, API address, remote path mapping. More to go wrong, and shared seedboxes may restrict SSH or API access. |
+
+**Choose VPN mode if** you want everything on your own hardware, your computer
+is on most of the time, you have plenty of disk space, and you are happy paying
+for a VPN with port forwarding. It is the simpler setup and the default.
+
+**Choose seedbox mode if** seeding matters to you (for example, private
+trackers with ratio rules — check the tracker's seedbox rules first), your
+home upload is slow or capped, you are behind CGNAT, your computer is often
+off, or you do not want torrent traffic on your home connection at all. Accept
+the monthly cost, the storage cap and the wait while files copy home.
+
 ## Seedbox mode
 
 A seedbox is a rented server that runs qBittorrent for you. In this mode nothing
@@ -183,6 +213,29 @@ run, and you don't need a VPN plan.
 | It works when your internet provider shares one address between customers (CGNAT). | Everything is transferred twice: to the seedbox, then to you. |
 | Your home IP address never appears to other people in a torrent. | The seedbox provider can see your traffic and files. |
 | Seeding uses none of your home upload. | Shared seedboxes may restrict SSH or access to qBittorrent's API. Check before you pay. |
+
+### Seedbox providers
+
+Six well-regarded providers, ordered by how well they fit this stack: SSH
+sign-in with a key, qBittorrent, and a qBittorrent address Sonarr and Radarr
+can reach from home. Prices were checked in December 2026 and change; storage
+and traffic are for the cheapest useful plan unless stated.
+
+| Provider | Price from | Storage | Traffic | SSH and API | Drawbacks |
+|----------|-----------|---------|---------|-------------|-----------|
+| **Ultra.cc** | €6.50/month | 1 TB (€10.95 for 2 TB, €13.95 for 4 TB) | Downloads unmetered; upload 2 TB, then throttled. SFTP transfers home do not count toward the upload allowance. | SSH on every plan (no root). qBittorrent address documented: your host on port 443, URL base `/qbittorrent`, SSL on. Netherlands, Canada or Singapore. | Upload cap limits seeding on cheap plans. No root or Docker. |
+| **Seedhost.eu** | €5/month | 2 TB, about €2.25 per TB | Hard monthly cap (2 TB on the €5 plan), then outgoing speed drops to 30 Mbps. Assume the copy home counts toward the cap. | SSH except on the cheapest HD1 plan, which cannot be used here. qBittorrent address documented: your server on port 443, URL base `/your-user/qbittorrent`, SSL on. Amsterdam. | Traffic caps bite on cheap plans. No root on shared plans. Some tiers sell out. |
+| **Pulsed Media** | €6.99/month | 2 TB with RAID5 (€8.99 for the 10 Gbps version, €24.99 for 12 TB) | Monthly allowance, then 100 Mbps. | SSH and qBittorrent included. Confirm the exact qBittorrent address form with them before paying. Finland only, so EU law applies. | Confusing range of product lines. Finland only. |
+| **Whatbox** | €14/month | 3.9 TB | 10 TB upload, then 100 Mbps. Downloads unmetered. | Full SSH shell (no root), qBittorrent from their panel with a web address. Netherlands, US or Singapore. Canadian company with a strong support reputation. | No cheap entry plan. No RAID, so a disk failure loses the slot's files. |
+| **Feral Hosting** | £10/month | 1 TB (£20 for 2 TB, £60 for 8 TB) | Unlimited, the best here for long seeding. | SSH on every slot. qBittorrent and the *arr apps are installed by hand over SSH from their wiki, so expect the most setup work. UK company, servers in the Netherlands. | Expensive per TB. Unlimited traffic on a shared server means busy neighbours. Card or bitcoin only. |
+| **RapidSeedbox** | $19/month (Premium) | 1.2 TB | Unlimited within a fair-use policy. | Premium plans have root SSH and a dedicated IP address, so the qBittorrent address is straightforward. France or Netherlands; the company is in Hong Kong/Seychelles. | Premium is expensive per TB. **Their cheap Lean plans ($5–15) have no SSH shell, so this stack's key-based copying cannot be set up on them.** |
+
+Whichever you pick: these are shared servers unless stated, so neighbours
+affect disk and network speed. Seeding upload counts toward traffic caps
+everywhere. Private trackers have their own seedbox rules — some ban shared
+addresses or want the seedbox address registered — so check before paying.
+And the provider can see your torrent traffic and files; pick a jurisdiction
+you are comfortable with.
 
 ### Set it up
 
