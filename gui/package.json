@@ -25,6 +25,7 @@
   "build": {
     "appId": "io.github.torrentsec.stack-setup",
     "productName": "Stack Setup",
+    "artifactName": "Stack-Setup-${version}-${arch}.${ext}",
     "directories": {
       "output": "dist"
     },

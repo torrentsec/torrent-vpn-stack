@@ -39,10 +39,10 @@ normal connection.
 
 ### Get the app
 
-Look for an installer on the [Releases page](../../../releases). There may not be
-one: none had been published when this was written. If so,
-[build it yourself](#build-an-installer), or use the
-[main README](../README.md#quick-start) to set up the stack without the app.
+Download an installer from the [Releases page](../../../releases): a Windows
+`.exe`, a macOS `.dmg` (separate builds for Apple Silicon and Intel), or a Linux
+`.AppImage`. You can also [build it yourself](#build-an-installer), or use the
+[main README](../README.md#quick-start-terminal) to set up the stack without the app.
 
 Installers are **not signed or notarised**, so your system may warn you or refuse
 to open them. Only go past a warning if you trust where the file came from.
@@ -283,8 +283,13 @@ npm run dist:linux    # Linux: AppImage
 
 [`gui.yml`](../.github/workflows/gui.yml) runs when something in `gui/` changes, or
 when started by hand. It runs the tests on Node.js 22 and 24, then builds a Linux
-AppImage and attaches it to the run. It does not build for Windows or macOS, sign
-anything or publish releases.
+AppImage and attaches it to the run.
+
+[`release.yml`](../.github/workflows/release.yml) builds the Windows, macOS
+(Apple Silicon and Intel) and Linux installers. Pushing a version tag such as
+`v0.1.0` also publishes them as a GitHub Release, using
+[`.github/release-notes.md`](../.github/release-notes.md). Running it by hand
+only builds the installers, as a packaging check. Nothing is signed.
 
 The tests also compare the app with `compose.yaml`, `services/` and `.env.example`.
 Changing only those does not start this workflow, so run `npm test` yourself.

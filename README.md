@@ -79,13 +79,12 @@ nothing.
 You still need Docker (the app links to Docker's instructions but does not
 install it for you) and a **paid** VPN plan. Two honest limits:
 
-- **No installer has been published yet.** There is nothing on the
-  [Releases page](https://github.com/torrentsec/torrent-vpn-stack/releases),
-  so for now you [build the app yourself](gui/README.md#build-an-installer)
-  (Windows `.exe`, macOS `.dmg`, Linux `.AppImage`). Installers are not signed
-  or notarised, so your system may warn you before opening one; the
-  [app README](gui/README.md#get-the-app) explains each warning. CI builds a
-  Linux AppImage on every change to `gui/` and attaches it to the workflow run.
+- **Installers are unsigned.** Download one from the
+  [Releases page](https://github.com/torrentsec/torrent-vpn-stack/releases)
+  (Windows `.exe`, macOS `.dmg` for Apple Silicon and Intel, Linux
+  `.AppImage`), or [build the app yourself](gui/README.md#build-an-installer).
+  They are not signed or notarised, so your system may warn you before opening
+  one; the [app README](gui/README.md#get-the-app) explains each warning.
 - **The app has not been tested against a live stack.** Its tests use a
   simulated Docker, and connecting the *arr apps to each other is still manual.
   [Limitations](gui/README.md#limitations) lists the rest.
