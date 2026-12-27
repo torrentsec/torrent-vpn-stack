@@ -156,8 +156,11 @@ jobs:
 
       - name: Remote cleanup is off by default
         run: |
+          # Run in a copy without .env: Compose also reads the project .env
+          # for interpolation, which would leak the value set above.
           sed '/^SEEDBOX_REMOTE_CLEANUP_DAYS=/d' .env > no-cleanup.env
-          docker compose -f compose.seedbox.yaml --env-file no-cleanup.env config --format json |
+          mkdir clean && cp compose.seedbox.yaml no-cleanup.env clean/ && cp -r services scripts clean/
+          docker compose --project-directory clean -f clean/compose.seedbox.yaml --env-file clean/no-cleanup.env config --format json |
             jq -e '.services["seedbox-pull"].environment.SEEDBOX_REMOTE_CLEANUP_DAYS == ""'
 
       - name: Setup script reports a missing key and known_hosts
