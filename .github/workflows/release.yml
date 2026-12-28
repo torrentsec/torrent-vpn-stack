@@ -57,6 +57,23 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: ${{ matrix.command }}
 
+      # The v0.2.0 Windows installer shipped an app binary Windows refused
+      # to launch, and nothing in CI noticed. Install it and launch the
+      # app so a broken binary fails the build instead of the user.
+      - name: Smoke-test the Windows installer
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem gui/dist/*.exe | Select-Object -First 1
+          Start-Process $installer.FullName -ArgumentList '/S' -Wait
+          $app = "$env:LOCALAPPDATA\Programs\Stack Setup\Stack Setup.exe"
+          if (-not (Test-Path $app)) { throw "Installed app not found at $app" }
+          $proc = Start-Process $app -PassThru
+          Start-Sleep 10
+          if ($proc.HasExited) { throw "Stack Setup exited immediately with code $($proc.ExitCode)" }
+          Stop-Process -Id $proc.Id -Force
+          Write-Host "Stack Setup launched successfully"
+
       - uses: actions/upload-artifact@v4
         with:
           name: installer-${{ matrix.os }}
