@@ -3,7 +3,7 @@
 (() => {
   const {
     $, h, icon, statusRow, replace, notice, announce, setFieldError, showFormErrors, clearFormErrors, problemBox, setBusy, listNames, gigabytes,
-    LIVE_PAGES, navPage, downloadsSummary, appsSummary,
+    LIVE_PAGES, navPage, downloadsSummary, appsSummary, settled, protectionTitle, homeStatus, mediaApps, homeCards,
   } = UI;
   const { api } = window;
 
@@ -1082,9 +1082,6 @@
     $('done-message').replaceChildren();
   }
 
-  /** Every check that can pass with this provider has passed. */
-  const settled = (protection) => protection.confirmed || protection.limited;
-
   function forgetPassword() {
     $('done-password-value').textContent = '';
     $('done-password').hidden = true;
@@ -1153,30 +1150,27 @@
         }
       }
     }
-    if (byUser) announce(result.ok ? `Refreshed. ${headline(result.data).title}` : result.error.title);
+    if (byUser) announce(result.ok ? `Refreshed. ${spokenStatus(homeStatus(result.data))}` : result.error.title);
   }
 
-  /** What the top of the dashboard may say. Protection needs its own proof. */
-  function headline({ health, protection, isDemo }) {
-    const tones = { running: 'ok', starting: 'active', stopped: 'muted', 'downloads-stopped': 'muted', 'needs-attention': 'warn' };
-    if (isDemo || health.verdict !== 'running') {
-      return { icon: health.icon, tone: tones[health.verdict], title: health.headline, detail: isDemo ? `${health.detail} ${protection.detail}` : health.detail };
-    }
-    return {
-      icon: settled(protection) ? 'check-circle' : 'alert-triangle', tone: settled(protection) ? 'ok' : 'warn', title: protection.headline, detail: protection.detail,
-    };
-  }
+  const spokenStatus = ({ label, title }) => `${label}. ${title}`;
 
   function renderDashboard(data) {
-    const top = headline(data);
-    const title = h('h2', {}, top.title);
+    const top = homeStatus(data);
     const nextSteps = data.health.verdict === 'running' ? data.protection.nextSteps : [];
-    replace($('verdict'), [icon(top.icon, top.tone), h('div', {}, title, h('p', {}, top.detail), nextSteps.map((s) => h('p', {}, s)))]);
-    announce(top.title);
+    replace($('verdict'), [icon(top.icon, top.tone), h('div', {},
+      h('p', { class: `status-pill tone-${top.tone}`, id: 'home-status' }, top.label),
+      h('h2', {}, top.title), h('p', {}, top.detail), nextSteps.map((s) => h('p', {}, s)))]);
+    announce(spokenStatus(top));
 
+    const cards = homeCards(data);
+    $('home-downloads-subtitle').textContent = cards.downloads;
+    $('home-apps-subtitle').textContent = cards.apps;
+    $('home-connection-title').textContent = cards.connectionTitle;
+    $('home-connection-subtitle').textContent = cards.connection;
     $('home-connection-summary').textContent = data.mode === 'seedbox' ? renderDashboardSeedbox(data) : renderDashboardVpn(data);
     $('home-downloads-summary').textContent = downloadsSummary(data.downloads);
-    $('home-apps-summary').textContent = appsSummary(data.services);
+    $('home-apps-summary').textContent = appsSummary(mediaApps(data.services));
     $('vpn-section').hidden = data.mode === 'seedbox';
     $('seedbox-section').hidden = data.mode !== 'seedbox';
     $('task-seedbox').hidden = data.mode !== 'seedbox';
@@ -1191,6 +1185,8 @@
     $('dash-start').classList.toggle('button-primary', !canOpen);
     $('dash-restart').hidden = allStopped;
     $('dash-stop').hidden = allStopped;
+    // Stopped downloads do not "keep running", so do not say so.
+    $('home-reassurance').hidden = ['stopped', 'downloads-stopped'].includes(data.health.verdict);
 
     replace($('service-rows'), data.services.map((s) => {
       const isRunning = s.state !== 'stopped';
@@ -1283,7 +1279,7 @@
           else openDownloadDetails.delete(item.id);
         },
       },
-      h('summary', {}, 'Details'),
+      h('summary', {}, 'Show details — size, time left, where it saves'),
       h('dl', { class: 'review download-detail-list' },
         rows.map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, h('span', {}, value))))));
     };
@@ -1412,7 +1408,7 @@
   function finishOnDashboard(data, { message, advice }) {
     const parts = [`${state.demo ? 'Demo: ' : ''}${message}`];
     if (data.backupPath) parts.push(`Backup: ${data.backupPath}`);
-    if (data.protection && !data.protection.confirmed && !state.demo) parts.push(data.protection.headline);
+    if (data.protection && !data.protection.confirmed && !state.demo) parts.push(`${protectionTitle(data.protection)}.`);
     if (advice) parts.push(data.portAdvice.text);
     $('dashboard-message').replaceChildren(notice(state.demo || (data.protection && settled(data.protection)) ? 'ok' : 'warn', ...parts));
     show('dashboard');

@@ -43,7 +43,7 @@ function dockerRows(docker) {
   }
   const rows = [row('docker', 'Docker is installed', 'ok', docker.version ? `Version ${docker.version}.` : 'Found.')];
   rows.push(docker.running
-    ? row('docker-running', 'Docker is running', 'ok', 'Ready to use.')
+    ? row('docker-running', 'Docker is running', 'ok', 'It is on and working.')
     : broken('docker-running', 'Docker is running'));
   if (docker.composeOk) {
     rows.push(row('docker-version', 'Docker is up to date', 'ok', 'It has everything this setup needs.'));

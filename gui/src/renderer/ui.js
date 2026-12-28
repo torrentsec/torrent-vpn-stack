@@ -47,7 +47,7 @@ const UI = (() => {
   }
 
   const STATUS = {
-    ok: ['check-circle', 'ok', 'Ready'],
+    ok: ['check-circle', 'ok', 'Checked'],
     problem: ['x-circle', 'danger', 'Needs fixing'],
     note: ['alert-triangle', 'warn', 'Worth checking'],
     waiting: ['clock', 'muted', 'Waiting'],
@@ -186,10 +186,57 @@ const UI = (() => {
     return `${parts.join(', ')}.`;
   }
 
-  const appsSummary = (services) => `${services.filter((s) => s.state === 'running').length} of ${services.length} running.`;
+  const appsSummary = (services) => (services.length
+    ? `${services.filter((s) => s.state === 'running').length} of ${services.length} running.` : 'None added yet.');
+
+  /** Every check that can pass with this provider has passed. */
+  const settled = (protection) => Boolean(protection?.confirmed || protection?.limited);
+
+  /** The protection headline without "Running, but", which would argue with the label on Home. */
+  const protectionTitle = ({ headline }) => headline.replace(/^Running, but (.)/, (_, first) => first.toUpperCase());
+
+  /**
+   * The one status Home may show: a label, and a title and detail that agree
+   * with it. "On" needs running apps and proof of protection, not just one.
+   */
+  function homeStatus({ health, protection, mode, isDemo }) {
+    const tones = { starting: 'active', 'needs-attention': 'warn' };
+    if (isDemo) {
+      return { on: false, label: 'Sample only', icon: 'info', tone: 'muted', title: health.headline, detail: `${health.detail} ${protection.detail}` };
+    }
+    if (health.verdict !== 'running') {
+      return {
+        on: false, label: 'Not turned on yet', icon: health.icon, tone: tones[health.verdict] ?? 'muted',
+        title: health.verdict === 'starting' ? 'Your apps are starting' : health.headline, detail: health.detail,
+      };
+    }
+    if (!settled(protection)) {
+      return { on: false, label: 'Not turned on yet', icon: 'alert-triangle', tone: 'warn', title: protectionTitle(protection), detail: protection.detail };
+    }
+    return {
+      on: true, label: mode === 'seedbox' ? 'On — downloads on your seedbox' : 'On and protected', icon: 'check-circle', tone: 'ok',
+      title: protection.limited ? protection.headline : health.headline, detail: protection.detail,
+    };
+  }
+
+  /** The apps behind the "Media library" card: all but downloads and how they connect. */
+  const mediaApps = (services) => services.filter((s) => !['qbittorrent', 'gluetun', 'seedbox-pull'].includes(s.id));
+
+  /** Words for the Home cards that depend on what is installed. */
+  function homeCards({ services, mode, vpn, seedbox }) {
+    const apps = mediaApps(services).map((s) => s.appName ?? s.plainName);
+    const onSeedbox = mode === 'seedbox';
+    const account = seedbox?.host ? [seedbox.user, seedbox.host].filter(Boolean).join('@') : 'Encrypted copies home';
+    return {
+      downloads: onSeedbox ? 'qBittorrent on your seedbox' : 'qBittorrent',
+      apps: apps.join(', ') || 'No media apps added',
+      connectionTitle: onSeedbox ? 'Seedbox connection' : 'Privacy tunnel',
+      connection: onSeedbox ? account : (vpn?.id && vpn.name) || 'Encrypted routing',
+    };
+  }
 
   return {
-    LIVE_PAGES, navPage, downloadsSummary, appsSummary,
+    LIVE_PAGES, navPage, downloadsSummary, appsSummary, settled, protectionTitle, homeStatus, mediaApps, homeCards,
     $, h, icon, statusRow, replace, notice, announce, setFieldError, showFormErrors, clearFormErrors, problemBox, setBusy, listNames, gigabytes,
   };
 })();

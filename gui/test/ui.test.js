@@ -117,6 +117,128 @@ test('Home summaries count downloads and apps', () => {
   assert.equal(UI.appsSummary([{ state: 'running' }, { state: 'starting' }, { state: 'stopped' }]), '1 of 3 running.');
 });
 
+const { summariseHealth } = require('../src/core/health');
+const { assessProtection } = require('../src/main/protection');
+
+const HEALTH = {
+  running: summariseHealth([{ service: 'gluetun', state: 'running' }, { service: 'qbittorrent', state: 'running' }]),
+  starting: summariseHealth([{ service: 'gluetun', state: 'running' }, { service: 'qbittorrent', state: 'running', health: 'starting' }]),
+  stopped: summariseHealth([]),
+  'downloads-stopped': summariseHealth([{ service: 'gluetun', state: 'running' }]),
+  'needs-attention': summariseHealth([{ service: 'gluetun', state: 'running', health: 'unhealthy' }, { service: 'qbittorrent', state: 'running' }]),
+};
+const PAGE_OPENS = { id: 'qbittorrent-web', ok: true, detail: '' };
+const PROTECTED = assessProtection({ verdict: 'protected', checks: [PAGE_OPENS], provider: 'protonvpn' });
+const LIMITED = assessProtection({ verdict: 'running-no-port-forwarding', checks: [PAGE_OPENS], provider: 'mullvad' });
+
+test('Home says "Not turned on yet" until everything runs and protection is settled', () => {
+  const { UI } = loadVpn();
+  for (const [verdict, health] of Object.entries(HEALTH)) {
+    assert.equal(health.verdict, verdict);
+    if (verdict === 'running') continue;
+    const status = UI.homeStatus({ health, protection: PROTECTED, mode: 'vpn' });
+    assert.equal(status.label, 'Not turned on yet', verdict);
+    assert.equal(status.on, false);
+    assert.doesNotMatch(`${status.title} ${status.detail}`, /\bready\b|\bprotected\b|everything is running/i, verdict);
+  }
+  const unsettled = [
+    assessProtection({ verdict: 'unverified', checks: [{ id: 'vpn', ok: false, detail: '' }], provider: 'protonvpn' }),
+    assessProtection({ verdict: 'unverified', checks: [{ id: 'entered-port', ok: false, detail: 'No port was entered.' }], provider: 'airvpn' }),
+    assessProtection({ verdict: 'not-running', checks: [], provider: 'protonvpn' }),
+    assessProtection({ verdict: 'seedbox-unverified', checks: [] }),
+  ];
+  for (const protection of unsettled) {
+    const status = UI.homeStatus({ health: HEALTH.running, protection, mode: 'vpn' });
+    assert.equal(status.label, 'Not turned on yet', protection.headline);
+    assert.notEqual(status.tone, 'ok');
+    assert.doesNotMatch(status.title, /^Running/);
+    assert.match(status.title, /^[A-Z]/);
+  }
+});
+
+test('Home says it is on only with proof, and never claims a VPN for a seedbox', () => {
+  const { UI } = loadVpn();
+  for (const protection of [PROTECTED, LIMITED]) {
+    const status = UI.homeStatus({ health: HEALTH.running, protection, mode: 'vpn' });
+    assert.deepEqual([status.label, status.on, status.tone], ['On and protected', true, 'ok']);
+  }
+  assert.equal(UI.homeStatus({ health: HEALTH.running, protection: LIMITED, mode: 'vpn' }).title, LIMITED.headline);
+
+  const working = assessProtection({ verdict: 'seedbox-running', checks: [] });
+  const seedbox = UI.homeStatus({ health: HEALTH.running, protection: working, mode: 'seedbox' });
+  assert.equal(seedbox.label, 'On — downloads on your seedbox');
+  for (const health of Object.values(HEALTH)) {
+    const { label, title, detail } = UI.homeStatus({ health, protection: working, mode: 'seedbox' });
+    assert.doesNotMatch(`${label} ${title}`, /VPN|protect/i);
+    if (health.verdict === 'running') assert.doesNotMatch(detail, /VPN|protect/i);
+  }
+
+  const demo = UI.homeStatus({ health: HEALTH.running, protection: assessProtection({}, { demo: true }), mode: 'vpn', isDemo: true });
+  assert.deepEqual([demo.label, demo.on], ['Sample only', false]);
+  assert.match(demo.detail, /nothing was checked/);
+});
+
+test('Home draws its one status from homeStatus, and nothing is labelled Ready', () => {
+  const app = read('app.js');
+  assert.match(app, /const top = homeStatus\(data\)/);
+  assert.equal(scripts.match(/status-pill/g).length, 1);
+  assert.doesNotMatch(app, /function headline/);
+  const { UI } = loadVpn();
+  assert.match(UI.statusRow({ status: 'ok', label: 'Docker' }).textContent, /Checked$/);
+  assert.doesNotMatch(scripts + words(html), /\bReady\b/);
+});
+
+test('Home cards have plain headings, app names beneath and worded buttons', () => {
+  const home = views.get('dashboard');
+  const [, list] = /<ul class="home-cards"[^>]*>([\s\S]*?)<\/ul>/.exec(home);
+  const cards = [...list.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => m[1]);
+  assert.deepEqual(cards.map((c) => words(/<h2[^>]*>([\s\S]*?)<\/h2>/.exec(c)[1])), ['Downloads', 'Media library', 'Privacy tunnel']);
+  assert.deepEqual(cards.map((c) => words(/<button[^>]*>([\s\S]*?)<\/button>/.exec(c)[1])), ['View downloads', 'Manage apps', 'View connection']);
+  ['downloads', 'apps', 'connection'].forEach((name, i) => {
+    assert.ok(cards[i].includes(`id="home-${name}-subtitle"`), name);
+    assert.ok(read('app.js').includes(`$('home-${name}-subtitle').textContent`), name);
+  });
+  assert.doesNotMatch(list, /[›»→]/);
+  assert.match(css, /\.home-cards \.button\s*\{[^}]*width: 100%[^}]*border: 2px solid/);
+});
+
+test('Home card words follow what is installed', () => {
+  const { UI } = loadVpn();
+  const services = [
+    { id: 'gluetun', appName: 'Gluetun' }, { id: 'qbittorrent', appName: 'qBittorrent' }, { id: 'seedbox-pull', appName: 'seedbox-pull' },
+    { id: 'sonarr', appName: 'Sonarr' }, { id: 'plex', appName: 'Plex' },
+  ];
+  assert.deepEqual({ ...UI.homeCards({ services, mode: 'vpn', vpn: { id: 'airvpn', name: 'AirVPN' } }) }, {
+    downloads: 'qBittorrent', apps: 'Sonarr, Plex', connectionTitle: 'Privacy tunnel', connection: 'AirVPN',
+  });
+  assert.deepEqual({ ...UI.homeCards({ services, mode: 'seedbox', vpn: null, seedbox: { user: 'sam', host: 'box.example' } }) }, {
+    downloads: 'qBittorrent on your seedbox', apps: 'Sonarr, Plex', connectionTitle: 'Seedbox connection', connection: 'sam@box.example',
+  });
+  assert.equal(UI.homeCards({ services: [], mode: 'vpn', vpn: { id: null, name: 'Unknown VPN provider' } }).connection, 'Encrypted routing');
+  assert.equal(UI.homeCards({ services: [], mode: 'seedbox', seedbox: null }).connection, 'Encrypted copies home');
+  assert.equal(UI.homeCards({ services: [], mode: 'vpn' }).apps, 'No media apps added');
+  assert.equal(UI.appsSummary([]), 'None added yet.');
+});
+
+test('Home says the app can be closed, and downloads say what their details hold', () => {
+  assert.match(words(views.get('dashboard')), /You can close this app — your downloads and media apps keep running\./);
+  assert.ok(read('app.js').includes("h('summary', {}, 'Show details — size, time left, where it saves')"));
+});
+
+test('sidebar rows are equal, large and high contrast, and amber is never a text colour', () => {
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].includes('.app-nav button'));
+  const base = rules.find((m) => m[1].trim() === '.app-nav button')[2];
+  assert.match(base, /min-height: 52px/);
+  assert.match(base, /align-items: center/);
+  assert.match(base, /[\s;]color: var\(--text\)/);
+  assert.ok(Number(/font-size: ([\d.]+)rem/.exec(base)[1]) >= 1.0625);
+  assert.ok(base.indexOf('font: inherit') < base.indexOf('font-size'), 'the shorthand does not undo the size');
+  for (const [, selector, body] of rules) {
+    if (body !== base) assert.doesNotMatch(body, /height|font-size|padding|--muted/, `${selector.trim()} keeps the same row`);
+  }
+  assert.doesNotMatch(css, /(?:^|[\s;{])color:\s*var\(--accent\)/);
+});
+
 test('the wizard has every step', () => {
   const headings = {
     check: 'Check this computer',

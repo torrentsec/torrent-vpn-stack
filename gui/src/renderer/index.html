@@ -501,19 +501,23 @@
             <button type="button" class="button" id="dash-stop" data-service-action="stop">Stop everything</button>
             <button type="button" class="button button-quiet" id="dash-refresh">Refresh</button>
           </div>
+          <p class="reassurance" id="home-reassurance">You can close this app — your downloads and media apps keep running.</p>
           <ul class="home-cards" aria-label="Summary">
             <li>
               <h2>Downloads</h2>
+              <p class="card-subtitle" id="home-downloads-subtitle">qBittorrent</p>
               <p id="home-downloads-summary">Checking…</p>
               <button type="button" class="button" data-go="downloads">View downloads</button>
             </li>
             <li>
-              <h2>Apps</h2>
+              <h2>Media library</h2>
+              <p class="card-subtitle" id="home-apps-subtitle">Sonarr, Radarr, Jellyfin/Plex</p>
               <p id="home-apps-summary">Checking…</p>
               <button type="button" class="button" data-go="apps">Manage apps</button>
             </li>
             <li>
-              <h2>Connection</h2>
+              <h2 id="home-connection-title">Privacy tunnel</h2>
+              <p class="card-subtitle" id="home-connection-subtitle">Encrypted routing</p>
               <p id="home-connection-summary">Checking…</p>
               <button type="button" class="button" data-go="connection">View connection</button>
             </li>

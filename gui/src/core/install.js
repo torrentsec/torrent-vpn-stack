@@ -518,7 +518,7 @@ async function verifyInstall({
         id: 'qbittorrent-web',
         label: 'Downloads page opens',
         ok: reachable,
-        detail: reachable ? `Ready at ${url}` : `No answer from ${url} yet.`,
+        detail: reachable ? `Opens at ${url}` : `No answer from ${url} yet.`,
       },
     ];
     result = {
