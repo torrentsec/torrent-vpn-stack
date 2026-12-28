@@ -6,6 +6,10 @@ finished files copied home over an encrypted SSH connection. Six seedbox
 providers are compared in the app, best fit first. Jellyfin and Plex are both
 offered as the media player; pick either, both or neither.
 
+New in 0.2.1: the Windows app now launches. The 0.2.0 Windows
+installer shipped a broken app binary; CI now installs, launches and
+uninstalls the Windows build on every release so that cannot recur.
+
 New in 0.2.0: the app now connects everything for you — download folders and
 categories, download clients, library folders, shared search sources — and
 reports each step. SABnzbd (Usenet), Recyclarr (TRaSH quality profiles,
