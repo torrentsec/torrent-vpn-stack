@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.3 — 28 December 2026
+
+- **Connect my apps** has optional "Downloads username (if different)" and
+  "Downloads password (if different)" fields, for seedboxes such as Seedhost
+  where the HTTPS downloads sign-in is not the qBittorrent one. They are saved
+  only if you tick Remember. Left blank, the qBittorrent sign-in is used as
+  before, and a separate downloads password saved earlier is kept.
+
 ## v1.0.2 — 28 December 2026
 
 - Movie or TV downloads can be held on another drive with the optional

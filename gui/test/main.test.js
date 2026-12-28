@@ -144,12 +144,13 @@ test('connect my apps accepts the exact renderer payload with remember ticked', 
   // allowlist omitted it, so every Connect submit failed "Unexpected request".
   assert.deepEqual(
     VALIDATORS.wireApps({ seedboxQbtPassword: 'secret', rememberSeedboxQbtPassword: true }),
-    { seedboxQbtPassword: 'secret', rememberSeedboxQbtPassword: true },
+    { seedboxQbtPassword: 'secret', rememberSeedboxQbtPassword: true, seedboxHttpUsername: '', seedboxHttpPassword: '' },
   );
   assert.deepEqual(
-    VALIDATORS.wireApps({ seedboxQbtPassword: '', rememberSeedboxQbtPassword: false }),
-    { seedboxQbtPassword: '', rememberSeedboxQbtPassword: false },
+    VALIDATORS.wireApps({ seedboxQbtPassword: '', rememberSeedboxQbtPassword: false, seedboxHttpUsername: ' files ', seedboxHttpPassword: ' pw ' }),
+    { seedboxQbtPassword: '', rememberSeedboxQbtPassword: false, seedboxHttpUsername: 'files', seedboxHttpPassword: ' pw ' },
   );
+  assert.throws(() => VALIDATORS.wireApps({ seedboxHttpPassword: 'a\nB=1' }));
   assert.throws(() => VALIDATORS.wireApps({ seedboxQbtPassword: 'x', rememberSeedboxQbtPassword: 'yes' }));
 });
 
@@ -717,10 +718,8 @@ test('seedbox install, dashboard and changes stay in seedbox mode', async (t) =>
 });
 
 
-test('connect with remember ticked saves password and HTTPS settings, preserving local overrides', async (t) => {
-  // Regression v0.3.6: deriveHttpBase was used in backend.js but never
-  // imported, so Remember threw ReferenceError, swallowed as a single
-  // generic "Did not finish" row and nothing was saved to .env.
+/** A Seedhost-style seedbox install whose qBittorrent accepts any password. */
+async function seedhostInstall(t) {
   const fetchImpl = async (url) => {
     const reply = (text, headers = {}) => ({
       status: 200, text: async () => text,
@@ -743,6 +742,14 @@ test('connect with remember ticked saves password and HTTPS settings, preserving
     mode: 'seedbox', vpn: null, seedbox: details, services: ['sonarr'],
     installDir: s.installDir, dataDir: path.join(s.installDir, 'data'), qbtPort: 8080, allowNetwork: false,
   }));
+  return s;
+}
+
+test('connect with remember ticked saves password and HTTPS settings, preserving local overrides', async (t) => {
+  // Regression v0.3.6: deriveHttpBase was used in backend.js but never
+  // imported, so Remember threw ReferenceError, swallowed as a single
+  // generic "Did not finish" row and nothing was saved to .env.
+  const s = await seedhostInstall(t);
   // Daniel's local overrides, added by hand after install.
   const envFile = path.join(s.installDir, '.env');
   fs.appendFileSync(envFile, '');
@@ -763,6 +770,79 @@ test('connect with remember ticked saves password and HTTPS settings, preserving
   assert.equal(env.COMPOSE_FILE, 'compose.seedbox.yaml;compose.override.yaml', 'override preserved');
   assert.equal(env.DATA_DIR, 'E:/stack-data', 'override preserved');
   assert.ok(!JSON.stringify(data).includes('fake-password-123'), 'password not in report');
+});
+
+/** Run Connect my apps and check that no password reaches the window or the log. */
+async function connectSeedhost(s, request) {
+  const data = ok(await s.call('wireApps', { seedboxQbtPassword: '', rememberSeedboxQbtPassword: true, ...request }));
+  const shown = JSON.stringify([data, s.events, ok(await s.call('getDashboard'))]);
+  for (const secret of [request.seedboxQbtPassword, request.seedboxHttpPassword, s.env().SEEDBOX_HTTP_PASSWORD]) {
+    if (secret) assert.ok(!shown.includes(secret), 'password not shown or logged');
+  }
+  return data;
+}
+
+test('a separate downloads password is saved, and kept when left blank later', async (t) => {
+  const s = await seedhostInstall(t);
+  const http = () => ['BASE', 'USER', 'PASSWORD', 'STREAMS'].map((key) => s.env()[`SEEDBOX_HTTP_${key}`]);
+  const base = 'https://tree.seedhost.eu/desyser/downloads';
+
+  const saved = await connectSeedhost(s, { seedboxQbtPassword: 'qbt-pass-1', seedboxHttpPassword: 'files-pass-1' });
+  assert.equal(s.env().SEEDBOX_QBT_PASSWORD, 'qbt-pass-1');
+  assert.deepEqual(http(), [base, 'desyser', 'files-pass-1', '16']);
+  assert.equal(saved.seedbox.httpPasswordSeparate, true);
+
+  await connectSeedhost(s, { seedboxQbtPassword: 'qbt-pass-2' });
+  assert.equal(s.env().SEEDBOX_QBT_PASSWORD, 'qbt-pass-2');
+  assert.deepEqual(http(), [base, 'desyser', 'files-pass-1', '16'], 'blank keeps the separate password');
+
+  await connectSeedhost(s, { seedboxHttpUsername: 'files-user', seedboxHttpPassword: 'files-pass-2' });
+  assert.equal(s.env().SEEDBOX_QBT_PASSWORD, 'qbt-pass-2', 'the qBittorrent password can be left blank');
+  assert.deepEqual(http(), [base, 'files-user', 'files-pass-2', '16']);
+
+  await connectSeedhost(s, { seedboxHttpUsername: 'files-user-2' });
+  assert.deepEqual(http(), [base, 'files-user-2', 'files-pass-2', '16'], 'the username can change on its own');
+});
+
+test('a blank downloads password follows the qBittorrent one', async (t) => {
+  const s = await seedhostInstall(t);
+  for (const password of ['qbt-pass-1', 'qbt-pass-2']) {
+    const data = await connectSeedhost(s, { seedboxQbtPassword: password });
+    assert.deepEqual([s.env().SEEDBOX_HTTP_USER, s.env().SEEDBOX_HTTP_PASSWORD], ['desyser', password]);
+    assert.equal(data.seedbox.httpPasswordSeparate, false);
+  }
+  await connectSeedhost(s, { seedboxQbtPassword: 'qbt-pass-2', seedboxHttpUsername: 'files-user' });
+  assert.deepEqual([s.env().SEEDBOX_HTTP_USER, s.env().SEEDBOX_HTTP_PASSWORD], ['files-user', 'qbt-pass-2']);
+});
+
+test('without remember neither seedbox password is saved', async (t) => {
+  const s = await seedhostInstall(t);
+  const before = fs.readFileSync(path.join(s.installDir, '.env'), 'utf8');
+  await connectSeedhost(s, {
+    seedboxQbtPassword: 'qbt-pass-1', rememberSeedboxQbtPassword: false, seedboxHttpUsername: 'files-user', seedboxHttpPassword: 'files-pass-1',
+  });
+  assert.equal(fs.readFileSync(path.join(s.installDir, '.env'), 'utf8'), before);
+});
+
+test('a downloads password needs a username, and an https address to be used', async (t) => {
+  const s = await seedhostInstall(t);
+  const envFile = path.join(s.installDir, '.env');
+  const edit = (pattern, line) => fs.writeFileSync(envFile, fs.readFileSync(envFile, 'utf8').replace(pattern, line));
+  edit(/^SEEDBOX_QBT_URL=.*$/m, 'SEEDBOX_QBT_URL=http://tree.seedhost.eu/desyser/qbittorrent');
+  const data = await connectSeedhost(s, { seedboxHttpPassword: 'files-pass-1' });
+  assert.equal(s.env().SEEDBOX_HTTP_PASSWORD, 'files-pass-1');
+  assert.ok(data.wiring.some((r) => r.status === 'manual' && /could not be worked out/.test(r.detail)), JSON.stringify(data.wiring));
+
+  edit(/^SEEDBOX_QBT_USERNAME=.*$/m, 'SEEDBOX_QBT_USERNAME=');
+  edit(/^SEEDBOX_USER=.*$/m, 'SEEDBOX_USER=');
+  const before = fs.readFileSync(envFile, 'utf8');
+  const refused = await s.call('wireApps', { seedboxHttpPassword: 'files-pass-2', rememberSeedboxQbtPassword: true });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error.field, 'seedboxHttpUsername');
+  assert.match(refused.error.whatHappened, /Enter the downloads username/);
+  assert.equal(fs.readFileSync(envFile, 'utf8'), before, 'nothing saved');
+  await connectSeedhost(s, { seedboxHttpUsername: 'files-user', seedboxHttpPassword: 'files-pass-2' });
+  assert.equal(s.env().SEEDBOX_HTTP_USER, 'files-user');
 });
 
 test('demo seedbox mode is labelled sample data and never claims protection', async (t) => {

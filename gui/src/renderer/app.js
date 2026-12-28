@@ -1008,18 +1008,47 @@
     $('wiring-seedbox-password').hidden = (dashboard?.mode ?? state.install?.mode) !== 'seedbox';
     const qbtUser = dashboard?.settings?.seedbox?.qbtUsername || state.install?.settings?.seedbox?.qbtUsername;
     if (qbtUser) $('wiring-qbt-username').textContent = qbtUser;
+    setFieldError($('wiring-http-username'));
+    showSavedDownloadsSignIn(settings.seedbox);
     $('wiring-message').replaceChildren();
+  }
+
+  /** Say that a separate downloads password is saved, without showing it. */
+  function showSavedDownloadsSignIn({ httpUser, httpPasswordSeparate, qbtUsername, user } = {}) {
+    $('wiring-http-username').value = httpUser && httpUser !== (qbtUsername || user) ? httpUser : '';
+    $('wiring-http-password').value = '';
+    $('wiring-http-password').placeholder = httpPasswordSeparate ? 'Saved. Leave blank to keep it' : '';
   }
 
   async function startWiring() {
     const button = $('start-wiring');
     setBusy(button, true, 'Connecting…');
-    const result = await ask('wireApps', { seedboxQbtPassword: $('wiring-qbt-password').value, rememberSeedboxQbtPassword: $('wiring-qbt-remember').checked });
-    $('wiring-qbt-password').value = '';
+    setFieldError($('wiring-http-username'));
+    const result = await ask('wireApps', {
+      seedboxQbtPassword: $('wiring-qbt-password').value,
+      rememberSeedboxQbtPassword: $('wiring-qbt-remember').checked,
+      seedboxHttpUsername: $('wiring-http-username').value,
+      seedboxHttpPassword: $('wiring-http-password').value,
+    });
     setBusy(button, false);
+    if (!result.ok && result.error.field === 'seedboxHttpUsername') {
+      // Keep what was typed: only the username needs putting right.
+      $('wiring-message').replaceChildren();
+      setFieldError($('wiring-http-username'), result.error.whatHappened);
+      $('wiring-http-username').focus();
+      return;
+    }
+    $('wiring-qbt-password').value = '';
+    $('wiring-http-password').value = '';
     if (!result.ok) {
       $('wiring-message').replaceChildren(problemBox(result.error, { fixLabel: 'Try again', onFix: startWiring, primary: false }));
       return;
+    }
+    const { seedbox } = result.data;
+    if (seedbox) {
+      if (dashboard) dashboard = { ...dashboard, settings: { ...dashboard.settings, seedbox } };
+      if (state.install) state = { ...state, install: { ...state.install, settings: { ...state.install.settings, seedbox } } };
+      showSavedDownloadsSignIn(seedbox);
     }
     $('wiring-rows').replaceChildren(...wiringRows(result.data.wiring));
     $('wiring-message').replaceChildren(notice('ok', `${state.demo ? 'Demo: ' : ''}Connecting finished. Anything marked “Your turn” needs you; the rest is done.`));

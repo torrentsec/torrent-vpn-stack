@@ -13,7 +13,7 @@ const {
   DEFAULT_PROVIDER, portCheck, portVerdict, providerFromEnv, validateProviderChoices, validateProviderEnv, warningsForChoices,
 } = require('./providers');
 const { parseComposePs } = require('./docker');
-const { cleanupLimits, parsePullStatus, validateSeedbox } = require('./seedbox');
+const { cleanupLimits, hasSeparateHttpPassword, parsePullStatus, validateSeedbox } = require('./seedbox');
 
 // Same layout as scripts/setup.sh.
 const CONFIG_FOLDERS = Object.freeze(['qbittorrent', 'prowlarr', 'sonarr', 'radarr', 'lidarr', 'bazarr', 'jellyfin', 'plex', 'seerr', 'sabnzbd', 'recyclarr', 'seedbox-pull']);
@@ -346,6 +346,7 @@ async function readInstall(installDir) {
         qbtUsername: env.SEEDBOX_QBT_USERNAME || '',
         qbtPasswordRemembered: Boolean(env.SEEDBOX_QBT_PASSWORD),
         httpBase: env.SEEDBOX_HTTP_BASE || '', httpUser: env.SEEDBOX_HTTP_USER || '',
+        httpPasswordSeparate: hasSeparateHttpPassword(env),
         httpStreams: Math.min(16, Number(env.SEEDBOX_HTTP_STREAMS) || 16),
         pullParallel: Math.min(4, Math.max(1, Number(env.SEEDBOX_PULL_PARALLEL) || 2)),
         cleanupRatio: cleanup.ratio, cleanupSeedDays: cleanup.seedDays,

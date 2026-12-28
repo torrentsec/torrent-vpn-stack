@@ -12,7 +12,7 @@ const { translateError, translateLogLines } = require('../core/errors');
 const { summariseHealth } = require('../core/health');
 const install = require('../core/install');
 const { getProvider } = require('../core/providers');
-const { SEEDBOX_PROVIDERS, deriveHttpBase, generateSeedboxKey, parseQbtUrl, validateSeedbox } = require('../core/seedbox');
+const { SEEDBOX_PROVIDERS, generateSeedboxKey, parseQbtUrl, rememberedSignIn, validateSeedbox } = require('../core/seedbox');
 const { wireApps } = require('../core/wiring');
 const { fetchDownloads } = require('../core/downloads');
 const { createDemoHandlers } = require('./demo');
@@ -316,26 +316,22 @@ function createBackend({
    * Connect the apps to each other. Never fails the operation around it:
    * each app reports separately, and the dashboard can run it again.
    */
-  async function runWiring(found, { seedboxQbtPassword = '', rememberSeedboxQbtPassword = false } = {}) {
+  async function runWiring(found, {
+    seedboxQbtPassword = '', rememberSeedboxQbtPassword = false, seedboxHttpUsername = '', seedboxHttpPassword = '',
+  } = {}) {
     try {
-      const env = parseEnv(await fs.promises.readFile(path.join(found.installDir, '.env'), 'utf8').catch(() => ''));
-      if (seedboxQbtPassword) {
-        env.SEEDBOX_QBT_PASSWORD = seedboxQbtPassword;
-        remember(seedboxQbtPassword);
-        if (rememberSeedboxQbtPassword) {
-          const envFile = path.join(found.installDir, '.env');
-          const existing = await fs.promises.readFile(envFile, 'utf8').catch(() => '');
-          // Remembering the password also enables segmented HTTPS copies:
-          // derive https://host/<user>/downloads from the qBittorrent
-          // address. SFTP remains the fallback if that layout is wrong.
-          const httpBase = deriveHttpBase(env.SEEDBOX_QBT_URL, env.SEEDBOX_QBT_USERNAME || env.SEEDBOX_USER);
-          const remembered = { SEEDBOX_QBT_PASSWORD: seedboxQbtPassword };
-          if (httpBase) {
-            remembered.SEEDBOX_HTTP_BASE = httpBase;
-            remembered.SEEDBOX_HTTP_USER = env.SEEDBOX_QBT_USERNAME || env.SEEDBOX_USER;
-            remembered.SEEDBOX_HTTP_PASSWORD = seedboxQbtPassword;
-            if (!env.SEEDBOX_HTTP_STREAMS) remembered.SEEDBOX_HTTP_STREAMS = '16';
-          }
+      remember(seedboxQbtPassword, seedboxHttpPassword);
+      const envFile = path.join(found.installDir, '.env');
+      const existing = await fs.promises.readFile(envFile, 'utf8').catch(() => '');
+      const env = parseEnv(existing);
+      const notes = [];
+      if (rememberSeedboxQbtPassword) {
+        // Remembering also enables segmented HTTPS copies. The downloads
+        // sign-in is only for those, so without Remember it is not used.
+        const remembered = rememberedSignIn(env, {
+          qbtPassword: seedboxQbtPassword, httpUsername: seedboxHttpUsername, httpPassword: seedboxHttpPassword,
+        });
+        if (Object.keys(remembered).length) {
           try {
             await fs.promises.writeFile(envFile, serializeEnv(remembered, existing), { mode: 0o600 });
           } catch (error) {
@@ -346,7 +342,14 @@ function createBackend({
                 + 'Check the install folder is writable, then run Connect my apps again.' }];
           }
         }
+        if (seedboxHttpPassword && !remembered.SEEDBOX_HTTP_BASE && !env.SEEDBOX_HTTP_BASE) {
+          notes.push({ app: 'qbittorrent', action: 'Faster HTTPS copies', status: 'manual',
+            detail: 'Your downloads sign-in is saved, but the downloads address could not be worked out. '
+              + 'Enter an https qBittorrent address on the Connection page, then run Connect my apps again. Copies use SFTP until then.' });
+        }
+        Object.assign(env, remembered);
       }
+      if (seedboxQbtPassword) env.SEEDBOX_QBT_PASSWORD = seedboxQbtPassword;
       if (found.mode !== 'seedbox' && !env.QBT_PASSWORD) {
         // First run: the temporary password from the logs signs in once, so
         // folders and categories can be set before a permanent one exists.
@@ -356,7 +359,7 @@ function createBackend({
           env.QBT_PASSWORD = temporary;
         }
       }
-      return await wireApps({
+      const rows = await wireApps({
         mode: found.mode,
         services: found.services,
         configDir: found.settings.configDir,
@@ -364,6 +367,7 @@ function createBackend({
         qbtPort: found.settings.qbtPort,
         fetchImpl,
       });
+      return [...notes, ...rows];
     } catch (error) {
       // Surface the cause plainly (secrets redacted) instead of a generic
       // row that sends people in circles; the log keeps the same text.
@@ -755,13 +759,19 @@ function createBackend({
     },
 
     /** Connect the apps to each other again. Safe to re-run. */
-    async wireApps({ seedboxQbtPassword, rememberSeedboxQbtPassword }) {
+    async wireApps(request) {
       const found = await requireInstall();
+      const { user, qbtUsername } = found.settings.seedbox;
+      if (request.seedboxHttpPassword && !(request.seedboxHttpUsername || qbtUsername || user)) {
+        throw problem('INVALID_CHOICES', 'Enter the downloads username that goes with the downloads password.', { field: 'seedboxHttpUsername' });
+      }
       return exclusive('wireApps', async (report) => {
         report('connect', 'active');
-        const wiring = await runWiring(found, { seedboxQbtPassword, rememberSeedboxQbtPassword });
+        const wiring = await runWiring(found, request);
         report('connect', 'done');
-        return { wiring };
+        // What is saved now, so the page can say so. Never the passwords.
+        const updated = await install.readInstall(found.installDir);
+        return { wiring, seedbox: updated?.settings.seedbox ?? null };
       });
     },
 

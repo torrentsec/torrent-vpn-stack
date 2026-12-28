@@ -169,6 +169,37 @@ function deriveHttpBase(qbtUrl, username) {
   }
 }
 
+/** True when the saved downloads password is not just the qBittorrent one. */
+const hasSeparateHttpPassword = (env) => Boolean(env.SEEDBOX_HTTP_PASSWORD
+  && env.SEEDBOX_HTTP_PASSWORD !== env.SEEDBOX_QBT_PASSWORD);
+
+/**
+ * The .env values to save when Remember is ticked in Connect my apps. `env`
+ * is what is saved now. Blank downloads details mean the same sign-in as
+ * qBittorrent, except that a separate password saved earlier is kept.
+ */
+function rememberedSignIn(env, { qbtPassword = '', httpUsername = '', httpPassword = '' } = {}) {
+  const qbtUser = env.SEEDBOX_QBT_USERNAME || env.SEEDBOX_USER || '';
+  const httpUser = httpUsername || qbtUser;
+  const values = {};
+  if (qbtPassword) values.SEEDBOX_QBT_PASSWORD = qbtPassword;
+  if (!qbtPassword && !httpPassword) {
+    // No new password: only the name that goes with a saved one can change.
+    if (env.SEEDBOX_HTTP_PASSWORD && httpUser) values.SEEDBOX_HTTP_USER = httpUser;
+    return values;
+  }
+  // Derive https://host/<user>/downloads from the qBittorrent address. SFTP
+  // remains the fallback if that layout is wrong.
+  const httpBase = deriveHttpBase(env.SEEDBOX_QBT_URL, qbtUser);
+  if (!httpBase && !httpPassword) return values;
+  if (httpBase) values.SEEDBOX_HTTP_BASE = httpBase;
+  values.SEEDBOX_HTTP_USER = httpUser;
+  if (httpPassword) values.SEEDBOX_HTTP_PASSWORD = httpPassword;
+  else if (!hasSeparateHttpPassword(env)) values.SEEDBOX_HTTP_PASSWORD = qbtPassword;
+  if (!env.SEEDBOX_HTTP_STREAMS) values.SEEDBOX_HTTP_STREAMS = '16';
+  return values;
+}
+
 const sshString = (buffer) => {
   const length = Buffer.alloc(4);
   length.writeUInt32BE(buffer.length);
@@ -241,6 +272,8 @@ module.exports = {
   cleanupLimits,
   parseQbtUrl,
   deriveHttpBase,
+  hasSeparateHttpPassword,
+  rememberedSignIn,
   generateSeedboxKey,
   parsePullStatus,
 };

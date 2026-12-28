@@ -28,7 +28,7 @@ const ENV_KEYS = Object.freeze([
   { key: 'SEEDBOX_QBT_PASSWORD', comment: 'Only filled when you tick remember in Connect my apps. Torrent cleanup needs it. Anyone who can read this file can sign in to the seedbox qBittorrent.' },
   { key: 'SEEDBOX_HTTP_BASE', comment: 'Optional segmented HTTPS copy home (basic auth, range requests). All three HTTP settings must be set, otherwise copies use SFTP.' },
   { key: 'SEEDBOX_HTTP_USER' },
-  { key: 'SEEDBOX_HTTP_PASSWORD', comment: 'Anyone who can read this file can download from the seedbox over HTTPS.' },
+  { key: 'SEEDBOX_HTTP_PASSWORD', comment: 'The qBittorrent password, unless your seedbox has a different one for downloads. Anyone who can read this file can download from the seedbox over HTTPS.' },
   { key: 'SEEDBOX_HTTP_STREAMS', comment: 'Ceiling for adaptive HTTPS range streams, 1-16. Starts at 4 and adapts to measured speed.' },
   { key: 'VPN_PROVIDER', comment: 'VPN provider and connection type. These five settings belong together.' },
   { key: 'VPN_TYPE' },

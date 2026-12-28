@@ -127,7 +127,8 @@ Afterwards the app is a multi-page home for the stack (Calm Harbour theme):
   folders, Prowlarr sync, Bazarr and Recyclarr, reporting each step. In
   seedbox mode you enter the seedbox qBittorrent password once; tick
   **Remember** and it is stored in `.env` (treat that file as a secret) and
-  used to derive the segmented-HTTPS copy settings.
+  used to derive the segmented-HTTPS copy settings. If your seedbox has a
+  different sign-in for downloads, enter that too.
 - **Connection** — VPN or seedbox status, provider details, forwarded-port
   expiry warnings.
 - **Settings** — update, back up, restore, hardware transcoding, uninstall
@@ -320,7 +321,9 @@ fingerprint to compare with your provider's. That first recording is
 trust-on-first-use: if the fingerprint does not match what your provider
 publishes, do not continue. Connect my apps asks for the seedbox qBittorrent
 password once to wire Sonarr/Radarr; it is stored only if you tick
-**Remember**, in `.env`, where it also enables segmented HTTPS copies.
+**Remember**, in `.env`, where it also enables segmented HTTPS copies. If your
+seedbox uses a different sign-in for HTTPS downloads, as Seedhost can, fill in
+the two **Downloads … (if different)** fields as well.
 The terminal steps below do the same job by hand.
 
 1. **Arrange the folders on the seedbox.** In the seedbox's qBittorrent, under
@@ -411,6 +414,12 @@ because the password is sent over the internet.
   `https://host/<user>/downloads` with basic auth (the Seedhost pattern); the
   desktop app fills these in when you tick "remember" for the seedbox
   qBittorrent password, deriving the base from the qBittorrent address.
+  Some seedboxes use a different password for downloads than for qBittorrent,
+  so HTTPS copies are refused and fall back to SFTP. Enter it under **Downloads password (if
+  different)** in Connect my apps with Remember ticked, and the username too if
+  that differs. Leaving the password blank later keeps the saved one; to go
+  back to a single password, enter the qBittorrent password there. Then run
+  `docker compose up -d` in the install folder so the copier picks it up.
   Listing and remote cleanup always stay on SFTP. If an HTTPS copy fails —
   wrong password, no range support, different provider layout — that cycle
   falls back to SFTP automatically and the log says so; nothing is lost, the
@@ -674,7 +683,7 @@ All settings live in `.env`. The full list with comments is in
 | `SEEDBOX_BW_LIMIT` | *(empty)* | Speed limit in bytes per second, such as `10M`. Empty means no limit. |
 | `SEEDBOX_REMOTE_CLEANUP_DAYS` | *(empty: off)* | Deletes pulled files from the seedbox once they are older than this many days. |
 | `SEEDBOX_QBT_URL` / `SEEDBOX_QBT_USERNAME` | *(empty)* | Your own note of the seedbox's qBittorrent sign-in. Not used by Compose. |
-| `SEEDBOX_HTTP_BASE` / `SEEDBOX_HTTP_USER` / `SEEDBOX_HTTP_PASSWORD` | *(empty)* | Optional segmented HTTPS copy home, e.g. `https://host/<user>/downloads`. All three or copies use SFTP; HTTPS failure falls back to SFTP. |
+| `SEEDBOX_HTTP_BASE` / `SEEDBOX_HTTP_USER` / `SEEDBOX_HTTP_PASSWORD` | *(empty)* | Optional segmented HTTPS copy home, e.g. `https://host/<user>/downloads`. All three or copies use SFTP; HTTPS failure falls back to SFTP. The user and password can differ from the qBittorrent ones. |
 | `SEEDBOX_HTTP_STREAMS` | `16` | Ceiling for adaptive HTTPS range streams, 1-16. Starts at 4. |
 | `SEEDBOX_PULL_PARALLEL` | `2` | Files copied home at once, 1-4. SFTP-only capped at 2. |
 | `PUID` / `PGID` / `UMASK` | `1000` / `1000` / `002` | Owner and permissions of files the containers create. |

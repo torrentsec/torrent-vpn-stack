@@ -435,3 +435,13 @@ test('the app chooser is even-handed about media players and says what presets i
   assert.match(read('app.js'), /s\.tradeoff \? h\('span', \{ class: 'card-text' \}, s\.tradeoff\)/);
   assert.match(words(views.get('done')), /sign in with your Plex account/);
 });
+
+test('the separate downloads sign-in is optional, masked and never shown once saved', () => {
+  const text = words(views.get('wiring'));
+  assert.match(text, /Downloads username \(if different\)/);
+  assert.match(text, /Downloads password \(if different\)/);
+  assert.match(html, /<input type="password" id="wiring-http-password" autocomplete="off"/);
+  const app = read('app.js');
+  assert.match(app, /placeholder = httpPasswordSeparate \? 'Saved\. Leave blank to keep it' : ''/);
+  assert.match(app, /httpUser !== \(qbtUsername \|\| user\) \? httpUser : ''/);
+});

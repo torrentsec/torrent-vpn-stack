@@ -134,8 +134,18 @@ is yours to do. The manual values are in
 
 **Connect my apps** on the Apps page adds qBittorrent as a download client in
 each app and adds the remote path mapping from the completed folder to
-`/data/torrents/`. It asks for the seedbox qBittorrent password once and never
-stores it. The values are also shown on the finished screen and Connection page if
+`/data/torrents/`. It asks for the seedbox qBittorrent password and stores it, in
+`.env`, only if you tick **Remember**, which also turns on faster HTTPS copies.
+
+Some seedboxes, such as Seedhost, can have a different sign-in for HTTPS
+downloads. If yours does, fill in **Downloads password (if different)**, and
+**Downloads username (if different)** if that is not your qBittorrent username.
+They are saved only if you tick **Remember**. Left blank, the qBittorrent
+sign-in is used. A separate downloads password you saved before is kept, and the
+page says it is saved without showing it. After saving a new one, run
+`docker compose up -d` in the install folder so copying uses it.
+
+The values are also shown on the finished screen and Connection page if
 you would rather enter them yourself. On the seedbox itself,
 qBittorrent's default save path must be the completed folder, incomplete
 torrents must be kept outside it, and the `tv`, `movies` and `music` categories
@@ -207,7 +217,7 @@ The install folder is `stack-setup` in your home folder unless you chose another
 
 | Item | Contents |
 |---|---|
-| `.env` | Your settings, **including the VPN key or password and any saved sign-in, as plain text**. It does not hold the seedbox qBittorrent password. |
+| `.env` | Your settings, **including the VPN key or password and any saved sign-in, as plain text**. It holds the seedbox qBittorrent and downloads passwords only if you ticked **Remember** in Connect my apps. |
 | `config/` | Each app's own settings |
 | `config/seedbox-pull/` | Seedbox mode only: the SSH private key, recorded seedbox identity (`known_hosts`), pulled-files ledger and last-check status |
 | `data/torrents/`, `data/media/` | Downloads and your library, unless you chose another folder |
@@ -356,7 +366,7 @@ full table, including which cheap plans cannot be used here at all.
 - Connecting the *arr apps is automatic, but only tested against simulated
   app APIs. Each step is reported from the app's own response; indexers,
   player sign-in and Seerr stay manual. The seedbox qBittorrent password is
-  never stored, so seedbox wiring asks for it each time.
+  stored only if you tick Remember; otherwise seedbox wiring asks for it each time.
 - The protection check relies on what the VPN container and qBittorrent report. It
   does not compare IP addresses. The main README shows
   [how to check that yourself](../README.md#everyday-commands).

@@ -641,6 +641,17 @@
             </div>
             <p class="hint" id="wiring-qbt-remember-hint">Stored in the .env settings file on this computer. Anyone who can read that file could sign in to your seedbox qBittorrent. Remembering also turns on faster segmented HTTPS copies home, with SFTP as fallback. Unticked, it is used once and forgotten.</p>
           </div>
+          <div class="field">
+            <label for="wiring-http-username">Downloads username (if different)</label>
+            <p class="hint" id="wiring-http-username-hint">Some seedboxes, such as Seedhost, have a separate sign-in for downloading files over HTTPS. Leave it blank to use your qBittorrent username.</p>
+            <p class="field-error" id="wiring-http-username-error" hidden></p>
+            <input type="text" id="wiring-http-username" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="wiring-http-username-hint wiring-http-username-error">
+          </div>
+          <div class="field">
+            <label for="wiring-http-password">Downloads password (if different)</label>
+            <p class="hint" id="wiring-http-password-hint">Leave it blank if it is the same as your qBittorrent password, or to keep one you saved before. It is only used for faster HTTPS copies, so it is saved only if you tick Remember, in the same .env file.</p>
+            <input type="password" id="wiring-http-password" autocomplete="off" aria-describedby="wiring-http-password-hint">
+          </div>
         </div>
         <div class="field">
           <h2>Search sources (indexers)</h2>
