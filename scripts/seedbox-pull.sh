@@ -174,7 +174,7 @@ pull_file() {
 
   # Short and hidden: a long file name plus a suffix could pass the name limit.
   temp_file="$folder/$TEMP_PREFIX$$"
-  if ! run_rclone copyto --inplace ${SEEDBOX_BW_LIMIT:+--bwlimit "$SEEDBOX_BW_LIMIT"} \
+  if ! run_rclone copyto --inplace --no-update-modtime ${SEEDBOX_BW_LIMIT:+--bwlimit "$SEEDBOX_BW_LIMIT"} \
     "$(remote_path "$1")" "$temp_file"; then
     rm -f "$temp_file"
     problem "Could not pull $1. It will be tried again."
@@ -222,7 +222,7 @@ pull_all() {
   fi
 
   listed=yes
-  run_rclone lsf --recursive --files-only --format stp --separator "$TAB" --time-format unix \
+  run_rclone lsf --recursive --files-only --exclude ".htaccess" --format stp --separator "$TAB" --time-format unix \
     "$(remote_path)" > "$STATE_DIR/listing.raw" || listed=no
   if [ "$listed" = no ]; then
     problem "The seedbox folder could not be listed completely. The rclone message in this container's log says why."
