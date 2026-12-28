@@ -20,9 +20,15 @@ printf '%s\\n' "$*" >> "$FAKE/calls"
 command="$1"
 for last in "$@"; do before="$source"; source="$last"; done
 case "$command" in
+  obscure) printf 'obscured-%s' "$2" ;;
   lsf) cat "$FAKE/listing"; exit "\${FAKE_LSF_EXIT:-0}" ;;
   copyto)
-    from="$FAKE/remote/\${before#seedbox:done/}"
+    case "$before" in
+      seedboxhttp:*)
+        if [ -n "\${FAKE_HTTP_EXIT:-}" ]; then printf x > "$last"; exit 1; fi
+        from="$FAKE/remote/\${before#seedboxhttp:}" ;;
+      *) from="$FAKE/remote/\${before#seedbox:done/}" ;;
+    esac
     case "$from" in *broken*) printf x > "$last"; exit 1 ;; esac
     cp "$from" "$last" ;;
   deletefile) rm "$FAKE/remote/\${last#seedbox:done/}" ;;
@@ -197,4 +203,39 @@ test('seedbox-pull excludes .htaccess and does not set timestamps', () => {
   const script = fs.readFileSync(SCRIPT, 'utf8');
   assert.match(script, /--exclude "\.htaccess"/);
   assert.match(script, /copyto --inplace --no-update-modtime/);
+});
+
+test('seedbox: segmented HTTPS copy is preferred, with SFTP fallback', options, (t) => {
+  const s = setUp(t);
+  const http = {
+    SEEDBOX_HTTP_BASE: 'https://seedbox.example.com/dummy/downloads/',
+    SEEDBOX_HTTP_USER: 'dummy',
+    SEEDBOX_HTTP_PASSWORD: 'secret',
+  };
+  s.remote('tv/a.mkv', 'aaa');
+  const out = s.sh('run_cycle; printf "pass=%s url=%s" "$RCLONE_CONFIG_SEEDBOXHTTP_PASS" "$RCLONE_CONFIG_SEEDBOXHTTP_URL"', http);
+  assert.equal(s.pulled('tv/a.mkv'), 'aaa');
+  assert.match(s.calls(), /copyto .*--multi-thread-streams 8 .*seedboxhttp:tv\/a\.mkv/);
+  assert.doesNotMatch(s.calls(), /copyto .*seedbox:done/);
+  assert.match(out, /pass=obscured-secret url=https:\/\/seedbox\.example\.com\/dummy\/downloads/);
+
+  // HTTPS failure (wrong password, no ranges): SFTP takes over, file lands.
+  s.remote('tv/b.mkv', 'bbb');
+  s.remote('tv/c.mkv', 'ccc');
+  const out2 = s.sh('run_cycle', { ...http, FAKE_HTTP_EXIT: '1', SEEDBOX_HTTP_STREAMS: '99' });
+  assert.equal(s.pulled('tv/b.mkv'), 'bbb');
+  assert.equal(s.pulled('tv/c.mkv'), 'ccc');
+  assert.match(out2, /falling back to SFTP/);
+  assert.match(s.calls(), /--multi-thread-streams 32 .*seedboxhttp:tv\/b\.mkv/, 'streams are capped at 32');
+  assert.equal((s.calls().match(/seedboxhttp:tv\/c\.mkv/g) || []).length, 0, 'HTTPS is not retried for every file after a failure');
+  assert.equal(s.status().result, 'ok', 'fallback success is not reported as an error');
+});
+
+test('seedbox: partial HTTPS settings fall back to SFTP with a log line', options, (t) => {
+  const s = setUp(t);
+  s.remote('a.mkv', 'a');
+  const out = s.sh('run_cycle', { SEEDBOX_HTTP_BASE: 'https://seedbox.example.com/dummy/downloads' });
+  assert.equal(s.pulled('a.mkv'), 'a');
+  assert.match(out, /HTTPS copy is off/);
+  assert.doesNotMatch(s.calls(), /seedboxhttp:/);
 });

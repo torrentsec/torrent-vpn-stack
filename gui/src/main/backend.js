@@ -310,8 +310,19 @@ function createBackend({
         if (rememberSeedboxQbtPassword) {
           const envFile = path.join(found.installDir, '.env');
           const existing = await fs.promises.readFile(envFile, 'utf8').catch(() => '');
+          // Remembering the password also enables segmented HTTPS copies:
+          // derive https://host/<user>/downloads from the qBittorrent
+          // address. SFTP remains the fallback if that layout is wrong.
+          const httpBase = deriveHttpBase(env.SEEDBOX_QBT_URL, env.SEEDBOX_QBT_USERNAME || env.SEEDBOX_USER);
+          const remembered = { SEEDBOX_QBT_PASSWORD: seedboxQbtPassword };
+          if (httpBase) {
+            remembered.SEEDBOX_HTTP_BASE = httpBase;
+            remembered.SEEDBOX_HTTP_USER = env.SEEDBOX_QBT_USERNAME || env.SEEDBOX_USER;
+            remembered.SEEDBOX_HTTP_PASSWORD = seedboxQbtPassword;
+            if (!env.SEEDBOX_HTTP_STREAMS) remembered.SEEDBOX_HTTP_STREAMS = '8';
+          }
           await fs.promises.writeFile(envFile,
-            serializeEnv({ SEEDBOX_QBT_PASSWORD: seedboxQbtPassword }, existing), { mode: 0o600 }).catch(() => {});
+            serializeEnv(remembered, existing), { mode: 0o600 }).catch(() => {});
         }
       }
       if (found.mode !== 'seedbox' && !env.QBT_PASSWORD) {

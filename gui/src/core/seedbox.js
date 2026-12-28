@@ -125,6 +125,24 @@ function parseQbtUrl(text) {
   }
 }
 
+/**
+ * Segmented-HTTPS copy base derived from the qBittorrent address, following
+ * the common provider layout https://host/<user>/downloads (Seedhost). Only
+ * https, and only when the username is a plain account name. Returns '' when
+ * it cannot be derived safely; SFTP then remains the transport.
+ */
+function deriveHttpBase(qbtUrl, username) {
+  const user = String(username ?? '').trim();
+  if (!USER.test(user)) return '';
+  try {
+    const url = new URL(String(qbtUrl ?? '').trim());
+    if (url.protocol !== 'https:' || !url.hostname) return '';
+    return `${url.origin}/${encodeURIComponent(user)}/downloads`;
+  } catch {
+    return '';
+  }
+}
+
 const sshString = (buffer) => {
   const length = Buffer.alloc(4);
   length.writeUInt32BE(buffer.length);
@@ -195,6 +213,7 @@ module.exports = {
   getSeedboxProvider,
   validateSeedbox,
   parseQbtUrl,
+  deriveHttpBase,
   generateSeedboxKey,
   parsePullStatus,
 };

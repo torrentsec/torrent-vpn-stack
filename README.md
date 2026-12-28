@@ -215,7 +215,9 @@ the monthly cost, the storage cap and the wait while files copy home.
 A seedbox is a rented server that runs qBittorrent for you. In this mode nothing
 torrents from your home: Sonarr, Radarr and Lidarr send downloads to the
 seedbox, and a small service called `seedbox-pull` copies the finished files into
-`data/torrents/` over SFTP, which is encrypted by SSH. Importing into
+`data/torrents/`. Listing uses SFTP, encrypted by SSH; file copies can use
+segmented HTTPS (parallel range requests) when configured, with SFTP as
+fallback. Importing into
 `data/media/` then works as in VPN mode. Gluetun and the local qBittorrent don't
 run, and you don't need a VPN plan.
 
@@ -346,6 +348,18 @@ or password works.
 
 ### How pulling works
 
+- **Faster copies over HTTPS (optional).** Set `SEEDBOX_HTTP_BASE`,
+  `SEEDBOX_HTTP_USER` and `SEEDBOX_HTTP_PASSWORD` and files are copied with
+  parallel HTTPS range requests (`SEEDBOX_HTTP_STREAMS`, default 8, max 32)
+  instead of single-stream SFTP. Many providers expose completed files at
+  `https://host/<user>/downloads` with basic auth (the Seedhost pattern); the
+  desktop app fills these in when you tick "remember" for the seedbox
+  qBittorrent password, deriving the base from the qBittorrent address.
+  Listing and remote cleanup always stay on SFTP. If an HTTPS copy fails —
+  wrong password, no range support, different provider layout — that cycle
+  falls back to SFTP automatically and the log says so; nothing is lost, the
+  copy is just slower. Partial settings (some but not all three) leave HTTPS
+  off. The password lives in `.env`, so treat that file as a secret.
 - **Completed files only.** Every five minutes (`SEEDBOX_PULL_INTERVAL`) it looks
   in the completed folder. Files ending in `.part`, `.partial` or `.!qB` are
   skipped. Subfolders are kept, so `completed/tv` arrives in `data/torrents/tv`.
@@ -551,6 +565,8 @@ All settings live in `.env`. The full list with comments is in
 | `SEEDBOX_BW_LIMIT` | *(empty)* | Speed limit in bytes per second, such as `10M`. Empty means no limit. |
 | `SEEDBOX_REMOTE_CLEANUP_DAYS` | *(empty: off)* | Deletes pulled files from the seedbox once they are older than this many days. |
 | `SEEDBOX_QBT_URL` / `SEEDBOX_QBT_USERNAME` | *(empty)* | Your own note of the seedbox's qBittorrent sign-in. Not used by Compose. |
+| `SEEDBOX_HTTP_BASE` / `SEEDBOX_HTTP_USER` / `SEEDBOX_HTTP_PASSWORD` | *(empty)* | Optional segmented HTTPS copy home, e.g. `https://host/<user>/downloads`. All three or copies use SFTP; HTTPS failure falls back to SFTP. |
+| `SEEDBOX_HTTP_STREAMS` | `8` | Parallel HTTPS range streams, 1-32. |
 | `PUID` / `PGID` / `UMASK` | `1000` / `1000` / `002` | Owner and permissions of files the containers create. |
 | `TZ` | `Etc/UTC` | Timezone, for example `Europe/London`. |
 | `BIND_ADDRESS` | `127.0.0.1` | Host address the Web UIs are published on. |

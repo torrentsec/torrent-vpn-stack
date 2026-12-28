@@ -8,7 +8,7 @@ const path = require('node:path');
 const env = require('../src/core/env');
 const install = require('../src/core/install');
 const {
-  SEEDBOX_PROVIDERS, generateSeedboxKey, parsePullStatus, parseQbtUrl, validateSeedbox,
+  SEEDBOX_PROVIDERS, deriveHttpBase, generateSeedboxKey, parsePullStatus, parseQbtUrl, validateSeedbox,
 } = require('../src/core/seedbox');
 const { assessProtection } = require('../src/main/protection');
 const { REPO_ROOT, tempDir } = require('./helpers');
@@ -231,4 +231,16 @@ test('seedbox screens offer an explicit mode choice and honest wiring guidance',
   assert.match(app, /seedboxProviders\.map/);
   assert.match(app, /Change seedbox details|seedbox-change/);
   assert.doesNotMatch(html.match(/<section data-view="seedbox"[\s\S]*?<\/section>/)[0], /protected/i);
+});
+
+test('seedbox: HTTPS copy base is derived from the qBittorrent address', () => {
+  assert.equal(
+    deriveHttpBase('https://tree.seedhost.eu/desyser/qbittorrent/', 'desyser'),
+    'https://tree.seedhost.eu/desyser/downloads',
+  );
+  assert.equal(deriveHttpBase('http://tree.seedhost.eu/desyser/qbittorrent', 'desyser'), '', 'never plain http');
+  assert.equal(deriveHttpBase('https://tree.seedhost.eu/desyser/qbittorrent', ''), '');
+  assert.equal(deriveHttpBase('https://tree.seedhost.eu/desyser/qbittorrent', '../etc'), '');
+  assert.equal(deriveHttpBase('not a url', 'desyser'), '');
+  assert.equal(deriveHttpBase('', 'desyser'), '');
 });

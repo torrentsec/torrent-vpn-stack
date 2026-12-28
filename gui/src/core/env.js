@@ -23,6 +23,10 @@ const ENV_KEYS = Object.freeze([
   { key: 'SEEDBOX_QBT_URL', comment: 'Note of the seedbox qBittorrent address and user, for wiring the apps. The password is not stored.' },
   { key: 'SEEDBOX_QBT_USERNAME' },
   { key: 'SEEDBOX_QBT_PASSWORD', comment: 'Only filled when you tick remember in Connect my apps. Anyone who can read this file can sign in to the seedbox qBittorrent.' },
+  { key: 'SEEDBOX_HTTP_BASE', comment: 'Optional segmented HTTPS copy home (basic auth, range requests). All three HTTP settings must be set, otherwise copies use SFTP.' },
+  { key: 'SEEDBOX_HTTP_USER' },
+  { key: 'SEEDBOX_HTTP_PASSWORD', comment: 'Anyone who can read this file can download from the seedbox over HTTPS.' },
+  { key: 'SEEDBOX_HTTP_STREAMS', comment: 'Parallel range streams for HTTPS copies, 1-32.' },
   { key: 'VPN_PROVIDER', comment: 'VPN provider and connection type. These five settings belong together.' },
   { key: 'VPN_TYPE' },
   { key: 'VPN_PORT_FORWARDING' },
@@ -55,7 +59,7 @@ const ENV_KEYS = Object.freeze([
 ]);
 
 const SECRET_KEYS = Object.freeze([
-  'WIREGUARD_PRIVATE_KEY', 'WIREGUARD_PRESHARED_KEY', 'OPENVPN_PASSWORD', 'GSP_GTN_API_KEY', 'QBT_PASSWORD', 'PLEX_CLAIM', 'SEEDBOX_QBT_PASSWORD',
+  'WIREGUARD_PRIVATE_KEY', 'WIREGUARD_PRESHARED_KEY', 'OPENVPN_PASSWORD', 'GSP_GTN_API_KEY', 'QBT_PASSWORD', 'PLEX_CLAIM', 'SEEDBOX_QBT_PASSWORD', 'SEEDBOX_HTTP_PASSWORD',
 ]);
 
 const LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=(.*)$/;
@@ -162,6 +166,10 @@ function defaultsForPlatform({ platform = process.platform, uid, gid, timeZone }
     SEEDBOX_REMOTE_CLEANUP_DAYS: '',
     SEEDBOX_QBT_URL: '',
     SEEDBOX_QBT_USERNAME: '',
+    SEEDBOX_HTTP_BASE: '',
+    SEEDBOX_HTTP_USER: '',
+    SEEDBOX_HTTP_PASSWORD: '',
+    SEEDBOX_HTTP_STREAMS: '8',
     ...Object.fromEntries(PROVIDER_FIELD_KEYS.map((key) => [key, ''])),
     GSP_GTN_API_KEY: '',
     QBT_WEBUI_PORT: '8080',

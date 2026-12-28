@@ -1,5 +1,6 @@
 # Seedbox pull: copies finished downloads from a remote seedbox into
-# data/torrents over SFTP. Used only by compose.seedbox.yaml, where it is always
+# data/torrents. Listing over SFTP; copies over segmented HTTPS when
+# SEEDBOX_HTTP_* are set, with SFTP fallback. Used only by compose.seedbox.yaml, where it is always
 # on. What it does and when is described in scripts/seedbox-pull.sh.
 services:
   seedbox-pull:
@@ -25,6 +26,12 @@ services:
       SEEDBOX_BW_LIMIT: ${SEEDBOX_BW_LIMIT:-}
       # Empty means files are never deleted from the seedbox.
       SEEDBOX_REMOTE_CLEANUP_DAYS: ${SEEDBOX_REMOTE_CLEANUP_DAYS:-}
+      # Optional segmented HTTPS copy (basic auth, range requests). All three
+      # must be set; otherwise copies use SFTP. See README "Seedbox mode".
+      SEEDBOX_HTTP_BASE: ${SEEDBOX_HTTP_BASE:-}
+      SEEDBOX_HTTP_USER: ${SEEDBOX_HTTP_USER:-}
+      SEEDBOX_HTTP_PASSWORD: ${SEEDBOX_HTTP_PASSWORD:-}
+      SEEDBOX_HTTP_STREAMS: ${SEEDBOX_HTTP_STREAMS:-8}
     volumes:
       - ${DATA_DIR:-./data}/torrents:/data/torrents
       # Ledger, known_hosts and status.
