@@ -361,6 +361,30 @@
             </div>
             <p class="hint" id="free-space" aria-live="polite"></p>
           </div>
+          <details id="location-drives">
+            <summary>Optional: keep film or TV downloads on another drive</summary>
+            <p class="hint">Leave these blank unless you need them: finished files then move into your library instantly. From a separate folder they are copied instead, which takes longer. Your library stays in the folder above.</p>
+            <div class="field">
+              <label for="movies-data-dir">Film downloads folder (optional)</label>
+              <p class="hint" id="movies-data-dir-hint">Leave blank to use the folder above. Downloads wait in <code>torrents/movies</code> inside the folder you choose.</p>
+              <p class="field-error" id="movies-data-dir-error" hidden></p>
+              <div class="input-row">
+                <input type="text" id="movies-data-dir" name="movies-data-dir" readonly aria-describedby="movies-data-dir-hint movies-data-dir-error">
+                <button type="button" class="button" id="pick-movies">Choose<span class="visually-hidden"> film downloads folder</span></button>
+                <button type="button" class="button button-quiet" id="clear-movies">Clear<span class="visually-hidden"> film downloads folder</span></button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="tv-data-dir">TV downloads folder (optional)</label>
+              <p class="hint" id="tv-data-dir-hint">Leave blank to use the folder above. Downloads wait in <code>torrents/tv</code> inside the folder you choose.</p>
+              <p class="field-error" id="tv-data-dir-error" hidden></p>
+              <div class="input-row">
+                <input type="text" id="tv-data-dir" name="tv-data-dir" readonly aria-describedby="tv-data-dir-hint tv-data-dir-error">
+                <button type="button" class="button" id="pick-tv">Choose<span class="visually-hidden"> TV downloads folder</span></button>
+                <button type="button" class="button button-quiet" id="clear-tv">Clear<span class="visually-hidden"> TV downloads folder</span></button>
+              </div>
+            </div>
+          </details>
           <details id="location-advanced">
             <summary>Advanced: network and port</summary>
             <div class="field">

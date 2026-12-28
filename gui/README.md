@@ -211,6 +211,7 @@ The install folder is `stack-setup` in your home folder unless you chose another
 | `config/` | Each app's own settings |
 | `config/seedbox-pull/` | Seedbox mode only: the SSH private key, recorded seedbox identity (`known_hosts`), pulled-files ledger and last-check status |
 | `data/torrents/`, `data/media/` | Downloads and your library, unless you chose another folder |
+| `torrents/movies/`, `torrents/tv/` in another folder | Film or TV downloads, if you chose a separate folder for them during setup. They are copied into your library, not moved instantly. See [Downloads on separate drives](../README.md#downloads-on-separate-drives). |
 | `backups/` | Copies made before each update and each change of VPN provider |
 | `compose.yaml`, `compose.seedbox.yaml`, `services/`, `scripts/seedbox-pull.sh` | Files Docker uses to run the apps |
 | `.stack-setup.json` | Marks the folder as created by this app |

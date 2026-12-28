@@ -12,6 +12,10 @@ services:
       - ${CONFIG_DIR:-./config}/sonarr:/config
       # Whole data tree: one mount so imports are instant hardlinks, not copies.
       - ${DATA_DIR:-./data}:/data
+      # TV downloads on another drive, when TV_DATA_DIR is set. When empty
+      # this lands on an unused path outside /data, because a second mount
+      # inside /data would turn hardlinks into copies.
+      - ${TV_DATA_DIR:-${DATA_DIR:-./data}}/torrents/tv:/${TV_DATA_DIR:+data/}torrents/tv
     healthcheck:
       test: [CMD, curl, -fsS, -o, /dev/null, http://localhost:8989/ping]
       interval: 30s

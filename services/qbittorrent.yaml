@@ -24,5 +24,9 @@ services:
     volumes:
       - ${CONFIG_DIR:-./config}/qbittorrent:/config
       - ${DATA_DIR:-./data}/torrents:/data/torrents
+      # Downloads on other drives, when these are set. When empty they land
+      # on unused paths outside /data. See services/radarr.yaml.
+      - ${MOVIES_DATA_DIR:-${DATA_DIR:-./data}}/torrents/movies:/${MOVIES_DATA_DIR:+data/}torrents/movies
+      - ${TV_DATA_DIR:-${DATA_DIR:-./data}}/torrents/tv:/${TV_DATA_DIR:+data/}torrents/tv
     ulimits:
       nofile: { soft: 32768, hard: 65536 }

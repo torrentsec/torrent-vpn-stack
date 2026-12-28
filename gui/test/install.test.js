@@ -361,6 +361,29 @@ test('uninstall never deletes outside the install folder', async (t) => {
   assert.ok(removed.every((p) => p.startsWith(installDir + path.sep)));
 });
 
+test('separate download folders are created, watched and never deleted', async (t) => {
+  const { fetchDownloads } = require('../src/core/downloads');
+  const { root, installDir, write } = await setUp(t);
+  assert.deepEqual((await install.readInstall(installDir)).settings.stagingDirs, []);
+  const drive = path.join(root, 'drive');
+  await write({ moviesDataDir: drive });
+  const staging = path.join(drive, 'torrents', 'movies');
+  assert.ok(exists(staging));
+  assert.ok(!exists(drive, 'torrents/tv'), 'TV stays in the data folder');
+  fs.writeFileSync(path.join(staging, '.seedbox-pull.partial-1'), 'abc');
+  const { configDir, dataDir, stagingDirs } = (await install.readInstall(installDir)).settings;
+  assert.deepEqual(stagingDirs, [staging]);
+  assert.equal((await install.livePullStatus(configDir, dataDir, stagingDirs)).copyingBytes, 3);
+  assert.equal((await fetchDownloads({ configDir, dataDir, stagingDirs, mode: 'seedbox' })).copyingBytes, 3);
+  // A folder already covered by the data folder is not counted twice.
+  const covered = path.join(dataDir, 'torrents', 'movies');
+  fs.writeFileSync(path.join(covered, '.seedbox-pull.partial-2'), 'abcd');
+  assert.equal((await install.livePullStatus(configDir, dataDir, [covered])).partialCount, 1);
+  const { kept } = await install.uninstall({ installDir, deleteData: true });
+  assert.ok(kept.includes(staging));
+  assert.ok(exists(staging, '.seedbox-pull.partial-1'));
+});
+
 test('uninstall does not go through a linked parent folder', { skip: !posix }, async (t) => {
   const { root, installDir } = await setUp(t);
   const outside = path.join(root, 'outside');

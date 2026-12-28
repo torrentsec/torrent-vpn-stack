@@ -25,6 +25,28 @@ test('catalogue matches the compose files', () => {
   }
 });
 
+test('separate download folders reach every app that writes or reads them', () => {
+  // Compose's ${VAR:-default} and ${VAR:+replacement}, innermost first.
+  const interpolate = (text, vars) => {
+    const next = text.replace(/\$\{(\w+):([-+])([^${}]*)\}/g, (_, key, op, word) => (op === '-' ? vars[key] || word : vars[key] && word) || '');
+    return next === text ? text : interpolate(next, vars);
+  };
+  const both = ['movies', 'tv'];
+  const wanted = { radarr: ['movies'], sonarr: ['tv'], sabnzbd: both, qbittorrent: both, 'seedbox-pull': both };
+  for (const [id, names] of Object.entries(wanted)) {
+    const yaml = fs.readFileSync(path.join(REPO_ROOT, 'services', `${id}.yaml`), 'utf8');
+    const mounts = (vars) => yaml.split(/\r?\n/).filter((l) => l.includes('_DATA_DIR:-')).map((l) => interpolate(l.trim().slice(2), vars));
+    // Empty: outside /data, so /data stays one mount and hardlinks still work.
+    assert.deepEqual(mounts({}), names.map((n) => `./data/torrents/${n}:/torrents/${n}`), id);
+    assert.deepEqual(mounts({ DATA_DIR: 'E:/s', MOVIES_DATA_DIR: '', TV_DATA_DIR: '' }), names.map((n) => `E:/s/torrents/${n}:/torrents/${n}`), id);
+    const roots = { movies: 'D:/m', tv: 'F:/t' };
+    assert.deepEqual(
+      mounts({ DATA_DIR: 'E:/s', MOVIES_DATA_DIR: roots.movies, TV_DATA_DIR: roots.tv }),
+      names.map((n) => `${roots[n]}/torrents/${n}:/data/torrents/${n}`), id,
+    );
+  }
+});
+
 test('core services are always on and only socket apps warn about Docker access', () => {
   assert.deepEqual(config.ALWAYS_ON, ['qbittorrent', 'gluetun']);
   assert.deepEqual(config.SERVICES.filter((s) => s.dockerSocketWarning).map((s) => s.id), ['autoheal', 'watchtower']);

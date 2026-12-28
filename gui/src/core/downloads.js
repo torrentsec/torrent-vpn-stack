@@ -193,8 +193,8 @@ async function copiedPaths(configDir, fsImpl) {
   }
 }
 
-/** seedbox-pull partial files under data/torrents: [{path, size}]. */
-async function partialFiles(dataDir, fsImpl) {
+/** seedbox-pull partial files in data/torrents and any separate download folders: [{path, size}]. */
+async function partialFiles(dataDir, stagingDirs, fsImpl) {
   if (!dataDir) return [];
   const found = [];
   const walk = async (dir, depth) => {
@@ -213,7 +213,9 @@ async function partialFiles(dataDir, fsImpl) {
       }
     }
   };
-  await walk(path.join(dataDir, 'torrents'), 0);
+  const torrents = path.join(dataDir, 'torrents');
+  await walk(torrents, 0);
+  for (const folder of stagingDirs) if (!folder.startsWith(torrents + path.sep)) await walk(folder, 1);
   return found;
 }
 
@@ -259,7 +261,7 @@ async function appDownloads(app, { configDir, http, context, fsImpl }) {
  *   copyingBytes: number|null}} Never throws.
  */
 async function fetchDownloads({
-  configDir, dataDir = null, services = [], mode = 'vpn', fetchImpl = fetch, fsImpl = fs.promises,
+  configDir, dataDir = null, stagingDirs = [], services = [], mode = 'vpn', fetchImpl = fetch, fsImpl = fs.promises,
   seedbox = {}, samples = new Map(), now = Date.now(),
 } = {}) {
   const http = httpClient(fetchImpl, 5000);
@@ -271,7 +273,7 @@ async function fetchDownloads({
       if (row) seedbox = { ...seedbox, adaptiveStreams: Number(row[1]) || null, adaptiveRateBps: Number(row[2]) || null };
     } catch { /* no adaptive state yet: streams start at 4 */ }
   }
-  const partials = mode === 'seedbox' ? await partialFiles(dataDir, fsImpl) : [];
+  const partials = mode === 'seedbox' ? await partialFiles(dataDir, stagingDirs, fsImpl) : [];
   const context = { mode, copiedPaths: paths, copiedTitles: new Set(), partials, seedbox, samples, now };
   const wanted = Object.keys(APPS).filter((app) => services.includes(app));
   const results = await Promise.all(wanted.map(async (app) => {

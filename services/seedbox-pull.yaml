@@ -46,6 +46,10 @@ services:
       SEEDBOX_HTTP_STREAMS: ${SEEDBOX_HTTP_STREAMS:-16}
     volumes:
       - ${DATA_DIR:-./data}/torrents:/data/torrents
+      # Downloads on other drives, when these are set. When empty they land
+      # on unused paths outside /data. See services/radarr.yaml.
+      - ${MOVIES_DATA_DIR:-${DATA_DIR:-./data}}/torrents/movies:/${MOVIES_DATA_DIR:+data/}torrents/movies
+      - ${TV_DATA_DIR:-${DATA_DIR:-./data}}/torrents/tv:/${TV_DATA_DIR:+data/}torrents/tv
       # Ledger, known_hosts and status.
       - ${CONFIG_DIR:-./config}/seedbox-pull:/state
       - ./scripts/seedbox-pull.sh:/usr/local/bin/seedbox-pull.sh:ro

@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.2 — 28 December 2026
+
+- Movie or TV downloads can be held on another drive with the optional
+  `MOVIES_DATA_DIR` and `TV_DATA_DIR`, or in the setup wizard under "Choose
+  where files live". No compose override is needed. Imports from a separate
+  folder are copies. Left empty, everything stays in `DATA_DIR` and imports
+  are still instant hardlinks.
+
 ## v1.0.0 — 28 December 2026
 
 First stable release. Proven end to end on a real Windows home server in

@@ -259,6 +259,17 @@ test('the wizard has every step', () => {
   for (const preset of Object.keys(PRESETS)) assert.match(html, new RegExp(`name="preset" value="${preset}"`));
 });
 
+test('the location step offers optional film and TV download folders', () => {
+  const location = views.get('location');
+  for (const id of ['movies-data-dir', 'pick-movies', 'clear-movies', 'tv-data-dir', 'pick-tv', 'clear-tv']) {
+    assert.ok(location.includes(`id="${id}"`), id);
+  }
+  assert.match(words(location), /Leave blank to use the folder above/);
+  assert.match(words(location), /copied instead/);
+  assert.match(scripts, /\['Film downloads', choices\.moviesDataDir, 'location'\]/);
+  assert.match(scripts, /\['TV downloads', choices\.tvDataDir, 'location'\]/);
+});
+
 test('page structure supports assistive technology', () => {
   for (const part of ['<html lang="en"', '<header', '<main', '<nav', 'class="skip-link"', 'aria-live="polite"']) assert.ok(html.includes(part), part);
   assert.equal(tags(html, 'main').length, 1);

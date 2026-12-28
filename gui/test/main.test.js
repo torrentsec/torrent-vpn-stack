@@ -231,6 +231,21 @@ test('install protects folders that hold other files', async (t) => {
   assert.equal(ok(await picking.call('pickFolder', { kind: 'install', current: s.homedir })).path, path.join(s.installDir, 'stack-setup'));
 });
 
+test('separate download folders are optional and checked like the data folder', async (t) => {
+  const s = setUp(t);
+  const media = path.join(s.homedir, 'media');
+  const drive = path.join(s.homedir, 'drive');
+  assert.equal((await s.call('install', s.choices({ moviesDataDir: path.join(s.installDir, 'config', 'x') }))).error.field, 'moviesDataDir');
+  assert.equal((await s.call('install', s.choices({ tvDataDir: 'relative' }))).error.field, 'tvDataDir');
+  // Choosing the data folder again is the same as leaving it blank.
+  ok(await s.call('install', s.choices({ dataDir: media, moviesDataDir: drive, tvDataDir: media })));
+  assert.equal(s.env().MOVIES_DATA_DIR, drive);
+  assert.equal(s.env().TV_DATA_DIR, '');
+  assert.ok(fs.existsSync(path.join(drive, 'torrents', 'movies')));
+  const picking = setUp(t, { picked: drive });
+  assert.equal(ok(await picking.call('pickFolder', { kind: 'movies', current: picking.homedir })).path, drive);
+});
+
 test('a busy port is explained before anything is written', async (t) => {
   const s = setUp(t, { backend: { portFree: async (port) => port !== 8989 } });
   const { error } = await s.call('install', s.choices());

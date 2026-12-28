@@ -182,7 +182,7 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
     async pickFolder({ kind, current }) {
       const picked = await ui.pickFolder({ kind, current });
       if (!picked) return { cancelled: true };
-      return kind === 'data' ? { path: picked } : { path: picked, dataDir: path.join(picked, 'data') };
+      return kind !== 'install' ? { path: picked } : { path: picked, dataDir: path.join(picked, 'data') };
     },
 
     async checkVpn({ vpn: request, mode, qbtPort }) {

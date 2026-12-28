@@ -50,6 +50,9 @@ function folder(value, field) {
   return path.resolve(value);
 }
 
+/** A folder that may be left blank. */
+const optionalFolder = (value, field) => (value === undefined || value === '' ? '' : folder(value, field));
+
 function port(value) {
   if (!Number.isInteger(value) || value < 1024 || value > 65535) {
     throw invalid('Choose a port number between 1024 and 65535.', 'qbtPort');
@@ -126,11 +129,13 @@ const VALIDATORS = Object.freeze({
     };
   },
   checkFolders(v) {
-    shape(v, ['installDir', 'dataDir', 'qbtPort', 'services', 'mode', 'seedbox']);
+    shape(v, ['installDir', 'dataDir', 'moviesDataDir', 'tvDataDir', 'qbtPort', 'services', 'mode', 'seedbox']);
     const mode = oneOf(v.mode ?? 'vpn', ['vpn', 'seedbox']);
     return {
       installDir: folder(v.installDir, 'installDir'),
       dataDir: folder(v.dataDir, 'dataDir'),
+      moviesDataDir: optionalFolder(v.moviesDataDir, 'moviesDataDir'),
+      tvDataDir: optionalFolder(v.tvDataDir, 'tvDataDir'),
       qbtPort: port(v.qbtPort),
       services: services(v.services),
       mode,
@@ -139,7 +144,7 @@ const VALIDATORS = Object.freeze({
   },
   pickFolder(v) {
     shape(v, ['kind', 'current']);
-    return { kind: oneOf(v.kind, ['install', 'data']), current: folder(v.current) };
+    return { kind: oneOf(v.kind, ['install', 'data', 'movies', 'tv']), current: folder(v.current) };
   },
   checkVpn(v) {
     shape(v, ['vpn', 'mode', 'qbtPort']);
@@ -147,7 +152,7 @@ const VALIDATORS = Object.freeze({
     return { vpn: vpn(v.vpn, { draft: true }), mode: oneOf(v.mode, ['new', 'edit', 'port']), qbtPort: v.qbtPort };
   },
   install(v) {
-    shape(v, ['mode', 'vpn', 'seedbox', 'services', 'installDir', 'dataDir', 'qbtPort', 'allowNetwork']);
+    shape(v, ['mode', 'vpn', 'seedbox', 'services', 'installDir', 'dataDir', 'moviesDataDir', 'tvDataDir', 'qbtPort', 'allowNetwork']);
     const mode = oneOf(v.mode ?? 'vpn', ['vpn', 'seedbox']);
     return {
       mode,
@@ -156,6 +161,8 @@ const VALIDATORS = Object.freeze({
       services: services(v.services),
       installDir: folder(v.installDir, 'installDir'),
       dataDir: folder(v.dataDir, 'dataDir'),
+      moviesDataDir: optionalFolder(v.moviesDataDir, 'moviesDataDir'),
+      tvDataDir: optionalFolder(v.tvDataDir, 'tvDataDir'),
       qbtPort: port(v.qbtPort),
       allowNetwork: boolean(v.allowNetwork),
     };

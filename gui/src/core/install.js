@@ -124,6 +124,10 @@ function storageDirs(dir, env) {
   return {
     configDir: path.resolve(dir, env.CONFIG_DIR || './config'),
     dataDir: path.resolve(dir, env.DATA_DIR || './data'),
+    // Download folders with a root of their own, if any.
+    stagingDirs: [['MOVIES_DATA_DIR', 'movies'], ['TV_DATA_DIR', 'tv']]
+      .filter(([key]) => env[key])
+      .map(([key, name]) => path.join(path.resolve(dir, env[key]), 'torrents', name)),
   };
 }
 
@@ -133,7 +137,7 @@ function storageDirs(dir, env) {
  * of a cycle, so mid-copy it can be hours stale with an old error; this is
  * what the dashboard should believe.
  */
-async function livePullStatus(configDir, dataDir) {
+async function livePullStatus(configDir, dataDir, stagingDirs = []) {
   const ledger = await unlessMissing(
     fs.promises.readFile(path.join(configDir, 'seedbox-pull', 'ledger.tsv'), 'utf8'), '');
   const ledgerFiles = ledger.split('\n').filter((line) => line.trim()).length;
@@ -152,7 +156,9 @@ async function livePullStatus(configDir, dataDir) {
       }
     }
   };
-  if (dataDir) await walk(path.join(dataDir, 'torrents'), 0);
+  const torrents = dataDir ? path.join(dataDir, 'torrents') : null;
+  if (torrents) await walk(torrents, 0);
+  for (const folder of stagingDirs) if (!torrents || !isInside(torrents, folder)) await walk(folder, 1);
   return { copying: partialCount > 0, copyingBytes, partialCount, ledgerFiles };
 }
 
@@ -241,10 +247,11 @@ async function writeInstall({
   await fsImpl.chmod(temporary, 0o600).catch(() => {}); // not every drive supports modes
   await fsImpl.rename(temporary, envFile);
 
-  const { configDir, dataDir } = storageDirs(dir, env);
+  const { configDir, dataDir, stagingDirs } = storageDirs(dir, env);
   const folders = [
     ...CONFIG_FOLDERS.map((f) => path.join(configDir, f)),
     ...DATA_FOLDERS.map((f) => path.join(dataDir, f)),
+    ...stagingDirs,
   ];
   for (const folder of folders) await fsImpl.mkdir(folder, { recursive: true });
 
@@ -310,13 +317,13 @@ async function readInstall(installDir) {
   const env = parseEnv(await readEnvText(dir));
   const provider = providerFromEnv(env);
   const mode = env.DOWNLOAD_MODE === 'seedbox' || marker.mode === 'seedbox' ? 'seedbox' : 'vpn';
-  const { configDir, dataDir } = storageDirs(dir, env);
+  const { configDir, dataDir, stagingDirs } = storageDirs(dir, env);
   const cleanup = cleanupLimits(env);
   let pullStatus = mode === 'seedbox'
     ? parsePullStatus(await unlessMissing(fs.promises.readFile(path.join(configDir, 'seedbox-pull', 'status'), 'utf8'), ''))
     : null;
   if (mode === 'seedbox') {
-    const live = await livePullStatus(configDir, dataDir);
+    const live = await livePullStatus(configDir, dataDir, stagingDirs);
     pullStatus = { ...(pullStatus ?? { lastRun: null, result: '', filesPulled: 0, totalPulled: 0, lastError: '' }), live };
   }
   return {
@@ -390,8 +397,8 @@ async function isReachable(url, fetchImpl) {
 }
 
 /** Direct evidence copying works: a partial file, or ledger entries. */
-async function pullEvidence(configDir, dataDir) {
-  const live = await livePullStatus(configDir, dataDir);
+async function pullEvidence(configDir, dataDir, stagingDirs) {
+  const live = await livePullStatus(configDir, dataDir, stagingDirs);
   if (live.copying) return 'copying';
   return live.ledgerFiles ? 'copied' : null;
 }
@@ -403,7 +410,7 @@ async function pullEvidence(configDir, dataDir) {
 async function verifySeedboxInstall({ docker, installDir, sleepImpl, attempts }) {
   const env = parseEnv(await readEnvText(installDir));
   const expected = [...alwaysOnFor('seedbox'), ...parseProfiles(env.COMPOSE_PROFILES)];
-  const { configDir, dataDir } = storageDirs(path.resolve(installDir), env);
+  const { configDir, dataDir, stagingDirs } = storageDirs(path.resolve(installDir), env);
   let result;
   for (let attempt = 1; attempt <= Math.max(1, attempts); attempt += 1) {
     if (attempt > 1) await sleepImpl(5000);
@@ -421,7 +428,7 @@ async function verifySeedboxInstall({ docker, installDir, sleepImpl, attempts })
     // long copy (or a cycle that hit a transient error) leaves it stale
     // or 'error' while copying is plainly working. A partial file being
     // written, or a ledger with copied files, is direct evidence.
-    const evidence = running('seedbox-pull') ? await pullEvidence(configDir, dataDir) : null;
+    const evidence = running('seedbox-pull') ? await pullEvidence(configDir, dataDir, stagingDirs) : null;
     const pullOk = running('seedbox-pull') && (status?.result === 'ok' || Boolean(evidence));
     const checks = [
       {
@@ -688,8 +695,8 @@ async function uninstallPlan({ installDir, deleteData = false, homedir = os.home
   if (!(await readMarker(dir))) {
     throw fail('NOT_MANAGED', `This folder was not set up by ${APP_NAME}, so nothing was removed.`);
   }
-  const { configDir, dataDir } = storageDirs(dir, parseEnv(await readEnvText(dir)));
-  const personal = [configDir, dataDir, path.join(dir, '.env')];
+  const { configDir, dataDir, stagingDirs } = storageDirs(dir, parseEnv(await readEnvText(dir)));
+  const personal = [configDir, dataDir, ...stagingDirs, path.join(dir, '.env')];
   const candidates = [
     ...(deleteData ? personal : []),
     ...TEMPLATE_FILES.map((f) => path.join(dir, f)),

@@ -582,8 +582,39 @@ prowlarr  sonarr   radarr    lidarr    bazarr   jellyfin   seerr
   └── media/{tv,movies,music}                 ← libraries (Jellyfin, Plex: read-only)
   ```
 
+  Downloads can also wait [on separate drives](#downloads-on-separate-drives).
+
 - **Web UIs are private by default.** They're published on `127.0.0.1`. Set
   `BIND_ADDRESS=0.0.0.0` to reach them from other devices on your network.
+
+### Downloads on separate drives
+
+`MOVIES_DATA_DIR` and `TV_DATA_DIR` move only the folders where downloads wait
+to be imported. Each is a root folder like `DATA_DIR`:
+
+```sh
+DATA_DIR=E:/stack-data
+MOVIES_DATA_DIR=D:/stack-data
+TV_DATA_DIR=
+```
+
+| Files | On this computer | Inside the apps |
+|---|---|---|
+| Movie downloads | `D:/stack-data/torrents/movies` | `/data/torrents/movies` |
+| TV downloads | `E:/stack-data/torrents/tv` | `/data/torrents/tv` |
+| Everything else, including libraries | `E:/stack-data` | `/data` |
+
+Paths inside the apps don't change, so categories and remote path mappings stay
+as they are. Before you set or change one:
+
+- **Imports become copies.** Docker mounts the separate folder on its own, and
+  hardlinks don't work between two mounts, even on the same drive. For instant
+  imports, leave both empty.
+- **Existing downloads are not moved.** The apps stop seeing the old
+  `torrents/movies` or `torrents/tv` folder. Stop them and move its contents
+  to the new one yourself.
+- Run `scripts/setup.sh` to create the folders (the desktop app does this when
+  it installs), then `docker compose up -d`.
 
 ## Wiring the apps together
 
@@ -651,6 +682,7 @@ All settings live in `.env`. The full list with comments is in
 | `BIND_ADDRESS` | `127.0.0.1` | Host address the Web UIs are published on. |
 | `CONFIG_DIR` | `./config` | Per-app settings and databases. Back this up. |
 | `DATA_DIR` | `./data` | Torrents and media. Must be one filesystem for hardlinks to work. |
+| `MOVIES_DATA_DIR` / `TV_DATA_DIR` | *(empty: use `DATA_DIR`)* | Optional roots for movie and TV [downloads on separate drives](#downloads-on-separate-drives). |
 | `PLEX_CLAIM` | *(empty)* | Optional. Links a new Plex server to your account on its first start. Stops working within minutes. See [Jellyfin or Plex](#jellyfin-or-plex). |
 | `WATCHTOWER_SCHEDULE` | `0 0 4 * * *` | When Watchtower checks for updates (6-field cron). |
 
@@ -725,7 +757,7 @@ show correctly.
 | Gluetun fails after changing `VPN_PROVIDER` | Change all five provider settings together and clear the old sign-in, server filters and port. `scripts/setup.sh` lists mismatches. |
 | qBittorrent's port never updates | Check the port-sync messages in `docker logs qbittorrent`. A 401 from Gluetun means `GSP_GTN_API_KEY` doesn't match. A qBittorrent auth error means localhost bypass is off and `QBT_USERNAME`/`QBT_PASSWORD` aren't set. |
 | Sonarr or Radarr can't reach qBittorrent | Use host `gluetun`, not `qbittorrent`. |
-| Imports are copies, not hardlinks | `DATA_DIR` spans more than one filesystem, or an app has a different mount. Use the paths in [Wiring](#wiring-the-apps-together). |
+| Imports are copies, not hardlinks | `MOVIES_DATA_DIR` or `TV_DATA_DIR` is set, `DATA_DIR` spans more than one filesystem, or an app has a different mount. Use the paths in [Wiring](#wiring-the-apps-together). |
 | `Permission denied` on config or data | Run `sudo chown -R $PUID:$PGID config data`, using your values. |
 | Seedbox: nothing is pulled | Run `docker logs seedbox-pull`. It names the empty setting, or says `known_hosts` is missing. |
 | Seedbox: `bind source path does not exist` on start | There is no key at `SEEDBOX_KEY_FILE`. |

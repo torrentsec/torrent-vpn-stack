@@ -69,9 +69,21 @@ test('defaultsForPlatform', () => {
   assert.equal(linux.QBT_WEBUI_PORT, '8080');
   assert.equal(linux.CONFIG_DIR, './config');
   assert.equal(linux.DATA_DIR, './data');
+  assert.equal(linux.MOVIES_DATA_DIR, '');
+  assert.equal(linux.TV_DATA_DIR, '');
   assert.equal(env.defaultsForPlatform({ platform: 'win32', uid: -1, gid: -1 }).PUID, '1000');
   assert.equal(env.defaultsForPlatform({ platform: 'linux', uid: 0, gid: 0 }).PUID, '1000');
   assert.ok(env.defaultsForPlatform().TZ);
+});
+
+test('separate download folders round-trip, are kept, and can be cleared', () => {
+  const chosen = env.buildEnvValues({ moviesDataDir: 'D:/stack-data', tvDataDir: 'F:\\My TV' }, {});
+  const saved = env.parseEnv(env.serializeEnv(chosen));
+  assert.equal(saved.MOVIES_DATA_DIR, 'D:/stack-data');
+  assert.equal(saved.TV_DATA_DIR, 'F:\\My TV');
+  assert.equal(env.buildEnvValues({ services: [] }, saved).MOVIES_DATA_DIR, 'D:/stack-data');
+  assert.equal(env.buildEnvValues({ moviesDataDir: '' }, saved).MOVIES_DATA_DIR, '');
+  assert.equal(env.buildEnvValues({}, { DATA_DIR: '/x' }).TV_DATA_DIR, '');
 });
 
 test('buildEnvValues keeps existing secrets unless replaced', () => {

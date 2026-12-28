@@ -86,6 +86,8 @@
       installDir: state.defaults.installDir,
       dataDir: state.defaults.dataDir,
       customDataDir: false,
+      moviesDataDir: '',
+      tvDataDir: '',
       qbtPort: state.defaults.qbtPort,
       allowNetwork: false,
     };
@@ -686,9 +688,15 @@
   }
 
   // 6 ------------------------------------------------- Choose where files live
+  const FOLDER_CHOICES = { install: 'installDir', data: 'dataDir', movies: 'moviesDataDir', tv: 'tvDataDir' };
+
+  function showFolders() {
+    for (const name of Object.values(FOLDER_CHOICES)) $(FIELD_INPUTS[name]).value = choices[name];
+  }
+
   function renderLocation() {
-    $('install-dir').value = choices.installDir;
-    $('data-dir').value = choices.dataDir;
+    showFolders();
+    $('location-drives').open = Boolean(choices.moviesDataDir || choices.tvDataDir);
     $('qbt-port').value = String(choices.qbtPort);
     $('qbt-port').closest('.field').hidden = choices.mode === 'seedbox';
     $('allow-network').checked = choices.allowNetwork;
@@ -698,12 +706,12 @@
   }
 
   const FIELD_INPUTS = {
-    installDir: 'install-dir', dataDir: 'data-dir', qbtPort: 'qbt-port',
+    installDir: 'install-dir', dataDir: 'data-dir', moviesDataDir: 'movies-data-dir', tvDataDir: 'tv-data-dir', qbtPort: 'qbt-port',
   };
 
   async function checkFolders() {
     const result = await ask('checkFolders', {
-      installDir: choices.installDir, dataDir: choices.dataDir, qbtPort: choices.qbtPort, services: choices.services,
+      installDir: choices.installDir, dataDir: choices.dataDir, moviesDataDir: choices.moviesDataDir, tvDataDir: choices.tvDataDir, qbtPort: choices.qbtPort, services: choices.services,
       mode: choices.mode ?? 'vpn', seedbox: choices.mode === 'seedbox' ? seedboxRequest(choices.seedbox) : null,
     });
     if (result.ok) {
@@ -715,21 +723,27 @@
   }
 
   async function pick(kind) {
-    const current = kind === 'install' ? choices.installDir : choices.dataDir;
+    const current = choices[FOLDER_CHOICES[kind]] || choices.dataDir;
     const result = await ask('pickFolder', { kind, current });
     if (!result.ok || result.data.cancelled) return;
     if (kind === 'install') {
       choices.installDir = result.data.path;
       if (!choices.customDataDir) choices.dataDir = result.data.dataDir;
     } else {
-      choices.dataDir = result.data.path;
-      choices.customDataDir = true;
+      choices[FOLDER_CHOICES[kind]] = result.data.path;
+      if (kind === 'data') choices.customDataDir = true;
     }
-    $('install-dir').value = choices.installDir;
-    $('data-dir').value = choices.dataDir;
+    showFolders();
     clearFormErrors($('location-form'));
     checkFolders();
     announce(`Folder chosen: ${result.data.path}`);
+  }
+
+  function clearFolder(kind) {
+    choices[FOLDER_CHOICES[kind]] = '';
+    showFolders();
+    clearFormErrors($('location-form'));
+    announce('Folder cleared. The downloads and media folder will be used.');
   }
 
   function portProblem() {
@@ -776,6 +790,8 @@
       ['Apps', listNames(plainNames([...alwaysOn(), ...choices.services])), 'services'],
       ['Install folder', choices.installDir, 'location'],
       ['Downloads and media', choices.dataDir, 'location'],
+      ...(choices.moviesDataDir ? [['Film downloads', choices.moviesDataDir, 'location']] : []),
+      ...(choices.tvDataDir ? [['TV downloads', choices.tvDataDir, 'location']] : []),
       ['Who can open the apps', choices.allowNetwork ? 'Any device on your network' : 'Only this computer', 'location'],
       ...(seedbox ? [] : [['qBittorrent port', String(choices.qbtPort), 'location']]),
     ];
@@ -1582,14 +1598,15 @@
 
   function updateUninstall() {
     const deleting = $('delete-data').checked;
-    const { configDir, dataDir } = savedSettings();
+    const { configDir, dataDir, stagingDirs = [] } = savedSettings();
+    const folders = [configDir, dataDir, ...stagingDirs];
     const dir = $('uninstall-path').textContent;
     // The character after the folder must be a separator: /a/b does not hold /a/bc.
     const inside = (folder) => Boolean(folder) && folder.startsWith(dir) && /^[\\/]/.test(folder.slice(dir.length));
     $('delete-warning').hidden = !deleting;
-    $('delete-path').textContent = [configDir, dataDir].filter(inside).join('\n') || dir;
-    $('delete-outside').textContent = [configDir, dataDir].some((d) => d && !inside(d))
-      ? `Not deleted, because it is outside the install folder: ${[configDir, dataDir].filter((d) => d && !inside(d)).join(', ')}` : '';
+    $('delete-path').textContent = folders.filter(inside).join('\n') || dir;
+    $('delete-outside').textContent = folders.some((d) => d && !inside(d))
+      ? `Not deleted, because it is outside the install folder: ${folders.filter((d) => d && !inside(d)).join(', ')}` : '';
     $('uninstall-confirm-label').textContent = deleting
       ? 'I understand my downloads, media and settings will be deleted for good' : 'I want to remove these apps';
     $('uninstall-submit').textContent = deleting ? 'Uninstall and delete everything' : 'Uninstall';
@@ -1688,6 +1705,10 @@
     $('location-form').addEventListener('submit', submitLocation);
     click('pick-install', () => pick('install'));
     click('pick-data', () => pick('data'));
+    for (const kind of ['movies', 'tv']) {
+      click(`pick-${kind}`, () => pick(kind));
+      click(`clear-${kind}`, () => clearFolder(kind));
+    }
     $('allow-network').addEventListener('change', () => { $('allow-network-warning').hidden = !$('allow-network').checked; });
     click('start-install', startInstall);
     click('progress-cancel', cancel);

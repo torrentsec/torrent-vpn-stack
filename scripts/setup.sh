@@ -24,6 +24,8 @@ fi
 
 config_dir="$(env_get CONFIG_DIR)"; config_dir="${config_dir:-./config}"
 data_dir="$(env_get DATA_DIR)";     data_dir="${data_dir:-./data}"
+movies_data_dir="$(env_get MOVIES_DATA_DIR)"; movies_data_dir="${movies_data_dir:-$data_dir}"
+tv_data_dir="$(env_get TV_DATA_DIR)"; tv_data_dir="${tv_data_dir:-$data_dir}"
 puid="$(env_get PUID)"; puid="${puid:-1000}"
 pgid="$(env_get PGID)"; pgid="${pgid:-1000}"
 
@@ -33,6 +35,8 @@ dirs=(
   "$config_dir"/{qbittorrent,prowlarr,sonarr,radarr,lidarr,bazarr,jellyfin,plex,seerr,sabnzbd,recyclarr,seedbox-pull}
   "$data_dir"/torrents/{incomplete,tv,movies,music}
   "$data_dir"/media/{tv,movies,music}
+  "$movies_data_dir/torrents/movies"
+  "$tv_data_dir/torrents/tv"
 )
 download_mode="$(env_get DOWNLOAD_MODE | tr '[:upper:]' '[:lower:]')"; download_mode="${download_mode:-vpn}"
 if [[ "$download_mode" == seedbox ]]; then

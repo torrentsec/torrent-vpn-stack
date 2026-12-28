@@ -277,11 +277,24 @@ function createBackend({
     throw problem('FOLDER_NOT_EMPTY', `Choose an empty folder instead of ${dir}`, { field: 'installDir' });
   }
 
-  function assertDataFolder(installDir, dataDir) {
+  function assertDataFolders({ installDir, ...choices }) {
     const inside = (parent, child) => child === parent || child.startsWith(parent + path.sep);
-    if (inside(dataDir, installDir) || inside(path.join(installDir, 'config'), dataDir) || inside(path.join(installDir, 'services'), dataDir)) {
-      throw problem('INVALID_REQUEST', 'Keep downloads in their own folder, separate from the install folder itself.', { field: 'dataDir' });
+    for (const field of ['dataDir', 'moviesDataDir', 'tvDataDir']) {
+      const folder = choices[field];
+      if (folder && (inside(folder, installDir) || inside(path.join(installDir, 'config'), folder) || inside(path.join(installDir, 'services'), folder))) {
+        throw problem('INVALID_REQUEST', 'Keep downloads in their own folder, separate from the install folder itself.', { field });
+      }
     }
+  }
+
+  /** Folder settings for .env. The data folder chosen again counts as blank, so imports stay instant. */
+  function folderChoices({ installDir, dataDir, moviesDataDir, tvDataDir }) {
+    const separate = (folder) => (folder && folder !== dataDir ? folder : '');
+    return {
+      dataDir: dataDir === path.join(installDir, 'data') ? './data' : dataDir,
+      moviesDataDir: separate(moviesDataDir),
+      tvDataDir: separate(tvDataDir),
+    };
   }
 
   function assertPlan(choices) {
@@ -510,9 +523,9 @@ function createBackend({
       return { rows, canContinue: result.installed && result.running && result.composeOk };
     },
 
-    async checkFolders({ installDir, dataDir, qbtPort, services, mode = 'vpn', seedbox = null }) {
+    async checkFolders({ installDir, dataDir, moviesDataDir, tvDataDir, qbtPort, services, mode = 'vpn', seedbox = null }) {
       await assertFolderUsable(installDir);
-      assertDataFolder(installDir, dataDir);
+      assertDataFolders({ installDir, dataDir, moviesDataDir, tvDataDir });
       assertPlan(mode === 'seedbox' ? { services, mode, seedbox: seedbox ?? {} } : { services, qbtPort, mode });
       return { freeBytes: await freeDiskSpace(dataDir) };
     },
@@ -520,7 +533,7 @@ function createBackend({
     async pickFolder({ kind, current }) {
       const picked = await ui.pickFolder({ kind, current });
       if (!picked) return { cancelled: true };
-      if (kind === 'data') return { path: picked };
+      if (kind !== 'install') return { path: picked };
       // A folder with other things in it gets a new subfolder instead.
       let target = picked;
       try {
@@ -568,7 +581,7 @@ function createBackend({
         if (seedboxMode) assertSeedbox(choices.seedbox);
         else assertVpn(choices.vpn, { qbtPort: choices.qbtPort });
         await assertFolderUsable(choices.installDir);
-        assertDataFolder(choices.installDir, choices.dataDir);
+        assertDataFolders(choices);
         const wanted = seedboxMode ? {
           mode: 'seedbox',
           seedbox: choices.seedbox,
@@ -577,13 +590,13 @@ function createBackend({
           knownHosts: pendingKnownHosts ?? undefined,
           services: choices.services,
           bindAddress: choices.allowNetwork ? '0.0.0.0' : '127.0.0.1',
-          dataDir: choices.dataDir === path.join(choices.installDir, 'data') ? './data' : choices.dataDir,
+          ...folderChoices(choices),
         } : {
           ...vpnChoices(choices.vpn),
           services: choices.services,
           qbtPort: choices.qbtPort,
           bindAddress: choices.allowNetwork ? '0.0.0.0' : '127.0.0.1',
-          dataDir: choices.dataDir === path.join(choices.installDir, 'data') ? './data' : choices.dataDir,
+          ...folderChoices(choices),
         };
         if (seedboxMode && choices.seedbox.keySource === 'generated' && !pendingKey) {
           throw problem('INVALID_CHOICES', 'Create a key first, then add the public key to your seedbox.', { field: 'keySource' });
@@ -662,7 +675,7 @@ function createBackend({
       const health = summariseHealth(parseComposePs(ps.stdout), found.services);
       const checked = await verify(found.installDir, 1);
       const downloads = await fetchDownloads({
-        configDir: found.settings.configDir, dataDir: found.settings.dataDir,
+        configDir: found.settings.configDir, dataDir: found.settings.dataDir, stagingDirs: found.settings.stagingDirs,
         services: found.services, mode: found.mode, fetchImpl,
         seedbox: found.settings.seedbox, samples: downloadSamples,
       }).catch(() => ({ items: [], recent: [], errors: [], copyingBytes: null }));

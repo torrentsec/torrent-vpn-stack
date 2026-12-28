@@ -24,6 +24,18 @@ jobs:
       - name: Every toggle on
         run: docker compose --profile '*' config --quiet
 
+      - name: Separate download folders are mounted inside /data only when set
+        run: |
+          docker compose --profile '*' config --format json > unset.json
+          MOVIES_DATA_DIR=/mnt/d docker compose --profile '*' config --format json > set.json
+          for app in radarr sabnzbd qbittorrent; do
+            jq -e --arg app "$app" --arg src "$PWD/data/torrents/movies" '.services[$app].volumes
+              | any(.source == $src and .target == "/torrents/movies")
+              and all(.target != "/data/torrents/movies")' unset.json
+            jq -e --arg app "$app" '.services[$app].volumes
+              | any(.source == "/mnt/d/torrents/movies" and .target == "/data/torrents/movies")' set.json
+          done
+
       - name: Plex is a toggle of its own and not part of "all"
         run: |
           docker compose --profile plex config --format json > plex.json

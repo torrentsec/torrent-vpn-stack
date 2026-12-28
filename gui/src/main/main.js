@@ -42,6 +42,7 @@ const ui = {
   async pickFolder({ kind, current }) {
     const title = {
       install: 'Choose where to install', data: 'Choose a folder for downloads and media', backup: 'Choose where to save the backup',
+      movies: 'Choose a folder for film downloads', tv: 'Choose a folder for TV downloads',
     }[kind];
     let start = current;
     while (!fs.existsSync(start) && path.dirname(start) !== start) start = path.dirname(start);
