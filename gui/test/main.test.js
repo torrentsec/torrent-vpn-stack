@@ -701,6 +701,55 @@ test('seedbox install, dashboard and changes stay in seedbox mode', async (t) =>
   assert.equal(s.env().SEEDBOX_HOST, 'new-seedbox.example.com');
 });
 
+
+test('connect with remember ticked saves password and HTTPS settings, preserving local overrides', async (t) => {
+  // Regression v0.3.6: deriveHttpBase was used in backend.js but never
+  // imported, so Remember threw ReferenceError, swallowed as a single
+  // generic "Did not finish" row and nothing was saved to .env.
+  const fetchImpl = async (url) => {
+    const reply = (text, headers = {}) => ({
+      status: 200, text: async () => text,
+      headers: { get: (n) => headers[n.toLowerCase()] ?? null, getSetCookie: () => headers['set-cookie'] ? [headers['set-cookie']] : [] },
+    });
+    if (String(url).includes('/api/v2/auth/login')) return reply('Ok.', { 'set-cookie': 'SID=abc; path=/' });
+    if (String(url).includes('/api/v2/app/preferences')) return reply('{}');
+    if (String(url).includes('/api/v2/torrents/categories')) return reply('{}');
+    if (String(url).includes('/api/v2/torrents/')) return reply('');
+    return reply('{}');
+  };
+  const s = setUp(t, { docker: seedboxDocker(), backend: { sshExec: sshFake(), fetchImpl } });
+  const details = seedboxDetails({
+    host: 'tree.seedhost.eu', user: 'desyser', remoteDir: '/home21/desyser/downloads',
+    qbtUrl: 'https://tree.seedhost.eu/desyser/qbittorrent/', qbtUsername: 'desyser',
+  });
+  ok(await s.call('generateSeedboxKey'));
+  assert.equal(ok(await s.call('testSeedbox', { seedbox: details })).ok, true);
+  ok(await s.call('install', {
+    mode: 'seedbox', vpn: null, seedbox: details, services: ['sonarr'],
+    installDir: s.installDir, dataDir: path.join(s.installDir, 'data'), qbtPort: 8080, allowNetwork: false,
+  }));
+  // Daniel's local overrides, added by hand after install.
+  const envFile = path.join(s.installDir, '.env');
+  fs.appendFileSync(envFile, '');
+  let text = fs.readFileSync(envFile, 'utf8')
+    .replace(/^COMPOSE_FILE=.*$/m, 'COMPOSE_FILE=compose.seedbox.yaml;compose.override.yaml')
+    .replace(/^DATA_DIR=.*$/m, 'DATA_DIR=E:/stack-data');
+  fs.writeFileSync(envFile, text);
+
+  const data = ok(await s.call('wireApps', { seedboxQbtPassword: 'fake-password-123', rememberSeedboxQbtPassword: true }));
+  assert.ok(data.wiring.length > 1, JSON.stringify(data.wiring));
+  assert.ok(!data.wiring.some((r) => /did not finish/i.test(r.detail)), JSON.stringify(data.wiring));
+  const env = s.env();
+  assert.equal(env.SEEDBOX_QBT_PASSWORD, 'fake-password-123');
+  assert.equal(env.SEEDBOX_HTTP_BASE, 'https://tree.seedhost.eu/desyser/downloads');
+  assert.equal(env.SEEDBOX_HTTP_USER, 'desyser');
+  assert.equal(env.SEEDBOX_HTTP_PASSWORD, 'fake-password-123');
+  assert.equal(env.SEEDBOX_HTTP_STREAMS, '16');
+  assert.equal(env.COMPOSE_FILE, 'compose.seedbox.yaml;compose.override.yaml', 'override preserved');
+  assert.equal(env.DATA_DIR, 'E:/stack-data', 'override preserved');
+  assert.ok(!JSON.stringify(data).includes('fake-password-123'), 'password not in report');
+});
+
 test('demo seedbox mode is labelled sample data and never claims protection', async (t) => {
   const s = setUp(t, { backend: { forcedDemo: true, settings: createSettings(null) } });
   assert.deepEqual(ok(await s.call('checkSeedbox', { seedbox: seedboxDetails() })).problems, []);

@@ -12,7 +12,7 @@ const { translateError, translateLogLines } = require('../core/errors');
 const { summariseHealth } = require('../core/health');
 const install = require('../core/install');
 const { getProvider } = require('../core/providers');
-const { SEEDBOX_PROVIDERS, generateSeedboxKey, parseQbtUrl, validateSeedbox } = require('../core/seedbox');
+const { SEEDBOX_PROVIDERS, deriveHttpBase, generateSeedboxKey, parseQbtUrl, validateSeedbox } = require('../core/seedbox');
 const { wireApps } = require('../core/wiring');
 const { fetchDownloads } = require('../core/downloads');
 const { createDemoHandlers } = require('./demo');
@@ -323,8 +323,15 @@ function createBackend({
             remembered.SEEDBOX_HTTP_PASSWORD = seedboxQbtPassword;
             if (!env.SEEDBOX_HTTP_STREAMS) remembered.SEEDBOX_HTTP_STREAMS = '16';
           }
-          await fs.promises.writeFile(envFile,
-            serializeEnv(remembered, existing), { mode: 0o600 }).catch(() => {});
+          try {
+            await fs.promises.writeFile(envFile, serializeEnv(remembered, existing), { mode: 0o600 });
+          } catch (error) {
+            // Never claim remembered when the file was not written.
+            log(`Could not save the remembered seedbox password: ${error.message}`);
+            return [{ app: 'qbittorrent', action: 'Remember seedbox password', status: 'failed',
+              detail: `The password could not be saved to the settings file (${redactSecrets(error.message, secrets())}). `
+                + 'Check the install folder is writable, then run Connect my apps again.' }];
+          }
         }
       }
       if (found.mode !== 'seedbox' && !env.QBT_PASSWORD) {
@@ -345,7 +352,12 @@ function createBackend({
         fetchImpl,
       });
     } catch (error) {
-      return [{ app: 'qbittorrent', action: 'Connect your apps', status: 'failed', detail: 'Connecting did not finish. Run it again from the dashboard.' }];
+      // Surface the cause plainly (secrets redacted) instead of a generic
+      // row that sends people in circles; the log keeps the same text.
+      const cause = redactSecrets(error?.message || String(error), secrets());
+      log(`Connecting your apps failed: ${cause}`);
+      return [{ app: 'qbittorrent', action: 'Connect your apps', status: 'failed',
+        detail: `Connecting did not finish: ${cause} Run it again from the dashboard.` }];
     }
   }
 
