@@ -81,6 +81,8 @@ jobs:
             "${env:ProgramFiles(x86)}\Stack Setup\Stack Setup.exe"
           )
           if ($entry.InstallLocation) { $candidates += Join-Path $entry.InstallLocation 'Stack Setup.exe' }
+          $uninstallDir = Split-Path ($entry.UninstallString -replace '^"([^"]+)".*', '$1')
+          $candidates += Join-Path $uninstallDir 'Stack Setup.exe' 
           $app = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $app) { throw "Installed app not found in: $($candidates -join '; ')" }
           Write-Host "Installed app: $app ($((Get-Item $app).Length) bytes)"
