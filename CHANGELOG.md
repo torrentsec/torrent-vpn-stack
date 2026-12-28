@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.0.4 — 28 December 2026
+
+- The Windows installer now does a clean install. It lists what it found, then
+  removes earlier copies of the app and entries whose files are gone, leaving one
+  "Stack Setup 1.0.4" entry in Windows Settings. Cancel changes nothing.
+- Older `Stack-Setup-*.exe` files in Downloads, Desktop and Public are moved to
+  `Old Stack Setup installers\<date>` beside where they were, never deleted.
+- Your setup folder, `config/`, `.env`, downloads and media are not touched. If
+  the app's own folder holds any of them, the installer stops before changing
+  anything.
+- Help has a new list, "What installing a new version cleans up".
+
 ## v1.0.3 — 28 December 2026
 
 - **Connect my apps** has optional "Downloads username (if different)" and
@@ -7,6 +19,7 @@
   where the HTTPS downloads sign-in is not the qBittorrent one. They are saved
   only if you tick Remember. Left blank, the qBittorrent sign-in is used as
   before, and a separate downloads password saved earlier is kept.
+
 
 ## v1.0.2 — 28 December 2026
 

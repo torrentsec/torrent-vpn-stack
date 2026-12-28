@@ -5,6 +5,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { KEPT, describePlan, findCleanInstall } = require('../core/cleaninstall');
 const config = require('../core/config');
 const { MIN_COMPOSE_VERSION, createDockerClient, freeDiskSpace, isPortFree, parseComposePs } = require('../core/docker');
 const { SECRET_KEYS, parseEnv, redactSecrets, serializeEnv } = require('../core/env');
@@ -74,6 +75,7 @@ function createBackend({
   demoDelayMs = 700,
   sshExec = null,
   clock = () => new Date(),
+  findCleanup = findCleanInstall,
 }) {
   const defaultInstallDir = path.join(homedir, 'stack-setup');
   let operation = null; // { name, controller, cancellable }
@@ -880,6 +882,20 @@ function createBackend({
 
     async openDocker() {
       return { opened: Boolean(await ui.openDocker()) };
+    },
+
+    /** What the Windows installer would replace. Only looks; changes nothing. */
+    async getCleanup() {
+      const found = await findInstall();
+      const { configDir, dataDir, stagingDirs = [] } = found?.settings ?? {};
+      const plan = await findCleanup({
+        platform,
+        folders: ui.installerFolders?.() ?? [],
+        protectedDirs: [found?.installDir ?? defaultInstallDir, configDir, dataDir, ...stagingDirs],
+        now: clock(),
+      });
+      const lines = plan.supported ? describePlan(plan) : ['Only the Windows installer does this. On this computer, replace the old app yourself.'];
+      return { lines, kept: KEPT };
     },
 
     async backup() {

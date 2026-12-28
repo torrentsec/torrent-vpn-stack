@@ -73,6 +73,14 @@ const ui = {
   async copyText(text) {
     clipboard.writeText(text);
   },
+  // The same folders as build/installer.nsh. Folders inside them are not searched.
+  installerFolders() {
+    const shared = process.env.PUBLIC;
+    return [
+      app.getPath('downloads'), app.getPath('desktop'),
+      ...(shared ? [shared, path.join(shared, 'Downloads'), path.join(shared, 'Desktop')] : []),
+    ];
+  },
 };
 
 function fromOurPage(event) {

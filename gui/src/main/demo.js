@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('node:path');
+const { KEPT } = require('../core/cleaninstall');
 const { ALWAYS_ON, alwaysOnFor, getPreset, getService, serviceUrl } = require('../core/config');
 const { generateSeedboxKey, parseQbtUrl, validateSeedbox } = require('../core/seedbox');
 const { translateLogLines } = require('../core/errors');
@@ -359,6 +360,10 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
 
     async openDocker() {
       return { opened: false };
+    },
+
+    async getCleanup() {
+      return { lines: ['Sample result: nothing to clean up.'], kept: KEPT };
     },
 
     wireApps: () => play('wireApps', async () => ({ wiring: demoWiring() })),

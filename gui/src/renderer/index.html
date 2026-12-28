@@ -625,6 +625,12 @@
           <li><button type="button" class="button" data-go="logs">View activity log</button><span>See problems in plain words first.</span></li>
           <li><button type="button" class="button" data-go="settings">Undo a settings change</button><span>Settings can restore an earlier backup.</span></li>
         </ul>
+        <details id="cleanup-details">
+          <summary>What installing a new version cleans up</summary>
+          <p>On Windows, the installer removes earlier copies of this app and moves old installer files into a dated folder. This is what it would find now. Looking changes nothing.</p>
+          <ul class="plain-list" id="cleanup-rows" aria-label="What would be cleaned up"><li>Looking…</li></ul>
+          <p id="cleanup-kept"></p>
+        </details>
       </section>
 
       <section data-view="wiring" hidden>

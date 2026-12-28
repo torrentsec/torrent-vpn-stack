@@ -65,6 +65,37 @@ to open them. Only go past a warning if you trust where the file came from.
 | macOS | Open the `.dmg` and drag the app to **Applications**. | Try to open it once, then go to **System Settings → Privacy & Security** and choose **Open Anyway**. If that isn't offered, build the app yourself. |
 | Linux | Make the `.AppImage` executable (`chmod +x`), then run it. | If it doesn't start, your system may need FUSE, which AppImages use. |
 
+### Clean install on Windows
+
+Run the new installer over the old version; there is no need to uninstall first.
+If it finds anything to clean up, it shows a list. **Cancel** changes nothing.
+
+| Found | What happens | Undo |
+|---|---|---|
+| An earlier copy of the app for your user | Its own uninstaller runs silently. Only the app is removed. | Run its installer again. |
+| A copy installed for everyone on the PC | The same, after Windows asks for permission. If you refuse, it stays and the installer says so. | Run its installer again. |
+| An entry in Windows Settings whose uninstaller is gone, with its dead shortcuts | The entry is removed. | Not needed: it pointed at nothing. |
+| Older `Stack-Setup-<version>-<arch>.exe` files in Downloads, Desktop and Public | Moved to `Old Stack Setup installers\<date>` in the same place, once the new version is installed. | Move them back. |
+
+Afterwards Windows Settings has one entry, with the new version number.
+
+**Never removed:** your install folder (`stack-setup` in your home folder unless
+you chose another), `config/`, `.env`, `backups/`, downloads, media, Docker, and
+the app's own `settings.json`.
+
+- If the app's program folder holds a setup or media, the installer stops before
+  changing anything and names the folder. Move your files out, then try again.
+- Folders inside Downloads, Desktop and Public are not searched. A folder that
+  looks like a setup or media folder is skipped. The installer you are running,
+  newer ones, and files with any other name stay where they are.
+- A silent install (`/S`) shows no list. It leaves copies installed for everyone,
+  because removing those needs permission. It stops with exit code 2 if the
+  program folder holds your files.
+
+To see the list at any time, open **Help** in the app and choose **What
+installing a new version cleans up**. That only looks. macOS and Linux have no
+installer to do this, so replace the old app file yourself.
+
 ### First run
 
 1. **Welcome.** Choose **Get started**, or **Try the demo** to look around first.
@@ -446,6 +477,7 @@ src/core/        no Electron code; usable from Node directly
   env.js         reading and writing .env, key checks, hiding secrets
   docker.js      Docker checks, running Compose, ports, disk space
   install.js     install, verify, back up, restore, uninstall
+  cleaninstall.js  what a new version replaces, by the rules in build/installer.nsh
   health.js      container states → plain-language status
   errors.js      error text → explanation and suggested fix
   mock.js        demo backend
@@ -462,7 +494,7 @@ src/main/
   settings.js    remembers the install folder, provider and demo choice
   links.js       websites that may open in the browser
 src/renderer/    the window: one HTML page, one stylesheet, three scripts
-build/           app icon
+build/           app icon, and installer.nsh for the clean install on Windows
 docs/            UX.md
 scripts/         screenshot.js, make-icon.js
 test/            node:test suites

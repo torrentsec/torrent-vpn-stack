@@ -809,6 +809,14 @@ about what is untested. Never commit `.env`, keys or passwords.
 
 ## Upgrading from older versions
 
+**Desktop app on Windows:** run the new installer. From v1.0.4 it lists earlier
+copies of the app and old installer files, then removes the copies and moves the
+files into a dated folder. Your stack folder, `config/`, `.env`, downloads and
+media are not touched. [What it removes](gui/README.md#clean-install-on-windows)
+has the full list. On macOS and Linux, replace the old app file yourself.
+
+**From the original repository:**
+
 This repository was previously called `qbittorrent-protonvpn-docker`, when
 ProtonVPN was the only provider and there was no desktop app. Old links
 redirect here. An existing ProtonVPN `.env` keeps working unchanged:

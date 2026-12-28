@@ -1616,6 +1616,15 @@
     );
   }
 
+  // --------------------------------------------- What a new version cleans up
+  async function showCleanup() {
+    if (!$('cleanup-details').open) return;
+    const result = await ask('getCleanup');
+    const lines = result.ok ? result.data.lines : ['This could not be checked. Close this list and open it to try again.'];
+    $('cleanup-rows').replaceChildren(...lines.map((line) => h('li', {}, line)));
+    $('cleanup-kept').textContent = result.ok ? result.data.kept : '';
+  }
+
   // -------------------------------------------------------------- Uninstall
   function renderUninstall() {
     $('uninstall-form').reset();
@@ -1760,6 +1769,7 @@
     $('login-form').addEventListener('submit', submitLogin);
     click('find-password', findPassword);
     click('load-log', loadLog);
+    $('cleanup-details').addEventListener('toggle', showCleanup);
     $('uninstall-form').addEventListener('submit', submitUninstall);
     $('uninstall-form').addEventListener('change', updateUninstall);
 

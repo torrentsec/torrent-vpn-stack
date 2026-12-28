@@ -346,7 +346,7 @@ test('demo mode touches neither Docker nor the disk', async (t) => {
     ['update', { allowIncompleteBackup: false }], ['changeServices', { services: ['jellyfin'] }],
     ['changeVpn', { vpn: vpnOf('airvpn') }], ['changePort', { vpn: vpnOf('airvpn', { forwardedPort: '40000' }) }],
     ['changeProvider', { vpn: vpnOf('mullvad', {}, { noPortAccepted: true }) }], ['getDashboard'], ['changeLogin', { username: 'a', password: 'b' }],
-    ['getTemporaryPassword'], ['getLogs', { service: 'gluetun' }], ['openApp', { service: 'jellyfin' }], ['openDocker'], ['backup'],
+    ['getTemporaryPassword'], ['getLogs', { service: 'gluetun' }], ['openApp', { service: 'jellyfin' }], ['openDocker'], ['getCleanup'], ['backup'],
     ['cancelInstall'], ['uninstall', { keepData: false, confirm: 'uninstall-confirmed' }], ['setDemo', { on: false }], ['getState'],
   ];
   for (const [name, request] of requests) {
@@ -358,6 +358,24 @@ test('demo mode touches neither Docker nor the disk', async (t) => {
   assert.equal(s.docker.calls.length, 0);
   assert.deepEqual(s.opened, []);
   assert.deepEqual(fs.readdirSync(s.homedir), []);
+});
+
+test('the clean-up list protects the folders in use', async (t) => {
+  let asked;
+  const s = setUp(t, {
+    backend: {
+      findCleanup: async (options) => {
+        asked = options;
+        return { supported: true, label: 'Stack Setup 1.0.3', remove: [], move: [], left: [] };
+      },
+    },
+  });
+  assert.match(ok(await s.call('getCleanup')).lines[0], /^Nothing to clean up/);
+  assert.ok(asked.protectedDirs.includes(s.installDir), 'the usual folder counts before anything is set up');
+  const dataDir = path.join(s.homedir, 'media');
+  ok(await s.call('install', s.choices({ dataDir })));
+  assert.match(ok(await s.call('getCleanup')).kept, /\.env/);
+  for (const dir of [s.installDir, path.join(s.installDir, 'config'), dataDir]) assert.ok(asked.protectedDirs.includes(dir), dir);
 });
 
 test('settings survive damage and never hold anything else', (t) => {

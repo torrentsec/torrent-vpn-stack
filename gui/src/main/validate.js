@@ -200,6 +200,7 @@ const VALIDATORS = Object.freeze({
     return { service: oneOf(shape(v, ['service']).service, withPage) };
   },
   openDocker: nothing,
+  getCleanup: nothing,
   backup: nothing,
   restoreBackup: nothing,
   setTranscoding: (v) => ({ on: boolean(shape(v, ['on']).on) }),

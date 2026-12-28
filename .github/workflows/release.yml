@@ -65,8 +65,36 @@ jobs:
         shell: pwsh
         run: |
           $installer = Get-ChildItem gui/dist/*.exe | Select-Object -First 1
-          Start-Process $installer.FullName -ArgumentList '/S' -Wait
-          Start-Sleep 5
+          # Leftovers for the clean install to find, and files it must not touch.
+          $downloads = Join-Path $env:USERPROFILE 'Downloads'
+          $stack = Join-Path $env:USERPROFILE 'stack-setup'
+          New-Item -ItemType Directory -Force $downloads, "$stack\config", "$stack\data\media\movies" | Out-Null
+          $kept = "$stack\.env", "$stack\.stack-setup.json", "$stack\config\app.xml", "$stack\data\media\movies\film.mkv", "$downloads\Stack-Setup-99.0.0-x64.exe", "$downloads\Stack-Setup-notes.exe"
+          $old = 'Stack-Setup-0.4.1-x64.exe', 'Stack-Setup-1.0.0-x64 (1).exe'
+          foreach ($file in $kept) { Set-Content -LiteralPath $file 'keep' }
+          foreach ($name in $old) { Set-Content -LiteralPath "$downloads\$name" 'old' }
+          $stale = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\stack-setup-stale-test'
+          New-Item $stale -Force | Out-Null
+          Set-ItemProperty $stale DisplayName 'Stack Setup 0.1.0'
+          Set-ItemProperty $stale Publisher 'torrentsec'
+          Set-ItemProperty $stale UninstallString '"C:\missing\Stack Setup\Uninstall Stack Setup.exe" /currentuser'
+          # Twice: the second run replaces a working copy.
+          foreach ($run in 1, 2) {
+            $setup = Start-Process $installer.FullName -ArgumentList '/S' -Wait -PassThru
+            if ($setup.ExitCode -ne 0) { throw "Install $run ended with code $($setup.ExitCode)" }
+            Start-Sleep 5
+          }
+          $version = (Get-Content gui/package.json -Raw | ConvertFrom-Json).version
+          $labels = @(Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -match '^Stack Setup' | ForEach-Object DisplayName)
+          if ($labels.Count -ne 1 -or $labels[0] -ne "Stack Setup $version") { throw "Expected one entry for $version, found: $($labels -join '; ')" }
+          foreach ($file in $kept) {
+            if ((Get-Content -LiteralPath $file -ErrorAction SilentlyContinue) -ne 'keep') { throw "Clean install touched $file" }
+          }
+          foreach ($name in $old) {
+            if (Test-Path -LiteralPath "$downloads\$name") { throw "Old installer not moved: $name" }
+            if (-not (Get-ChildItem -LiteralPath "$downloads\Old Stack Setup installers" -Recurse -File | Where-Object Name -eq $name)) { throw "Old installer lost: $name" }
+          }
+          Write-Host "Clean install left one entry and kept every other file"
           $entry = @(
             Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue
             Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue
