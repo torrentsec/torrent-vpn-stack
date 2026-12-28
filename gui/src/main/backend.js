@@ -14,6 +14,7 @@ const install = require('../core/install');
 const { getProvider } = require('../core/providers');
 const { SEEDBOX_PROVIDERS, generateSeedboxKey, parseQbtUrl, validateSeedbox } = require('../core/seedbox');
 const { wireApps } = require('../core/wiring');
+const { fetchDownloads } = require('../core/downloads');
 const { createDemoHandlers } = require('./demo');
 const { describeProblem, problem, technicalText } = require('./problems');
 const { assessProtection } = require('./protection');
@@ -647,6 +648,10 @@ function createBackend({
       if (!ps.ok) throw Object.assign(new Error('docker compose ps failed'), { stderr: ps.stderr });
       const health = summariseHealth(parseComposePs(ps.stdout), found.services);
       const checked = await verify(found.installDir, 1);
+      const downloads = await fetchDownloads({
+        configDir: found.settings.configDir, dataDir: found.settings.dataDir,
+        services: found.services, mode: found.mode, fetchImpl,
+      }).catch(() => ({ items: [], recent: [], errors: [], copyingBytes: null }));
       return {
         ...checked,
         mode: found.mode,
@@ -657,6 +662,7 @@ function createBackend({
           ? { task: false, port: null, text: '' }
           : portAdvice(getProvider(found.settings.provider), found.settings.forwardedPort),
         health,
+        downloads,
         installDir: found.installDir,
         settings: found.settings,
         services: health.services.map((s) => ({ ...s, appName: getService(s.id).appName, hasPage: getService(s.id).port !== null })),

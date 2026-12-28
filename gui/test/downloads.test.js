@@ -1,0 +1,111 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const { fetchDownloads, percentOf, stateLabel } = require('../src/core/downloads');
+const { tempDir } = require('./helpers');
+
+function configWithKeys(t, apps = ['sonarr', 'radarr']) {
+  const dir = tempDir(t);
+  for (const app of apps) {
+    fs.mkdirSync(path.join(dir, app), { recursive: true });
+    fs.writeFileSync(path.join(dir, app, 'config.xml'), `<Config><ApiKey>${app}-key</ApiKey></Config>`);
+  }
+  return dir;
+}
+
+const jsonResponse = (body, status = 200) => ({
+  status,
+  headers: { get: () => null, getSetCookie: () => [] },
+  text: async () => JSON.stringify(body),
+});
+
+test('progress percent is clamped and handles unknown sizes', () => {
+  assert.equal(percentOf(1000, 250), 75);
+  assert.equal(percentOf(1000, 0), 100);
+  assert.equal(percentOf(1000, 2000), 0);
+  assert.equal(percentOf(0, 0), null);
+});
+
+test('state labels cover seedbox stages', () => {
+  assert.equal(stateLabel({ status: 'downloading' }, { mode: 'seedbox', copied: false }).label,
+    'Downloading on the seedbox');
+  assert.equal(stateLabel({ status: 'completed', sizeleft: 0 }, { mode: 'seedbox', copied: false }).label,
+    'Copying home from the seedbox');
+  assert.equal(stateLabel({ status: 'completed', sizeleft: 0 }, { mode: 'seedbox', copied: true }).label,
+    'Importing into your library');
+  assert.equal(stateLabel({ status: 'warning' }, { mode: 'vpn', copied: false }).state, 'attention');
+});
+
+test('queue items aggregate Sonarr and Radarr with progress and recent imports', async (t) => {
+  const configDir = configWithKeys(t);
+  fs.mkdirSync(path.join(configDir, 'seedbox-pull'), { recursive: true });
+  fs.writeFileSync(path.join(configDir, 'seedbox-pull', 'ledger.tsv'),
+    'tv/Other Show S01E01/Other Show S01E01.mkv\t100\t1\n');
+  const seen = [];
+  const fetchImpl = async (url, init) => {
+    seen.push([url, init.headers['X-Api-Key']]);
+    if (url.includes(':8989') && url.includes('/queue')) {
+      return jsonResponse({ records: [{
+        id: 1, title: 'Harry Potter S01E01 2160p WEB-DL', status: 'downloading',
+        size: 7200000000, sizeleft: 1800000000, timeleft: '00:03:00', downloadClient: 'qBittorrent',
+      }, {
+        id: 2, title: 'Harry Potter S01E02 2160p WEB-DL', status: 'completed',
+        size: 7400000000, sizeleft: 0, downloadClient: 'qBittorrent',
+      }] });
+    }
+    if (url.includes(':7878') && url.includes('/queue')) return jsonResponse({ records: [] });
+    if (url.includes('/history')) {
+      return jsonResponse({ records: [
+        { id: 9, eventType: 'downloadFolderImported', sourceTitle: 'Other Show S01E01' },
+        { id: 8, eventType: 'grabbed', sourceTitle: 'Ignored' },
+      ] });
+    }
+    return jsonResponse({}, 404);
+  };
+  const result = await fetchDownloads({
+    configDir, services: ['sonarr', 'radarr'], mode: 'seedbox', fetchImpl,
+  });
+  assert.equal(result.items.length, 2);
+  assert.equal(result.items[0].percent, 75);
+  assert.equal(result.items[0].label, 'Downloading on the seedbox');
+  assert.equal(result.items[0].timeleft, '00:03:00');
+  assert.equal(result.items[1].label, 'Copying home from the seedbox');
+  assert.equal(result.items[1].percent, 100);
+  assert.deepEqual(result.recent.map((r) => r.title), ['Other Show S01E01']);
+  assert.deepEqual(result.errors, []);
+  assert.ok(seen.every(([, key]) => key.endsWith('-key')));
+});
+
+test('empty queues and unreachable apps degrade gracefully', async (t) => {
+  const configDir = configWithKeys(t, ['sonarr']);
+  const empty = await fetchDownloads({
+    configDir, services: ['sonarr'], mode: 'vpn',
+    fetchImpl: async () => jsonResponse({ records: [] }),
+  });
+  assert.deepEqual(empty.items, []);
+  assert.deepEqual(empty.errors, []);
+
+  const down = await fetchDownloads({
+    configDir, services: ['sonarr', 'radarr'], mode: 'vpn',
+    fetchImpl: async () => { throw new Error('offline'); },
+  });
+  assert.deepEqual(down.items, []);
+  assert.equal(down.errors.length, 2);
+  assert.match(down.errors[0], /could not be reached|has not created/);
+});
+
+test('partial copy bytes are reported in seedbox mode', async (t) => {
+  const configDir = configWithKeys(t, ['sonarr']);
+  const dataDir = tempDir(t);
+  const folder = path.join(dataDir, 'torrents', 'tv', 'Show S01E01');
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, '.seedbox-pull.partial-1'), Buffer.alloc(1234));
+  const result = await fetchDownloads({
+    configDir, dataDir, services: ['sonarr'], mode: 'seedbox',
+    fetchImpl: async () => jsonResponse({ records: [] }),
+  });
+  assert.equal(result.copyingBytes, 1234);
+});

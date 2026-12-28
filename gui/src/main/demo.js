@@ -270,6 +270,18 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
         ...checked,
         mode,
         pullStatus: summary().pullStatus,
+        downloads: {
+          items: mode === 'seedbox' ? [{
+            id: 'demo-1', app: 'sonarr', appLabel: 'TV shows', title: 'Sample Show S01E01 2160p WEB-DL',
+            state: 'copying', label: 'Copying home from the seedbox', percent: 100,
+            size: 7400000000, sizeleft: 0, timeleft: null, downloadClient: 'qBittorrent', error: null,
+          }, {
+            id: 'demo-2', app: 'sonarr', appLabel: 'TV shows', title: 'Sample Show S01E02 2160p WEB-DL',
+            state: 'downloading', label: 'Downloading on the seedbox', percent: 62,
+            size: 7200000000, sizeleft: 2736000000, timeleft: '00:04:12', downloadClient: 'qBittorrent', error: null,
+          }] : [],
+          recent: [], errors: [], copyingBytes: mode === 'seedbox' ? 1100000000 : null,
+        },
         seedbox: mode === 'seedbox' ? { ...seedbox, api: parseQbtUrl(seedbox.qbtUrl) } : null,
         vpn: mode === 'seedbox' ? null : describeVpn({ settings: summary().settings, checks: checked.verification.checks }),
         health: { ...health, headline: `Demo: ${health.headline}` },

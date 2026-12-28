@@ -30,7 +30,7 @@
     },
     permission: 'https://docs.docker.com/engine/install/linux-postinstall/',
   };
-  const REFRESH_MS = 15000;
+  const REFRESH_MS = 5000; // dashboard poll: download progress should feel live
 
   let state = null; // what the main process knows
   let view = 'welcome';
@@ -1187,7 +1187,68 @@
       if (s.hasPage && s.state === 'running') actions.unshift(button('Open', () => openApp(s.id, 'dashboard-message'), 'open'));
       return statusRow({ status: s.state, label: s.plainName, detail: s.appName, text: s.statusText, actions });
     }));
+    renderDownloads(data.downloads);
     replace($('dashboard-checks'), checkRows(data.verification));
+  }
+
+
+  const formatBytes = (bytes) => {
+    if (!bytes) return '';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let value = bytes; let unit = 0;
+    while (value >= 1000 && unit < units.length - 1) { value /= 1000; unit += 1; }
+    return `${value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
+  };
+
+  const formatTimeleft = (timeleft) => {
+    if (!timeleft) return '';
+    const [hours, minutes] = String(timeleft).split(':').map(Number);
+    if (Number.isNaN(hours)) return '';
+    if (hours > 0) return `about ${hours}h ${minutes}m left`;
+    if (minutes > 0) return `about ${minutes}m left`;
+    return 'nearly done';
+  };
+
+  /** Queue items from Sonarr/Radarr, with progress, plus recent imports. */
+  function renderDownloads(downloads) {
+    const box = $('download-rows');
+    if (!box) return;
+    const items = downloads?.items ?? [];
+    const recent = downloads?.recent ?? [];
+    const errors = downloads?.errors ?? [];
+    if (!items.length && !recent.length) {
+      replace(box, [h('p', { class: 'hint' }, 'No downloads in progress.'),
+        ...errors.map((e) => h('p', { class: 'hint' }, e))]);
+      return;
+    }
+    const row = (item) => {
+      const detail = [item.label,
+        item.size ? formatBytes(item.size) : '',
+        item.state === 'downloading' ? formatTimeleft(item.timeleft) : '',
+        item.downloadClient ? `via ${item.downloadClient}` : '',
+        item.error ?? '',
+      ].filter(Boolean).join(' · ');
+      const bar = item.percent === null || item.percent === undefined ? null
+        : h('progress', {
+          class: 'download-bar', max: '100', value: String(item.percent),
+          'aria-label': `${item.title}: ${item.percent}% complete`,
+        });
+      return h('li', { class: 'download-row' },
+        h('div', { class: 'status-main' },
+          h('strong', {}, item.title),
+          h('p', {}, detail),
+          bar),
+        h('span', { class: 'status-text' },
+          item.percent === null || item.percent === undefined ? '' : `${item.percent}%`));
+    };
+    const copying = downloads?.copyingBytes
+      ? h('p', { class: 'hint' }, `Copying home: ${formatBytes(downloads.copyingBytes)} copied so far in the current file.`)
+      : null;
+    replace(box, [
+      h('ul', { class: 'status-list', 'aria-label': 'Downloads' }, [...items.map(row), ...recent.map(row)]),
+      copying,
+      ...errors.map((e) => h('p', { class: 'hint' }, e)),
+    ].filter(Boolean));
   }
 
   function renderDashboardSeedbox({ seedbox, pullStatus, isDemo }) {

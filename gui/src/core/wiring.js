@@ -556,5 +556,5 @@ async function wireApps({
 }
 
 module.exports = {
-  CATEGORIES, INDEXER_GUIDE, apiKeyFromXml, sabnzbdApiKey, bazarrConfig, recyclarrConfig, wireApps,
+  ARR, CATEGORIES, INDEXER_GUIDE, apiKeyFromXml, appApiKey, httpClient, sabnzbdApiKey, bazarrConfig, recyclarrConfig, wireApps,
 };
