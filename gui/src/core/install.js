@@ -14,6 +14,7 @@ const {
 } = require('./providers');
 const { parseComposePs } = require('./docker');
 const { cleanupLimits, hasSeparateHttpPassword, parsePullStatus, validateSeedbox } = require('./seedbox');
+const { overrideStagingDirs } = require('./staging');
 
 // Same layout as scripts/setup.sh.
 const CONFIG_FOLDERS = Object.freeze(['qbittorrent', 'prowlarr', 'sonarr', 'radarr', 'lidarr', 'bazarr', 'jellyfin', 'plex', 'seerr', 'sabnzbd', 'recyclarr', 'seedbox-pull']);
@@ -125,9 +126,15 @@ function storageDirs(dir, env) {
     configDir: path.resolve(dir, env.CONFIG_DIR || './config'),
     dataDir: path.resolve(dir, env.DATA_DIR || './data'),
     // Download folders with a root of their own, if any.
-    stagingDirs: [['MOVIES_DATA_DIR', 'movies'], ['TV_DATA_DIR', 'tv']]
-      .filter(([key]) => env[key])
-      .map(([key, name]) => path.join(path.resolve(dir, env[key]), 'torrents', name)),
+    stagingDirs: [...new Set([
+      ...[['MOVIES_DATA_DIR', 'movies'], ['TV_DATA_DIR', 'tv']]
+        .filter(([key]) => env[key])
+        .map(([key, name]) => path.join(path.resolve(dir, env[key]), 'torrents', name)),
+      // A drive mounted over /data/torrents in compose.override.yaml (for
+      // example F:/stack-data/torrents) is where partial copies really are;
+      // without this the Downloads page cannot see them or their speed.
+      ...overrideStagingDirs(dir, env),
+    ])],
   };
 }
 

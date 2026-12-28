@@ -118,7 +118,7 @@ Afterwards the app is a multi-page home for the stack (Calm Harbour theme):
 - **Home** — one plain-words status (“Not turned on yet”, “On and
   protected”, “On — downloads on your seedbox”), start/stop everything, and
   summary cards for Downloads, Media library and your connection.
-- **Downloads** — live list with progress, speed and time left; expandable
+- **Downloads** — live list with progress, per-download and total speed and time left; expandable
   details show connection, protocol, host, transport (HTTPS streams or SFTP),
   sizes, category, quality, indexer, paths and hash. Unknown values say
   “Not reported”, never a guess.

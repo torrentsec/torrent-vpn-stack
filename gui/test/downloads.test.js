@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { fetchDownloads, percentOf, stateLabel } = require('../src/core/downloads');
@@ -201,4 +202,52 @@ test('download details carry every reported data point, unknowns stay null', asy
   assert.equal(second.items[0].details.speedBps, 1000000); // 2MB in 2s
   assert.equal(second.items[0].details.etaSeconds, 1); // 1MB left at 1MB/s
   assert.equal(second.items[0].percent, 75);
+});
+
+test('override staging mounts are discovered, including Windows drives', () => {
+  const { parseOverrideMounts, overrideStagingDirs } = require('../src/core/staging');
+  const text = [
+    'services:',
+    '  seedbox-pull:',
+    '    volumes:',
+    '      - F:/stack-data/torrents:/data/torrents',
+    '      - D:/Movies:/movies',
+    '  radarr:',
+    '    volumes:',
+    '      - type: bind',
+    '        source: /mnt/films',
+    '        target: /data/torrents/movies',
+  ].join('\n');
+  assert.deepEqual(parseOverrideMounts(text).map((m) => m.source), ['F:/stack-data/torrents', '/mnt/films']);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'override-'));
+  fs.writeFileSync(path.join(dir, 'compose.override.yaml'), text);
+  assert.ok(overrideStagingDirs(dir, {}).some((d) => d.includes('stack-data')));
+});
+
+test('total copy speed and ETA sum the active downloads', async (t) => {
+  const configDir = configWithKeys(t, ['radarr']);
+  const dataDir = tempDir(t);
+  const staging = tempDir(t);
+  const folder = path.join(staging, 'movies', 'Gunche.2026.1080p');
+  fs.mkdirSync(folder, { recursive: true });
+  const partial = path.join(folder, '.seedbox-pull.partial-1');
+  fs.writeFileSync(partial, Buffer.alloc(1000000));
+  const record = {
+    id: 1, title: 'Gunche 2026 1080p', status: 'completed', trackedDownloadState: 'importPending',
+    size: 5000000, sizeleft: 0, outputPath: '/data/torrents/movies/Gunche.2026.1080p',
+  };
+  const fetchImpl = async (url) => jsonResponse(url.includes('/queue') ? { records: [record] } : { records: [] });
+  const samples = new Map();
+  const first = await fetchDownloads({
+    configDir, dataDir, stagingDirs: [staging], services: ['radarr'], mode: 'seedbox', fetchImpl, samples, now: 0,
+  });
+  assert.equal(first.measuringSpeed, true);
+  assert.equal(first.items[0].copiedBytes, 1000000);
+  fs.writeFileSync(partial, Buffer.alloc(3000000));
+  const second = await fetchDownloads({
+    configDir, dataDir, stagingDirs: [staging], services: ['radarr'], mode: 'seedbox', fetchImpl, samples, now: 2000,
+  });
+  assert.equal(second.totalSpeedBps, 1000000);
+  assert.equal(second.totalEtaSeconds, 2);
+  assert.equal(second.items[0].percent, 60);
 });

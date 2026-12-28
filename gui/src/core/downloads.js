@@ -96,7 +96,14 @@ function queueItem(app, record, context) {
   const copied = context.copiedTitles.has(title)
     || [...context.copiedPaths].some((p) => p.includes(title) || (outputName && p.includes(outputName)));
   const { state, label } = stateLabel(record, { mode: context.mode, copied });
-  const partial = (context.partials ?? []).find((f) => f.path.includes(title) || (outputName && f.path.includes(outputName)));
+  const norm = (v) => String(v).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const partialsForItem = (context.partials ?? []).filter((f) => {
+    const p = norm(f.path);
+    return (title && p.includes(norm(title))) || (outputName && p.includes(norm(outputName)));
+  });
+  const partial = partialsForItem.length
+    ? { path: partialsForItem[0].path, size: partialsForItem.reduce((sum, f) => sum + f.size, 0) }
+    : null;
   const id = `${app}-${record.id ?? title}`;
   const copiedBytes = state === 'copying' && partial ? partial.size : null;
   const downloadedBytes = state === 'copying' ? copiedBytes
@@ -117,6 +124,7 @@ function queueItem(app, record, context) {
   }
   const etaSeconds = speedBps && remainingBytes !== null
     ? Math.round(remainingBytes / speedBps)
+    : state === 'copying' ? null // app timeleft is for the seedbox download, already done
     : parseTimeleft(record.timeleft)
       ?? (record.estimatedCompletionTime
         ? Math.max(0, Math.round((Date.parse(record.estimatedCompletionTime) - context.now) / 1000)) || null
@@ -286,8 +294,16 @@ async function fetchDownloads({
   const activeTitles = new Set(results.flatMap((r) => r.items.map((i) => i.title)));
   const activeIds = new Set(results.flatMap((r) => r.items.map((i) => i.id)));
   for (const key of samples.keys()) if (!activeIds.has(key)) samples.delete(key);
+  const items = results.flatMap((r) => r.items);
+  const active = items.filter((i) => ['copying', 'downloading'].includes(i.state));
+  const totalSpeedBps = active.reduce((sum, i) => sum + (i.details?.speedBps || 0), 0) || null;
+  const totalRemaining = active.every((i) => i.details?.remainingBytes !== null && i.details?.remainingBytes !== undefined)
+    ? active.reduce((sum, i) => sum + i.details.remainingBytes, 0) : null;
   return {
-    items: results.flatMap((r) => r.items),
+    items,
+    totalSpeedBps,
+    totalEtaSeconds: totalSpeedBps && totalRemaining !== null ? Math.round(totalRemaining / totalSpeedBps) : null,
+    measuringSpeed: active.length > 0 && !totalSpeedBps,
     recent: [...new Map(results.flatMap((r) => r.recent)
       .filter((r) => !activeTitles.has(r.title)).map((r) => [r.title, r])).values()].slice(0, 3),
     errors: results.map((r) => r.error).filter(Boolean),

@@ -1329,7 +1329,7 @@
         rows.map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, h('span', {}, value))))));
     };
     const row = (item) => {
-      const speed = item.details?.speedBps ? formatSpeed(item.details.speedBps) : '';
+      const speed = item.details?.speedBps ? formatSpeed(item.details.speedBps) : ['copying', 'downloading'].includes(item.state) ? 'measuring speed\u2026' : '';
       const eta = formatEta(item.details?.etaSeconds);
       const detail = [item.label,
         item.copiedBytes ? `${formatBytes(item.copiedBytes)} of ${formatBytes(item.size)}` : item.size ? formatBytes(item.size) : '',
@@ -1352,9 +1352,14 @@
         h('span', { class: 'status-text' },
           item.percent === null || item.percent === undefined ? '' : `${item.percent}%`));
     };
-    const copying = downloads?.copyingBytes
-      ? h('p', { class: 'hint' }, `Copying home: ${formatBytes(downloads.copyingBytes)} copied so far in the current file.`)
-      : null;
+    const totalEta = formatEta(downloads?.totalEtaSeconds);
+    const copying = downloads?.totalSpeedBps
+      ? h('p', { class: 'hint' }, `Total speed: ${formatSpeed(downloads.totalSpeedBps)}${totalEta ? ` \u00b7 about ${totalEta.replace(/^about /, '')} left in total` : ''}.`)
+      : downloads?.measuringSpeed
+        ? h('p', { class: 'hint' }, 'Measuring speed\u2026')
+        : downloads?.copyingBytes
+          ? h('p', { class: 'hint' }, `Copying home: ${formatBytes(downloads.copyingBytes)} copied so far in the current file.`)
+          : null;
     replace(box, [
       h('ul', { class: 'status-list', 'aria-label': 'Downloads' }, [...items.map(row), ...recent.map(row)]),
       copying,

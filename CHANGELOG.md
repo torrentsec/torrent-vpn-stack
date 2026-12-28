@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.7 — 28 December 2026
+
+- Downloads page copy speed fixed when staging is mounted over
+  `/data/torrents` in `compose.override.yaml` (for example a separate SSD):
+  those folders are now discovered, so partial copies, progress, per-download
+  speed and ETA show. A total speed and total time-left line is shown, with
+  "measuring speed…" until the second check.
+
 ## v1.0.6 — 28 December 2026
 
 - Updating the app now refreshes supplied stack files (compose, services, scripts/seedbox-pull.sh) in an existing setup on launch, dashboard and Connect, backing up replaced files. Config, .env, override, downloads and media untouched. Stop/Start everything to use new files.
