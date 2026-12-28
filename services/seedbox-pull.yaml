@@ -24,6 +24,8 @@ services:
       SEEDBOX_REMOTE_DIR: ${SEEDBOX_REMOTE_DIR:-}
       SEEDBOX_PULL_INTERVAL: ${SEEDBOX_PULL_INTERVAL:-300}
       SEEDBOX_BW_LIMIT: ${SEEDBOX_BW_LIMIT:-}
+      # Files copied at once (default 2, cap 4; SFTP-only cap 2).
+      SEEDBOX_PULL_PARALLEL: ${SEEDBOX_PULL_PARALLEL:-2}
       # Empty means files are never deleted from the seedbox.
       SEEDBOX_REMOTE_CLEANUP_DAYS: ${SEEDBOX_REMOTE_CLEANUP_DAYS:-}
       # Optional segmented HTTPS copy (basic auth, range requests). All three
@@ -31,7 +33,7 @@ services:
       SEEDBOX_HTTP_BASE: ${SEEDBOX_HTTP_BASE:-}
       SEEDBOX_HTTP_USER: ${SEEDBOX_HTTP_USER:-}
       SEEDBOX_HTTP_PASSWORD: ${SEEDBOX_HTTP_PASSWORD:-}
-      SEEDBOX_HTTP_STREAMS: ${SEEDBOX_HTTP_STREAMS:-8}
+      SEEDBOX_HTTP_STREAMS: ${SEEDBOX_HTTP_STREAMS:-16}
     volumes:
       - ${DATA_DIR:-./data}/torrents:/data/torrents
       # Ledger, known_hosts and status.

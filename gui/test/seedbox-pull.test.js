@@ -30,6 +30,11 @@ case "$command" in
       *) from="$FAKE/remote/\${before#seedbox:done/}" ;;
     esac
     case "$from" in *broken*) printf x > "$last"; exit 1 ;; esac
+    if [ -n "\${FAKE_SLEEP:-}" ]; then
+      printf 'start %s %s\n' "$before" "$(date +%s)" >> "$FAKE/timing"
+      sleep "$FAKE_SLEEP"
+      printf 'end %s %s\n' "$before" "$(date +%s)" >> "$FAKE/timing"
+    fi
     cp "$from" "$last" ;;
   deletefile) rm "$FAKE/remote/\${last#seedbox:done/}" ;;
 esac
@@ -125,7 +130,7 @@ test('seedbox: files are pulled once, even after the local copy is deleted', opt
   assert.ok(s.has('remote', name), 'copied, not moved');
   const { last_run: lastRun, ...rest } = s.status();
   assert.match(lastRun, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
-  assert.deepEqual(rest, { result: 'ok', files_pulled: '1', total_pulled: '1', last_error: '' });
+  assert.deepEqual(rest, { result: 'ok', files_pulled: '1', total_pulled: '1', parallel: '2', http_streams: '4', http_rate_bps: '', last_error: '' });
 
   fs.rmSync(s.at('data', name));
   s.sh('run_cycle');
@@ -215,7 +220,7 @@ test('seedbox: segmented HTTPS copy is preferred, with SFTP fallback', options, 
   s.remote('tv/a.mkv', 'aaa');
   const out = s.sh('run_cycle; printf "pass=%s url=%s" "$RCLONE_CONFIG_SEEDBOXHTTP_PASS" "$RCLONE_CONFIG_SEEDBOXHTTP_URL"', http);
   assert.equal(s.pulled('tv/a.mkv'), 'aaa');
-  assert.match(s.calls(), /copyto .*--multi-thread-streams 8 .*seedboxhttp:tv\/a\.mkv/);
+  assert.match(s.calls(), /copyto .*--multi-thread-streams 1 .*seedboxhttp:tv\/a\.mkv/, 'small files use one stream');
   assert.doesNotMatch(s.calls(), /copyto .*seedbox:done/);
   assert.match(out, /pass=obscured-secret url=https:\/\/seedbox\.example\.com\/dummy\/downloads/);
 
@@ -226,8 +231,9 @@ test('seedbox: segmented HTTPS copy is preferred, with SFTP fallback', options, 
   assert.equal(s.pulled('tv/b.mkv'), 'bbb');
   assert.equal(s.pulled('tv/c.mkv'), 'ccc');
   assert.match(out2, /falling back to SFTP/);
-  assert.match(s.calls(), /--multi-thread-streams 32 .*seedboxhttp:tv\/b\.mkv/, 'streams are capped at 32');
-  assert.equal((s.calls().match(/seedboxhttp:tv\/c\.mkv/g) || []).length, 0, 'HTTPS is not retried for every file after a failure');
+  assert.match(s.calls(), /--multi-thread-streams 1 .*seedboxhttp:tv\/b\.mkv/, 'small files use one stream even with a high ceiling');
+  assert.ok((s.calls().match(/seedboxhttp:/g) || []).length <= 3,
+    'HTTPS failure is remembered for later cycles; parallel jobs already running may each try once');
   assert.equal(s.status().result, 'ok', 'fallback success is not reported as an error');
 });
 
@@ -238,4 +244,68 @@ test('seedbox: partial HTTPS settings fall back to SFTP with a log line', option
   assert.equal(s.pulled('a.mkv'), 'a');
   assert.match(out, /HTTPS copy is off/);
   assert.doesNotMatch(s.calls(), /seedboxhttp:/);
+});
+
+test('seedbox: adaptive AIMD stream control', options, (t) => {
+  const s = setUp(t);
+  const next = (cur, prev, rate, result, ceiling) =>
+    s.sh(`adaptive_next ${cur} ${prev} ${rate} ${result} ${ceiling}`).trim();
+  assert.equal(next(4, 100, 120, 'ok', 16), '6', 'faster: +2');
+  assert.equal(next(6, 100, 105, 'ok', 16), '6', 'within 10%: hold');
+  assert.equal(next(6, 100, 80, 'ok', 16), '4', 'slower: -2');
+  assert.equal(next(8, 100, 0, 'error', 16), '4', 'error: halve');
+  assert.equal(next(2, 100, 0, 'error', 16), '2', 'floor is 2');
+  assert.equal(next(15, 100, 200, 'ok', 16), '16', 'ceiling respected');
+  assert.equal(next(4, 0, 500, 'ok', 16), '4', 'no previous sample: hold');
+  // Fresh state starts at 4; remembered state is clamped to the ceiling.
+  assert.equal(s.sh('adaptive_streams').trim(), '4');
+  fs.writeFileSync(s.at('state/adaptive.tsv'), 'https\t99\t123\n');
+  assert.equal(s.sh('adaptive_streams').trim(), '16');
+  assert.equal(s.sh('adaptive_streams', { SEEDBOX_HTTP_STREAMS: '6' }).trim(), '6');
+  // Recording a large fast sample steps up and persists.
+  fs.writeFileSync(s.at('state/adaptive.tsv'), 'https\t4\t1000000\n');
+  s.sh('adaptive_record 4 33554432 10 ok');
+  assert.equal(fs.readFileSync(s.at('state/adaptive.tsv'), 'utf8'), 'https\t6\t3355443\n');
+  // Small files are noise and never recorded.
+  s.sh('adaptive_record 6 100 10 ok');
+  assert.match(fs.readFileSync(s.at('state/adaptive.tsv'), 'utf8'), /^https\t6\t/);
+});
+
+test('seedbox: parallel copies, ledger integrity, caps and bandwidth split', options, (t) => {
+  const s = setUp(t);
+  for (const name of ['a.mkv', 'b.mkv', 'c.mkv', 'd.mkv']) s.remote(`tv/${name}`, name);
+  const started = Date.now();
+  s.sh('run_cycle', { FAKE_SLEEP: '2', SEEDBOX_PULL_PARALLEL: '2' });
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 7000, `2-at-once beats sequential 8s (took ${elapsed}ms)`);
+  const timing = fs.readFileSync(s.at('timing'), 'utf8').trim().split('\n');
+  assert.equal(timing.filter((l) => l.startsWith('start')).length, 4);
+  // Overlap: second start happens before first end.
+  assert.ok(timing[1].startsWith('start'), timing.join(' | '));
+  const ledger = s.ledger().trim().split('\n').sort();
+  assert.deepEqual(ledger, ['tv/a.mkv\t5\t1000', 'tv/b.mkv\t5\t1000', 'tv/c.mkv\t5\t1000', 'tv/d.mkv\t5\t1000']);
+  assert.equal(s.status().files_pulled, '4');
+  assert.equal(s.status().parallel, '2');
+  // Caps: parallel 99 -> 4 with HTTPS, 2 SFTP-only; invalid -> 2.
+  const http = { SEEDBOX_HTTP_BASE: 'https://x/dummy/downloads', SEEDBOX_HTTP_USER: 'u', SEEDBOX_HTTP_PASSWORD: 'p' };
+  assert.equal(s.sh('parallel_files', { ...http, SEEDBOX_PULL_PARALLEL: '99' }).trim(), '4');
+  assert.equal(s.sh('parallel_files', { SEEDBOX_PULL_PARALLEL: '99' }).trim(), '2');
+  assert.equal(s.sh('parallel_files', { SEEDBOX_PULL_PARALLEL: 'abc' }).trim(), '2');
+  // Bandwidth split fairly; timetables pass through.
+  assert.equal(s.sh('bw_per_job 2', { SEEDBOX_BW_LIMIT: '10M' }).trim(), String(10 * 1048576 / 2));
+  assert.equal(s.sh('bw_per_job 4', { SEEDBOX_BW_LIMIT: '512k' }).trim(), String(512 * 1024 / 4));
+  assert.equal(s.sh('bw_per_job 2', { SEEDBOX_BW_LIMIT: '08:00,512k 23:00,off' }).trim(), '08:00,512k 23:00,off');
+  assert.equal(s.sh('bw_per_job 2').trim(), '');
+});
+
+test('seedbox: queue order is small first, then largest first', options, (t) => {
+  const s = setUp(t);
+  fs.writeFileSync(s.at('in'), [
+    'tv/mid.mkv\t50000000\t300',
+    'tv/small.mkv\t100\t100',
+    'tv/huge.mkv\t9000000000\t200',
+    'tv/tiny.mkv\t50\t50',
+  ].join('\n') + '\n');
+  assert.equal(s.sh('sort_queue < "$FAKE/in"'),
+    'tv/tiny.mkv\t50\t50\ntv/small.mkv\t100\t100\ntv/huge.mkv\t9000000000\t200\ntv/mid.mkv\t50000000\t300\n');
 });

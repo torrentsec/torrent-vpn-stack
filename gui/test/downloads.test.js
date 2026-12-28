@@ -149,9 +149,10 @@ test('speed sampling is pure and never invents a rate', () => {
   assert.equal(parseTimeleft('01:02:03'), 3723);
   assert.equal(parseTimeleft(''), null);
   assert.match(connectionWords('seedbox', { host: 'tree.seedhost.eu', user: 'desyser', port: 22 }).transport,
-    /SFTP, single stream \(desyser@tree\.seedhost\.eu:22\)/);
-  assert.match(connectionWords('seedbox', { host: 'h', httpConfigured: true, httpStreams: 8 }).transport,
-    /segmented HTTPS, 8 streams/);
+    /SFTP, single stream per file, up to 2 files at once \(desyser@tree\.seedhost\.eu:22\)/);
+  assert.match(connectionWords('seedbox', {
+    host: 'h', httpConfigured: true, httpStreams: 16, pullParallel: 3, adaptiveStreams: 6,
+  }).transport, /segmented HTTPS, adaptive, currently 6 streams \(ceiling 16\), up to 3 files at once/);
 });
 
 test('download details carry every reported data point, unknowns stay null', async (t) => {

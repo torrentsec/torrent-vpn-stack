@@ -47,9 +47,13 @@ function connectionWords(mode, seedbox = {}) {
   if (mode !== 'seedbox') return { connection: 'On this computer, through the VPN', transport: null };
   const qbt = seedbox.qbtUrl || (seedbox.host ? `https://${seedbox.host}` : null);
   const connection = qbt ? `Seedbox qBittorrent at ${qbt}` : 'Seedbox qBittorrent (address not recorded)';
+  const parallel = Math.min(4, Math.max(1, seedbox.pullParallel || 2));
+  const adaptive = seedbox.adaptiveStreams
+    ? `adaptive, currently ${seedbox.adaptiveStreams} streams (ceiling ${seedbox.httpStreams || 16})`
+    : `adaptive streams, ceiling ${seedbox.httpStreams || 16}`;
   const transport = seedbox.httpConfigured
-    ? `Copy home: segmented HTTPS, ${seedbox.httpStreams || 8} streams, SFTP fallback (${seedbox.host || 'seedbox'})`
-    : `Copy home: SFTP, single stream (${seedbox.user ? `${seedbox.user}@` : ''}${seedbox.host || 'seedbox'}:${seedbox.port || 22})`;
+    ? `Copy home: segmented HTTPS, ${adaptive}, up to ${parallel} files at once, SFTP fallback (${seedbox.host || 'seedbox'})`
+    : `Copy home: SFTP, single stream per file, up to ${Math.min(2, parallel)} files at once (${seedbox.user ? `${seedbox.user}@` : ''}${seedbox.host || 'seedbox'}:${seedbox.port || 22})`;
   return { connection, transport };
 }
 
@@ -145,6 +149,15 @@ function queueItem(app, record, context) {
       downloadClient: record.downloadClient || null,
       connection,
       transport,
+      parallelCopies: context.mode === 'seedbox' ? Math.min(4, Math.max(1, context.seedbox.pullParallel || 2)) : null,
+      streams: context.mode === 'seedbox' && context.seedbox.httpConfigured
+        ? (context.seedbox.adaptiveStreams || null) : null,
+      adaptiveState: context.mode === 'seedbox'
+        ? (context.seedbox.httpConfigured
+          ? `Adaptive HTTPS streams: ${context.seedbox.adaptiveStreams || 'starting at 4'}, ceiling ${context.seedbox.httpStreams || 16}`
+            + (context.seedbox.adaptiveRateBps ? `, last measured ${context.seedbox.adaptiveRateBps} B/s` : '')
+          : 'SFTP: single stream per file, parallel files capped at 2')
+        : null,
       category: record.category || null,
       quality: record.quality?.quality?.name || record.quality?.name || null,
       indexer: record.indexer || null,
@@ -251,6 +264,13 @@ async function fetchDownloads({
 } = {}) {
   const http = httpClient(fetchImpl, 5000);
   const paths = mode === 'seedbox' ? await copiedPaths(configDir, fsImpl) : new Set();
+  if (mode === 'seedbox' && seedbox.adaptiveStreams === undefined) {
+    try {
+      const text = await fsImpl.readFile(path.join(configDir, 'seedbox-pull', 'adaptive.tsv'), 'utf8');
+      const row = text.split('\n').map((line) => line.split('\t')).find(([name]) => name === 'https');
+      if (row) seedbox = { ...seedbox, adaptiveStreams: Number(row[1]) || null, adaptiveRateBps: Number(row[2]) || null };
+    } catch { /* no adaptive state yet: streams start at 4 */ }
+  }
   const partials = mode === 'seedbox' ? await partialFiles(dataDir, fsImpl) : [];
   const context = { mode, copiedPaths: paths, copiedTitles: new Set(), partials, seedbox, samples, now };
   const wanted = Object.keys(APPS).filter((app) => services.includes(app));

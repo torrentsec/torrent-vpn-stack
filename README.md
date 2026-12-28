@@ -350,7 +350,8 @@ or password works.
 
 - **Faster copies over HTTPS (optional).** Set `SEEDBOX_HTTP_BASE`,
   `SEEDBOX_HTTP_USER` and `SEEDBOX_HTTP_PASSWORD` and files are copied with
-  parallel HTTPS range requests (`SEEDBOX_HTTP_STREAMS`, default 8, max 32)
+  parallel HTTPS range requests with adaptive stream count
+  (`SEEDBOX_HTTP_STREAMS` is the ceiling, default 16)
   instead of single-stream SFTP. Many providers expose completed files at
   `https://host/<user>/downloads` with basic auth (the Seedhost pattern); the
   desktop app fills these in when you tick "remember" for the seedbox
@@ -360,6 +361,20 @@ or password works.
   falls back to SFTP automatically and the log says so; nothing is lost, the
   copy is just slower. Partial settings (some but not all three) leave HTTPS
   off. The password lives in `.env`, so treat that file as a secret.
+- **Smart copy scheduling.** Up to `SEEDBOX_PULL_PARALLEL` files copy at
+  once (default 2, max 4; SFTP-only is capped at 2 because providers limit
+  simultaneous SSH sessions, and SFTP always uses one stream per file).
+  Small files (under 16 MB) go first on a single stream; large files follow
+  largest-first, so one huge file does not become the straggler. HTTPS
+  streams adapt AIMD-style: start at 4, measure each large file's
+  throughput, add 2 streams when speed rises more than 10%, drop 2 when it
+  falls more than 10%, halve on error, always between 2 and the
+  `SEEDBOX_HTTP_STREAMS` ceiling (max 16). State persists in
+  `config/seedbox-pull/adaptive.tsv`; the dashboard Details show parallel
+  copies, current streams and adaptive state. A simple `SEEDBOX_BW_LIMIT`
+  (such as `10M`) is split fairly across parallel copies; timetable limits
+  pass through unchanged. Ledger lines are merged by the parent process
+  one at a time, so parallel copies cannot corrupt the ledger.
 - **Completed files only.** Every five minutes (`SEEDBOX_PULL_INTERVAL`) it looks
   in the completed folder. Files ending in `.part`, `.partial` or `.!qB` are
   skipped. Subfolders are kept, so `completed/tv` arrives in `data/torrents/tv`.
@@ -566,7 +581,8 @@ All settings live in `.env`. The full list with comments is in
 | `SEEDBOX_REMOTE_CLEANUP_DAYS` | *(empty: off)* | Deletes pulled files from the seedbox once they are older than this many days. |
 | `SEEDBOX_QBT_URL` / `SEEDBOX_QBT_USERNAME` | *(empty)* | Your own note of the seedbox's qBittorrent sign-in. Not used by Compose. |
 | `SEEDBOX_HTTP_BASE` / `SEEDBOX_HTTP_USER` / `SEEDBOX_HTTP_PASSWORD` | *(empty)* | Optional segmented HTTPS copy home, e.g. `https://host/<user>/downloads`. All three or copies use SFTP; HTTPS failure falls back to SFTP. |
-| `SEEDBOX_HTTP_STREAMS` | `8` | Parallel HTTPS range streams, 1-32. |
+| `SEEDBOX_HTTP_STREAMS` | `16` | Ceiling for adaptive HTTPS range streams, 1-16. Starts at 4. |
+| `SEEDBOX_PULL_PARALLEL` | `2` | Files copied home at once, 1-4. SFTP-only capped at 2. |
 | `PUID` / `PGID` / `UMASK` | `1000` / `1000` / `002` | Owner and permissions of files the containers create. |
 | `TZ` | `Etc/UTC` | Timezone, for example `Europe/London`. |
 | `BIND_ADDRESS` | `127.0.0.1` | Host address the Web UIs are published on. |

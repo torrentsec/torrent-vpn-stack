@@ -18,6 +18,9 @@ KEY_FILE="${SEEDBOX_KEY_PATH:-/run/secrets/seedbox_key}"
 LEDGER="$STATE_DIR/ledger.tsv"
 KNOWN_HOSTS="$STATE_DIR/known_hosts"
 STATUS="$STATE_DIR/status"
+ADAPTIVE="$STATE_DIR/adaptive.tsv"
+RESULTS_DIR="$STATE_DIR/results"
+SMALL_FILE=16777216
 TEMP_PREFIX=".seedbox-pull.partial-"
 
 child=""
@@ -98,12 +101,103 @@ http_enabled() {
   [ -n "${SEEDBOX_HTTP_BASE:-}" ] && [ -n "${SEEDBOX_HTTP_USER:-}" ] && [ -n "${SEEDBOX_HTTP_PASSWORD:-}" ]
 }
 
-http_streams() {
+# SEEDBOX_HTTP_STREAMS is a ceiling, not a fixed count: the adaptive
+# controller below starts at 4 streams and moves between 2 and this ceiling
+# (itself capped at 16) based on measured throughput.
+http_stream_ceiling() {
   if is_positive "${SEEDBOX_HTTP_STREAMS:-}"; then
-    if [ "$SEEDBOX_HTTP_STREAMS" -gt 32 ]; then printf '32'; else printf '%s' "$SEEDBOX_HTTP_STREAMS"; fi
+    if [ "$SEEDBOX_HTTP_STREAMS" -gt 16 ]; then printf '16'; else printf '%s' "$SEEDBOX_HTTP_STREAMS"; fi
   else
-    printf '8'
+    printf '16'
   fi
+}
+
+# Files copied at once. Default 2, cap 4; SFTP-only is capped at 2 because
+# seedbox providers limit simultaneous SSH sessions.
+parallel_files() {
+  n="${SEEDBOX_PULL_PARALLEL:-2}"
+  is_positive "$n" || n=2
+  [ "$n" -gt 4 ] && n=4
+  if ! http_enabled && [ "$n" -gt 2 ]; then n=2; fi
+  printf '%s' "$n"
+}
+
+# adaptive.tsv lines: transport<TAB>streams<TAB>rate_bytes_per_second
+adaptive_value() { # TRANSPORT FIELD(2=streams,3=rate)
+  [ -f "$ADAPTIVE" ] || return 0
+  LC_ALL=C awk -F '\t' -v t="$1" -v f="$2" '$1 == t { print $f; exit }' "$ADAPTIVE"
+}
+
+# Current HTTPS stream count: remembered value clamped to [2, ceiling],
+# starting at 4 on a fresh install.
+adaptive_streams() {
+  ceiling="$(http_stream_ceiling)"
+  [ "$ceiling" -lt 2 ] && { printf '%s' "$ceiling"; return; }
+  streams="$(adaptive_value https 2)"
+  is_positive "$streams" || streams=4
+  [ "$streams" -lt 2 ] && streams=2
+  [ "$streams" -gt "$ceiling" ] && streams="$ceiling"
+  printf '%s' "$streams"
+}
+
+# adaptive_next CURRENT PREVIOUS_RATE NEW_RATE RESULT CEILING: AIMD step.
+# Error: halve. Throughput up >10%: +2 streams (additive increase).
+# Down >10%: -2 (multiplicative-ish decrease, gentler). Else hold.
+adaptive_next() {
+  LC_ALL=C awk -v cur="$1" -v prev="$2" -v new="$3" -v result="$4" -v ceiling="$5" 'BEGIN {
+    if (result != "ok") next_streams = int(cur / 2);
+    else if (prev > 0 && new > prev * 1.1) next_streams = cur + 2;
+    else if (prev > 0 && new < prev * 0.9) next_streams = cur - 2;
+    else next_streams = cur;
+    if (next_streams < 2) next_streams = 2;
+    if (next_streams > ceiling) next_streams = ceiling;
+    print next_streams;
+  }'
+}
+
+# Record one measured HTTPS sample and step the controller. Only large
+# files over at least 2 seconds count; small/fast copies are noise.
+adaptive_record() { # STREAMS SIZE SECONDS RESULT
+  if [ "$4" = ok ]; then
+    [ "$2" -ge "$SMALL_FILE" ] && [ "$3" -ge 2 ] || return 0
+    rate=$(( $2 / $3 ))
+  else
+    rate=0
+  fi
+  previous="$(adaptive_value https 3)"
+  is_positive "$previous" || previous=0
+  next_streams="$(adaptive_next "$1" "$previous" "$rate" "$4" "$(http_stream_ceiling)")"
+  mkdir -p "$STATE_DIR"
+  grep -v "^https$TAB" "$ADAPTIVE" 2>/dev/null > "$ADAPTIVE.tmp" || true
+  printf 'https\t%s\t%s\n' "$next_streams" "$rate" >> "$ADAPTIVE.tmp"
+  mv -f "$ADAPTIVE.tmp" "$ADAPTIVE"
+  log "Adaptive HTTPS: $1 streams at $rate B/s ($4); next copy uses $next_streams."
+}
+
+# Split a simple bandwidth limit (512k, 10M, 1G, plain bytes) fairly across
+# parallel jobs. Timetables and anything unrecognised pass through unchanged.
+bw_per_job() { # JOBS
+  limit="${SEEDBOX_BW_LIMIT:-}"
+  [ -n "$limit" ] || return 0
+  LC_ALL=C awk -v limit="$limit" -v jobs="$1" 'BEGIN {
+    if (limit !~ /^[0-9]+[kKmMgG]?$/) { print limit; exit }
+    n = limit; sub(/[kKmMgG]$/, "", n);
+    unit = substr(limit, length(limit), 1);
+    mult = (unit ~ /[kK]/) ? 1024 : (unit ~ /[mM]/) ? 1048576 : (unit ~ /[gG]/) ? 1073741824 : 1;
+    per = int(n * mult / jobs);
+    if (per < 1024) per = 1024;
+    print per;
+  }'
+}
+
+# Queue order: small files first (they finish instantly and unblock imports),
+# then large files largest-first (longest-processing-time scheduling, so one
+# huge file does not become the straggler at the end), oldest first on ties.
+sort_queue() {
+  LC_ALL=C awk -F '\t' -v small="$SMALL_FILE" '{
+    class = ($2 < small) ? 0 : 1;
+    printf "%d\t%021.0f\t%020d\t%s\n", class, (class ? -$2 : $2), $3, $0;
+  }' | LC_ALL=C sort -t "$TAB" -k1,1n -k2,2n -k3,3n | cut -f4-
 }
 
 # Everything rclone needs is in the environment; there is no config file.
@@ -188,61 +282,133 @@ check_settings() {
   fi
 }
 
-# pull_file PATH SIZE MTIME: copy to a temporary name, then rename into place.
+# pull_file PATH SIZE MTIME JOB_INDEX: copy to a temporary name, then rename
+# into place. Runs in a background subshell when copying in parallel, so it
+# never touches the ledger or shared counters: it writes one result file
+# (status, transport, streams, seconds, message) and the parent merges
+# ledger lines serially. That keeps the ledger race-free without locks.
 pull_file() {
   destination="$DATA_ROOT/$1"
   folder="${destination%/*}"
+  result_file="$RESULTS_DIR/$4.result"
+  started="$(date +%s)"
+  streams=1
+  transport=sftp
+  fail() {
+    printf 'error\t%s\t%s\t%s\t%s\n' "$transport" "$streams" "$(( $(date +%s) - started ))" "$1" > "$result_file"
+    return 1
+  }
   if [ -d "$destination" ]; then
-    problem "Could not pull $1: a local folder has the same name"
+    fail "Could not pull $1: a local folder has the same name"
     return 1
   fi
   if ! mkdir -p "$folder"; then
-    problem "Could not pull $1: its local folder could not be created"
+    fail "Could not pull $1: its local folder could not be created"
     return 1
   fi
 
-  # Short and hidden: a long file name plus a suffix could pass the name limit.
-  temp_file="$folder/$TEMP_PREFIX$$"
+  # Unique per job: parallel copies into one folder must not collide.
+  temp_file="$folder/$TEMP_PREFIX$$-$4"
+  bw_limit="$(bw_per_job "$(parallel_files)")"
   copied=""
   if http_enabled && [ -z "$http_disabled" ]; then
-    if run_rclone copyto --no-update-modtime --multi-thread-streams "$(http_streams)" --multi-thread-cutoff 16M ${SEEDBOX_BW_LIMIT:+--bwlimit "$SEEDBOX_BW_LIMIT"} \
+    transport=https
+    # Small files gain nothing from range streams; do not waste them.
+    if [ "$2" -lt "$SMALL_FILE" ]; then streams=1; else streams="$(adaptive_streams)"; fi
+    if run_rclone copyto --no-update-modtime --multi-thread-streams "$streams" --multi-thread-cutoff 16M ${bw_limit:+--bwlimit "$bw_limit"} \
       "seedboxhttp:$1" "$temp_file"; then
       copied=https
     else
-      # Wrong password, no range support, provider layout differs: do not
-      # retry HTTPS for every file this cycle; SFTP below is authoritative.
       rm -f "$temp_file"
-      http_disabled=1
-      log "HTTPS copy failed for $1; falling back to SFTP for this cycle. Check SEEDBOX_HTTP_BASE, SEEDBOX_HTTP_USER and SEEDBOX_HTTP_PASSWORD if this repeats."
+      printf 'https-failed\n' > "$RESULTS_DIR/$4.https-failed"
+      log "HTTPS copy failed for $1; falling back to SFTP. Check SEEDBOX_HTTP_BASE, SEEDBOX_HTTP_USER and SEEDBOX_HTTP_PASSWORD if this repeats."
+      transport=sftp
+      streams=1
     fi
   fi
   if [ -z "$copied" ]; then
-    if ! run_rclone copyto --no-update-modtime --multi-thread-streams 1 --sftp-concurrency 1 ${SEEDBOX_BW_LIMIT:+--bwlimit "$SEEDBOX_BW_LIMIT"} \
+    transport=sftp
+    streams=1
+    if ! run_rclone copyto --no-update-modtime --multi-thread-streams 1 --sftp-concurrency 1 ${bw_limit:+--bwlimit "$bw_limit"} \
       "$(remote_path "$1")" "$temp_file"; then
       rm -f "$temp_file"
-      problem "Could not pull $1. It will be tried again."
+      fail "Could not pull $1. It will be tried again."
       return 1
     fi
+    copied=sftp
   fi
   # A different size means the file was still being written on the seedbox.
   if [ -z "$(find "$temp_file" -size "${2}c" 2>/dev/null)" ]; then
     rm -f "$temp_file"
-    problem "Could not pull $1: it changed while it was being copied. It will be tried again."
+    fail "Could not pull $1: it changed while it was being copied. It will be tried again."
     return 1
   fi
   if ! mv -f "$temp_file" "$destination"; then
     rm -f "$temp_file"
-    problem "Could not pull $1: it could not be renamed into place"
+    fail "Could not pull $1: it could not be renamed into place"
     return 1
   fi
-  temp_file=""
-
-  if ! printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$LEDGER"; then
-    problem "Pulled $1, but the ledger could not be written, so it will be pulled again"
-    return 1
-  fi
-  files_pulled=$((files_pulled + 1))
+  printf 'ok\t%s\t%s\t%s\t%s\t%s\t%s\n' "$copied" "$streams" "$(( $(date +%s) - started ))" "$1" "$2" "$3" > "$result_file"
   log "Pulled $1"
+}
+
+# Merge per-job result files: ledger appends happen here, one at a time, in
+# queue order. Also feeds the adaptive controller and aggregates problems.
+merge_results() { # COUNT
+  index=1
+  while [ "$index" -le "$1" ]; do
+    result_file="$RESULTS_DIR/$index.result"
+    if [ -f "$RESULTS_DIR/$index.https-failed" ]; then http_disabled=1; fi
+    if [ ! -f "$result_file" ]; then
+      problem "A copy job did not report back. It will be tried again."
+    else
+      IFS="$TAB" read -r status transport streams seconds field5 field6 field7 < "$result_file"
+      if [ "$status" = ok ]; then
+        if printf '%s\t%s\t%s\n' "$field5" "$field6" "$field7" >> "$LEDGER"; then
+          files_pulled=$((files_pulled + 1))
+        else
+          problem "Pulled $field5, but the ledger could not be written, so it will be pulled again"
+        fi
+        if [ "$transport" = https ]; then adaptive_record "$streams" "$field6" "$seconds" ok; fi
+      else
+        problem "$field5"
+        if [ "$transport" = https ]; then adaptive_record "$streams" 0 "$seconds" error; fi
+      fi
+    fi
+    index=$((index + 1))
+  done
+  rm -rf "$RESULTS_DIR"
+}
+
+# Copy the queue with up to parallel_files jobs at once. A slot frees as
+# soon as its job finishes (polled), so a slow file does not stall a wave.
+pull_queue() {
+  sort_queue < "$STATE_DIR/new" > "$STATE_DIR/queue"
+  total="$(wc -l < "$STATE_DIR/queue" | tr -d ' ')"
+  [ "$total" -gt 0 ] || return 0
+  mkdir -p "$RESULTS_DIR"
+  limit="$(parallel_files)"
+  log "Copying $total file(s), up to $limit at once."
+  index=0
+  running=0
+  pids=""
+  while IFS="$TAB" read -r path size mtime; do
+    while [ "$running" -ge "$limit" ]; do
+      sleep 1
+      still=""
+      running=0
+      for pid in $pids; do
+        if kill -0 "$pid" 2>/dev/null; then still="$still $pid"; running=$((running + 1)); fi
+      done
+      pids="$still"
+    done
+    index=$((index + 1))
+    pull_file "$path" "$size" "$mtime" "$index" &
+    pids="$pids $!"
+    running=$((running + 1))
+  done < "$STATE_DIR/queue"
+  for pid in $pids; do wait "$pid" 2>/dev/null; done
+  merge_results "$total"
 }
 
 clean_remote() {
@@ -278,9 +444,7 @@ pull_all() {
     problem "The list of files could not be written. Check free disk space."
     return 1
   fi
-  while IFS="$TAB" read -r path size mtime; do
-    pull_file "$path" "$size" "$mtime"
-  done < "$STATE_DIR/new"
+  pull_queue
 
   if [ "$listed" = yes ]; then clean_remote; fi
 }
@@ -294,6 +458,9 @@ write_status() {
     printf 'result=%s\n' "$result"
     printf 'files_pulled=%s\n' "$files_pulled"
     printf 'total_pulled=%s\n' "${total:-0}"
+    printf 'parallel=%s\n' "$(parallel_files)"
+    printf 'http_streams=%s\n' "$(adaptive_streams)"
+    printf 'http_rate_bps=%s\n' "$(adaptive_value https 3)"
     printf 'last_error=%s\n' "$(printf '%s' "$last_error" | tr '[:cntrl:]' ' ')"
   } > "$STATUS.tmp" && mv -f "$STATUS.tmp" "$STATUS"
 }
@@ -302,9 +469,8 @@ run_cycle() {
   last_error=""
   files_pulled=0
   http_disabled=""
-http_disabled=""
   pull_all
-  rm -f "$STATE_DIR/listing.raw" "$STATE_DIR/listing" "$STATE_DIR/new" "$STATE_DIR/cleanup"
+  rm -f "$STATE_DIR/listing.raw" "$STATE_DIR/listing" "$STATE_DIR/new" "$STATE_DIR/queue" "$STATE_DIR/cleanup"
   write_status || log "ERROR: The status file could not be written. Check who owns the seedbox-pull config folder."
   log "Cycle finished. Files pulled: $files_pulled"
 }
@@ -324,9 +490,9 @@ main() {
   trap stop TERM INT
   configure_rclone
   if http_enabled; then
-    log "Copy transport: segmented HTTPS ($(http_streams) streams) with SFTP fallback."
+    log "Copy transport: segmented HTTPS (adaptive $(adaptive_streams) streams, ceiling $(http_stream_ceiling), up to $(parallel_files) files at once) with SFTP fallback."
   else
-    log "Copy transport: SFTP."
+    log "Copy transport: SFTP (up to $(parallel_files) files at once)."
   fi
 
   interval="${SEEDBOX_PULL_INTERVAL:-300}"

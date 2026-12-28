@@ -321,7 +321,7 @@ function createBackend({
             remembered.SEEDBOX_HTTP_BASE = httpBase;
             remembered.SEEDBOX_HTTP_USER = env.SEEDBOX_QBT_USERNAME || env.SEEDBOX_USER;
             remembered.SEEDBOX_HTTP_PASSWORD = seedboxQbtPassword;
-            if (!env.SEEDBOX_HTTP_STREAMS) remembered.SEEDBOX_HTTP_STREAMS = '8';
+            if (!env.SEEDBOX_HTTP_STREAMS) remembered.SEEDBOX_HTTP_STREAMS = '16';
           }
           await fs.promises.writeFile(envFile,
             serializeEnv(remembered, existing), { mode: 0o600 }).catch(() => {});
