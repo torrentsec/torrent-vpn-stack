@@ -2,7 +2,7 @@
 
 /*
  * Save pictures of the demo screens: welcome, mode, providers,
- * seedbox-providers, seedbox, services, dashboard and done.
+ * seedbox-providers, seedbox, services, the Home/Downloads/Apps/Connection/Settings/Activity/Help pages and done.
  *
  *   node scripts/screenshot.js [folder]        (default: gui/out/screenshots)
  *

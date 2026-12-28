@@ -58,6 +58,65 @@ test('each screen has one heading and at most one main button at a time', () => 
   }
 });
 
+const PAGES = { dashboard: 'Home', downloads: 'Downloads', apps: 'Apps', connection: 'Connection', settings: 'Settings', logs: 'Activity', help: 'Help' };
+
+test('the navigation lists every page, and each page is titled to match', () => {
+  const [, nav] = /<nav class="app-nav" id="app-nav" aria-label="[^"]+" hidden>([\s\S]*?)<\/nav>/.exec(html);
+  const links = [...nav.matchAll(/<button type="button" data-go="([^"]+)">([^<]+)<\/button>/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(links, Object.entries(PAGES));
+  for (const [name, label] of links) assert.equal(words(/<h1[^>]*>([\s\S]*?)<\/h1>/.exec(views.get(name))[1]), label);
+  assert.doesNotMatch(html + scripts, /back-nav/);
+  for (const [, target] of html.matchAll(/data-go="([^"]+)"/g)) {
+    assert.ok(views.has(target) || ['change-services', 'change-provider', 'seedbox-change'].includes(target), `nowhere to go: ${target}`);
+  }
+});
+
+test('each page holds its own part of the old dashboard', () => {
+  const homes = {
+    dashboard: ['verdict', 'dashboard-actions', 'home-downloads-summary', 'home-apps-summary', 'home-connection-summary'],
+    downloads: ['downloads-section', 'download-rows'],
+    apps: ['service-rows'],
+    connection: ['vpn-alert', 'vpn-section', 'seedbox-section', 'task-port', 'task-seedbox', 'task-vpn-details', 'task-change-provider', 'task-login'],
+    settings: ['dash-backup', 'task-transcoding'],
+    help: ['dashboard-checks'],
+  };
+  for (const [name, ids] of Object.entries(homes)) for (const id of ids) assert.ok(views.get(name).includes(`id="${id}"`), `${id} on ${name}`);
+  const goes = {
+    dashboard: ['downloads', 'apps', 'connection'], apps: ['change-services', 'wiring'], settings: ['update', 'restore', 'transcoding', 'uninstall'], help: ['wiring', 'logs'],
+  };
+  for (const [name, targets] of Object.entries(goes)) for (const target of targets) assert.ok(views.get(name).includes(`data-go="${target}"`), `${target} from ${name}`);
+});
+
+test('the navigation marks the page a screen belongs to and hides during setup', () => {
+  const { UI } = loadVpn();
+  for (const page of Object.keys(PAGES)) assert.equal(UI.navPage(page), page);
+  const parents = {
+    apps: ['wiring', 'services'], connection: ['vpn', 'port', 'login', 'seedbox', 'providers', 'connect', 'confirm-provider'], settings: ['update', 'restore', 'transcoding', 'uninstall'],
+  };
+  for (const [page, names] of Object.entries(parents)) for (const name of names) assert.equal(UI.navPage(name), page, name);
+  for (const name of ['welcome', 'progress', 'done']) assert.equal(UI.navPage(name), null, name);
+  for (const name of ['services', 'providers', 'connect', 'seedbox']) assert.equal(UI.navPage(name, true), null, `${name} during setup`);
+  assert.match(scripts, /setAttribute\('aria-current', 'page'\)/);
+  assert.match(scripts, /removeAttribute\('aria-current'\)/);
+});
+
+test('opening any live page refreshes it, and so do the timer and app actions', () => {
+  const { UI } = loadVpn();
+  assert.deepEqual([...UI.LIVE_PAGES], ['dashboard', 'downloads', 'apps', 'connection', 'settings', 'help']);
+  const app = read('app.js');
+  assert.match(app, /LIVE_PAGES\.map\(\(page\) => \[page, \(\) => refreshDashboard\(\)\]\)/);
+  assert.match(app, /if \(onLivePage\(\) && !document\.hidden && !acting && !running\) refreshDashboard\(\)/);
+  assert.equal(app.match(/if \(!onLivePage\(\)\) return;/g).length, 2);
+  assert.doesNotMatch(app, /view [!=]== 'dashboard'/);
+});
+
+test('Home summaries count downloads and apps', () => {
+  const { UI } = loadVpn();
+  assert.equal(UI.downloadsSummary(undefined), 'None in progress.');
+  assert.equal(UI.downloadsSummary({ items: [{ state: 'downloading' }, { state: 'attention' }], errors: ['x'] }), '2 in progress, 1 needs attention, some could not be checked.');
+  assert.equal(UI.appsSummary([{ state: 'running' }, { state: 'starting' }, { state: 'stopped' }]), '1 of 3 running.');
+});
+
 test('the wizard has every step', () => {
   const headings = {
     check: 'Check this computer',
@@ -116,7 +175,7 @@ test('wording makes no promise of support', () => {
 
 test('styles cover target size, focus, motion and colour scheme', () => {
   const rule = (selector) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].split(/,(?![^(]*\))/).some((s) => s.trim() === selector)).map((m) => m[2]).join(';');
-  for (const selector of ['.button', 'select', 'input:not([type="checkbox"], [type="radio"])', 'summary', '.card', '.check-row label', '.steps li > *', '.error-summary a']) {
+  for (const selector of ['.button', 'select', 'input:not([type="checkbox"], [type="radio"])', 'summary', '.card', '.check-row label', '.steps li > *', '.app-nav button', '.error-summary a']) {
     const size = /min-height:\s*(\d+)px/.exec(rule(selector));
     assert.ok(size && Number(size[1]) >= 44, `${selector} is at least 44px tall`);
   }
@@ -124,6 +183,13 @@ test('styles cover target size, focus, motion and colour scheme', () => {
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*animation: none/);
   assert.match(css, /@media \(prefers-color-scheme: dark\)/);
   assert.doesNotMatch(css, /(?:^|[\s;{])height:\s*\d+(?:vh|rem|em)[^}]*overflow:\s*hidden/, 'nothing clips text');
+});
+
+test('the sidebar becomes a row that scrolls sideways on narrow windows', () => {
+  const narrow = css.slice(css.indexOf('@media (max-width: 48rem)'), css.indexOf('@media (prefers-reduced-motion'));
+  assert.match(narrow, /\.layout\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+  assert.match(narrow, /\.app-nav ul\s*\{[^}]*display: flex[^}]*overflow-x: auto/);
+  assert.match(narrow, /\.app-nav li\s*\{[^}]*flex: none/);
 });
 
 function luminance(hex) {
@@ -168,8 +234,8 @@ test('the page loads nothing from elsewhere and builds no HTML from text', () =>
 function loadVpn() {
   const document = fakeDocument();
   const context = vm.createContext({ document, Intl });
-  vm.runInContext(`${read('ui.js')}\n${read('vpn.js')}\nthis.VPN = VPN;`, context);
-  return { VPN: context.VPN, document };
+  vm.runInContext(`${read('ui.js')}\n${read('vpn.js')}\nthis.VPN = VPN; this.UI = UI;`, context);
+  return { VPN: context.VPN, UI: context.UI, document };
 }
 const { list: PROVIDER_LIST, checked } = providersForWindow();
 

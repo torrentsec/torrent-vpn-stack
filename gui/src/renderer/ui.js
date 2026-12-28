@@ -164,7 +164,32 @@ const UI = (() => {
   const listNames = (names) => new Intl.ListFormat('en', { type: 'conjunction' }).format(names);
   const gigabytes = (bytes) => `${Math.floor(bytes / 1e9).toLocaleString('en')} GB`;
 
+  // Pages drawn from the live status, which refresh while they are open.
+  const LIVE_PAGES = ['dashboard', 'downloads', 'apps', 'connection', 'settings', 'help'];
+  const NAV_PARENTS = {
+    wiring: 'apps', services: 'apps',
+    vpn: 'connection', port: 'connection', login: 'connection', seedbox: 'connection', providers: 'connection', connect: 'connection', 'confirm-provider': 'connection',
+    update: 'settings', restore: 'settings', transcoding: 'settings', uninstall: 'settings',
+  };
+
+  /** The page to mark in the navigation, or null where it is not shown. */
+  function navPage(view, inWizard = false) {
+    if (inWizard) return null;
+    return NAV_PARENTS[view] ?? ([...LIVE_PAGES, 'logs'].includes(view) ? view : null);
+  }
+
+  function downloadsSummary({ items = [], errors = [] } = {}) {
+    const attention = items.filter((i) => i.state === 'attention').length;
+    const parts = [items.length ? `${items.length} in progress` : 'None in progress'];
+    if (attention) parts.push(`${attention} ${attention === 1 ? 'needs' : 'need'} attention`);
+    if (errors.length) parts.push('some could not be checked');
+    return `${parts.join(', ')}.`;
+  }
+
+  const appsSummary = (services) => `${services.filter((s) => s.state === 'running').length} of ${services.length} running.`;
+
   return {
+    LIVE_PAGES, navPage, downloadsSummary, appsSummary,
     $, h, icon, statusRow, replace, notice, announce, setFieldError, showFormErrors, clearFormErrors, problemBox, setBusy, listNames, gigabytes,
   };
 })();

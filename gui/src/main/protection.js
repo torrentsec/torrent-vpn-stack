@@ -9,10 +9,10 @@ function nextStep(id, provider) {
     pia: 'Choose a region outside the US, or leave the region empty. Servers in the US do not offer port forwarding.',
   };
   return {
-    services: 'Open the dashboard and look for an app that is stopped or needs attention.',
+    services: 'Open the Apps page and look for an app that is stopped or needs attention.',
     vpn: `Check your ${name} sign-in details, and the country, city or region if you chose one.`,
     'forwarded-port': forwarded[provider?.id] ?? 'Check that your VPN plan includes port forwarding.',
-    'entered-port': `Get a port on the ${name} website, then choose “Update forwarded port” on the dashboard.`,
+    'entered-port': `Get a port on the ${name} website, then choose “Update forwarded port” on the Connection page.`,
     'qbittorrent-web': 'The downloads page can take a few minutes to open the first time. Wait, then check again.',
   }[id];
 }
@@ -41,7 +41,7 @@ function assessProtection({ verdict, checks, provider: id = null }, { demo = fal
         : 'Downloads happen on your seedbox. The copy home has not been confirmed yet.',
       nextSteps: failedChecks.map((c) => (c.id === 'seedbox-pull'
         ? 'Check the seedbox details and key, then look at the Copy from seedbox activity log.'
-        : 'Open the dashboard and look for an app that is stopped or needs attention.')),
+        : 'Open the Apps page and look for an app that is stopped or needs attention.')),
     };
   }
   const provider = getProvider(id);

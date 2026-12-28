@@ -114,27 +114,27 @@ The app can't do these steps for you. It shows a temporary password for the user
 
 - **Web UI:** set your own password. With ProtonVPN or Private Internet Access, also
   turn on **Bypass authentication for clients on localhost**, or save your new
-  sign-in from the app's dashboard.
+  sign-in from the app's Connection page.
 - **Connection:** with AirVPN or Windscribe, set the port for incoming connections to
   the one you entered in the app, and turn off UPnP / NAT-PMP.
 - **Downloads:** set **Default Save Path** to `/data/torrents`. Turn on **Keep
   incomplete torrents in** and enter `/data/torrents/incomplete`.
 
-If you missed the password, choose **Save qBittorrent sign-in** on the dashboard,
+If you missed the password, choose **Save qBittorrent sign-in** on the Connection page,
 then **Show temporary password**.
 
 Connecting the apps to each other is automatic: the finished screen lists each
-step, and **Connect my apps** on the dashboard runs it again. Anything marked
+step, and **Connect my apps** on the Apps page runs it again. Anything marked
 “Your turn” — choosing indexers, signing in to your player, connecting Seerr —
 is yours to do. The manual values are in
 [Wiring the apps together](../README.md#wiring-the-apps-together).
 
 #### Connect Sonarr and Radarr to the seedbox (seedbox mode)
 
-**Connect my apps** on the dashboard adds qBittorrent as a download client in
+**Connect my apps** on the Apps page adds qBittorrent as a download client in
 each app and adds the remote path mapping from the completed folder to
 `/data/torrents/`. It asks for the seedbox qBittorrent password once and never
-stores it. The values are also shown on the finished screen and dashboard if
+stores it. The values are also shown on the finished screen and Connection page if
 you would rather enter them yourself. On the seedbox itself,
 qBittorrent's default save path must be the completed folder, incomplete
 torrents must be kept outside it, and the `tv`, `movies` and `music` categories
@@ -151,7 +151,7 @@ or neither, and change your mind later with **Change your apps**.
 - **Plex** has polished apps on almost every device. It needs a Plex account, is
   not open source, and some features need a paid Plex Pass.
 
-The app can't sign in to Plex for you. Choose **Open** beside it on the dashboard,
+The app can't sign in to Plex for you. Choose **Open** beside it on the Apps page,
 sign in, then add libraries from `/data/media/tv`, `/data/media/movies` and
 `/data/media/music`. If Plex doesn't offer to set up your server, the
 [main README](../README.md#jellyfin-or-plex) explains how to use a claim token.
@@ -162,12 +162,20 @@ forwarded port can't be used for it.
 
 ### Dashboard
 
-The top line sums up your setup, and each app has its own **Open**, **Restart**
-and **Stop** or **Start** buttons. The dashboard refreshes every 15 seconds while
-it is open. In seedbox mode it also shows the seedbox address, the last copy
-check, how many files have been copied, the last problem if there was one, and
-the Sonarr/Radarr wiring values. There is no dashboard button to switch between
-VPN mode and seedbox mode.
+A sidebar links the pages. They refresh every 5 seconds while open, except Activity.
+
+- **Home** sums up your setup, starts, restarts or stops everything, and links on.
+- **Downloads** shows progress and recent imports.
+- **Apps** has **Open**, **Restart** and **Stop** or **Start** for each app,
+  **Change your apps** and **Connect my apps**.
+- **Connection** shows your VPN, or in seedbox mode the seedbox address, the last
+  copy check, how many files have been copied, the last problem if there was one,
+  and the Sonarr/Radarr wiring values. Change those details here.
+- **Settings** has updates, backups, faster video conversion and uninstall.
+- **Activity** shows each app's log, with problems in plain words first.
+- **Help** lists what was checked and where to look when something is wrong.
+
+There is no button to switch between VPN mode and seedbox mode.
 
 | Task | What happens |
 |---|---|
@@ -223,7 +231,7 @@ is in `settings.json`, in your system's usual place for app settings.
 
 ### Uninstall
 
-Choose **Uninstall** on the dashboard, then one of:
+Choose **Uninstall** on the Settings page, then one of:
 
 - **Keep my downloads and settings** (the default). Removes the apps and leaves
   `.env`, `config/` and `data/` — in seedbox mode that includes the SSH key,
@@ -307,7 +315,7 @@ All six cost money. The app shows prices and drawbacks as they were in December
 
 - The app never tests a port from outside. For AirVPN and Windscribe it only checks
   that a port is entered and has not run out.
-- The dashboard counts down the days on a Windscribe port and warns you from two
+- The Connection page counts down the days on a Windscribe port and warns you from two
   days before its last day. It can't warn you while it is closed.
 - To undo a change of provider, stop your apps, copy the `env-…` file from
   `backups/` over `.env`, then start them again.

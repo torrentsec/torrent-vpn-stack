@@ -3,6 +3,7 @@
 (() => {
   const {
     $, h, icon, statusRow, replace, notice, announce, setFieldError, showFormErrors, clearFormErrors, problemBox, setBusy, listNames, gigabytes,
+    LIVE_PAGES, navPage, downloadsSummary, appsSummary,
   } = UI;
   const { api } = window;
 
@@ -104,7 +105,7 @@
     services: renderServices,
     location: renderLocation,
     review: renderReview,
-    dashboard: () => refreshDashboard(),
+    ...Object.fromEntries(LIVE_PAGES.map((page) => [page, () => refreshDashboard()])),
     wiring: renderWiring,
     transcoding: renderTranscoding,
     vpn: renderVpn,
@@ -113,6 +114,8 @@
     logs: renderLogs,
     uninstall: renderUninstall,
   };
+
+  const onLivePage = () => LIVE_PAGES.includes(view);
 
   async function show(name, { focus = true } = {}) {
     if (name === 'seedbox-change') {
@@ -138,16 +141,18 @@
     if ((name === 'connect' && !vpnDraft().provider) || (name === 'confirm-provider' && !switching)) name = 'providers';
     if (view === 'done' && name !== 'done') forgetPassword();
     // Old messages should not greet someone who comes back later.
-    if (view === 'dashboard' && name !== 'dashboard') $('dashboard-message').replaceChildren();
+    if (onLivePage() && name !== view) $('dashboard-message').replaceChildren();
     if (view === 'welcome' && name !== 'welcome') $('uninstall-result')?.remove();
     view = name;
     delete document.body.dataset.ready;
 
-    const step = switching || (changing && name === 'services') ? -1 : stepIndex(name === 'progress' && running?.name === 'install' ? 'review' : name);
+    const step = switching || (changing && name === 'services') || (changingSeedbox && name === 'seedbox') ? -1 : stepIndex(name === 'progress' && running?.name === 'install' ? 'review' : name);
     if (step > furthest) furthest = step;
     renderSteps(step);
     for (const section of document.querySelectorAll('[data-view]')) section.hidden = section.dataset.view !== name;
     const heading = document.querySelector(`[data-view="${name}"] h1`);
+    // One message box and one error box, shown on whichever live page is open.
+    if (onLivePage()) heading.after($('dashboard-message'), $('dashboard-error'));
     const entering = onEnter[name]?.();
     document.title = `${heading.textContent}${step >= 0 ? ` – Step ${step + 1} of ${stepsFor(choices?.mode).length}` : ''} – ${state.appName}`;
     window.scrollTo(0, 0);
@@ -158,10 +163,16 @@
 
   function renderSteps(step) {
     const inWizard = step >= 0;
-    const standalone = ['dashboard', 'done', 'progress'].includes(view);
+    const page = navPage(view, inWizard);
     $('steps').hidden = !inWizard;
-    $('back-nav').hidden = inWizard || standalone;
-    $('layout').classList.toggle('single', !inWizard);
+    $('app-nav').hidden = !page;
+    $('layout').classList.toggle('single', !inWizard && !page);
+    for (const button of $('app-nav').querySelectorAll('[data-go]')) {
+      if (button.dataset.go === page) {
+        button.setAttribute('aria-current', 'page');
+        button.scrollIntoView({ block: 'nearest', inline: 'nearest' }); // the narrow layout scrolls sideways
+      } else button.removeAttribute('aria-current');
+    }
     if (!inWizard) return;
     const steps = stepsFor(choices?.mode);
     $('step-count').textContent = `Step ${step + 1} of ${steps.length}`;
@@ -269,7 +280,7 @@
     const message = opened
       ? 'Docker is opening. Give it a minute, then try again.'
       : `This app could not open Docker for you. ${state.platform === 'linux' ? 'Start it with: sudo systemctl start docker' : 'Open Docker Desktop from your list of programs, then try again.'}`;
-    const place = { check: 'check-error', dashboard: 'dashboard-message' }[view] ?? 'progress-error';
+    const place = onLivePage() ? 'dashboard-message' : view === 'check' ? 'check-error' : 'progress-error';
     const box = notice(opened ? 'ok' : 'warn', message);
     if (place === 'progress-error') $(place).append(box);
     else $(place).replaceChildren(box);
@@ -881,7 +892,7 @@
     $('progress-retry').hidden = isRetry;
     $('progress-retry').onclick = retry;
     $('progress-back').hidden = false;
-    $('progress-back').textContent = operation.back === 'dashboard' ? 'Back to dashboard' : 'Back';
+    $('progress-back').textContent = operation.back === 'dashboard' ? 'Back to Home' : 'Back';
     $('progress-back').onclick = () => show(operation.back);
     box.focus();
   }
@@ -1035,10 +1046,10 @@
       $('done-lead').textContent = 'This is what you would see after a real setup. The results below are samples, and no VPN is in use.';
     } else if (mode === 'seedbox' && protection.confirmed) {
       $('done-title').textContent = 'Your seedbox setup is running';
-      $('done-lead').textContent = `${protection.detail} The dashboard repeats these checks whenever you open it.`;
+      $('done-lead').textContent = `${protection.detail} Home repeats these checks whenever you open it.`;
     } else if (protection.confirmed) {
       $('done-title').textContent = 'Your downloads are running and protected';
-      $('done-lead').textContent = `${protection.detail} The dashboard repeats these checks whenever you open it.`;
+      $('done-lead').textContent = `${protection.detail} Home repeats these checks whenever you open it.`;
     } else if (protection.limited) {
       $('done-title').textContent = protection.headline;
       $('done-lead').textContent = protection.detail;
@@ -1122,13 +1133,13 @@
     if (!dashboard) replace($('verdict'), [icon('spinner', 'active'), h('div', {}, h('h2', {}, 'Checking your apps'), h('p', {}, 'This takes a few seconds.'))]);
     const result = await ask('getDashboard');
     refreshing = false;
-    if (view !== 'dashboard') return;
+    if (!onLivePage()) return;
 
     const { checkedAt, ...content } = result.ok ? result.data : { error: result.error };
     const key = JSON.stringify(content);
     if (key !== dashboardKey) {
       dashboardKey = key;
-      $('dashboard-body').hidden = !result.ok;
+      for (const box of document.querySelectorAll('#dashboard-body, [data-live]')) box.hidden = !result.ok;
       if (result.ok) {
         dashboard = result.data;
         $('dashboard-error').replaceChildren();
@@ -1163,8 +1174,9 @@
     replace($('verdict'), [icon(top.icon, top.tone), h('div', {}, title, h('p', {}, top.detail), nextSteps.map((s) => h('p', {}, s)))]);
     announce(top.title);
 
-    if (data.mode === 'seedbox') renderDashboardSeedbox(data);
-    else renderDashboardVpn(data);
+    $('home-connection-summary').textContent = data.mode === 'seedbox' ? renderDashboardSeedbox(data) : renderDashboardVpn(data);
+    $('home-downloads-summary').textContent = downloadsSummary(data.downloads);
+    $('home-apps-summary').textContent = appsSummary(data.services);
     $('vpn-section').hidden = data.mode === 'seedbox';
     $('seedbox-section').hidden = data.mode !== 'seedbox';
     $('task-seedbox').hidden = data.mode !== 'seedbox';
@@ -1309,6 +1321,7 @@
     ].filter(Boolean));
   }
 
+  /** Draws the seedbox rows and returns one line about them for Home. */
   function renderDashboardSeedbox({ seedbox, pullStatus, isDemo }) {
     const status = pullStatus;
     const live = status?.live;
@@ -1340,8 +1353,10 @@
       }),
     ]);
     $('seedbox-wiring-dashboard').replaceChildren(...seedboxWiringRows(seedbox));
+    return `Seedbox: ${isDemo ? 'Sample' : text}.`;
   }
 
+  /** Draws the VPN rows and returns one line about them for Home. */
   function renderDashboardVpn({ vpn, isDemo }) {
     const portButton = (key, label) => h('button', { type: 'button', class: 'button', dataset: { key }, onclick: () => show('port') }, label);
     replace($('vpn-alert'), vpn.alert ? h('div', { class: 'notice notice-warn' },
@@ -1358,6 +1373,8 @@
     $('task-port').hidden = !vpn.canUpdatePort;
     $('task-login-text').textContent = usesPortSync(vpn.pfType)
       ? 'Lets the VPN pass its port number to your downloads.' : 'Not needed with your VPN, but you can look up the temporary password here.';
+    const words = `VPN, ${vpn.name}: ${connection ?? 'Not confirmed'}.`;
+    return vpn.alert ? `${words} ${vpn.alert.title}` : words;
   }
 
   // Unknown providers are treated as if they might.
@@ -1375,7 +1392,7 @@
     acting = false;
     $('dashboard-actions').querySelectorAll('.button').forEach((b) => b.removeAttribute('aria-disabled'));
     dashboardKey = '';
-    if (view !== 'dashboard') return;
+    if (!onLivePage()) return;
     if (result.ok) {
       const both = id === 'gluetun' ? ' Downloads always follow the VPN.' : '';
       $('dashboard-message').replaceChildren(notice('ok', `${result.isDemo ? 'Demo: ' : ''}${words[1]} ${name}.${both}`));
@@ -1515,7 +1532,7 @@
     const result = await ask('getTemporaryPassword');
     const slot = $('found-password');
     if (!result.ok) slot.replaceChildren(notice('warn', `${result.error.whatHappened} ${result.error.why}`));
-    else if (!result.data.password) slot.replaceChildren(notice('warn', 'No temporary password was found. If you have not set your own yet, restart Downloads from the dashboard and look again.'));
+    else if (!result.data.password) slot.replaceChildren(notice('warn', 'No temporary password was found. If you have not set your own yet, restart Downloads from the Apps page and look again.'));
     else {
       const { password } = result.data;
       const button = h('button', { type: 'button', class: 'button' }, 'Copy', h('span', { class: 'visually-hidden' }, ' temporary password'));
@@ -1658,10 +1675,10 @@
     click('test-seedbox', testSeedbox);
     click('pick-key-file', pickKeyFile);
     click('copy-public-key', () => copy($('seedbox-public-key').value, $('copy-public-key'), 'public key', 'Public key copied'));
-    click('seedbox-back', () => show(changingSeedbox ? 'dashboard' : 'seedbox-providers'));
+    click('seedbox-back', () => show(changingSeedbox ? 'connection' : 'seedbox-providers'));
     $('providers-form').addEventListener('submit', submitProviders);
     $('providers-form').addEventListener('change', () => clearFormErrors($('providers-form')));
-    click('providers-back', () => show(switching ? 'dashboard' : 'mode'));
+    click('providers-back', () => show(switching ? 'connection' : 'mode'));
     $('connect-form').addEventListener('submit', submitConnect);
     click('connect-back', () => show('providers'));
     click('start-switch', startSwitch);
@@ -1671,7 +1688,7 @@
     }
     $('services-form').addEventListener('submit', submitServices);
     $('services-form').addEventListener('change', updateServices);
-    click('services-back', () => show(changing ? 'dashboard' : choices.mode === 'seedbox' ? 'seedbox' : 'connect'));
+    click('services-back', () => show(changing ? 'apps' : choices.mode === 'seedbox' ? 'seedbox' : 'connect'));
     $('location-form').addEventListener('submit', submitLocation);
     click('pick-install', () => pick('install'));
     click('pick-data', () => pick('data'));
@@ -1709,7 +1726,7 @@
     api.onProgress(onProgress);
     api.onLog(onLog);
     setInterval(() => {
-      if (view === 'dashboard' && !document.hidden && !acting && !running) refreshDashboard();
+      if (onLivePage() && !document.hidden && !acting && !running) refreshDashboard();
     }, REFRESH_MS);
     window.addEventListener('hashchange', followHash);
   }

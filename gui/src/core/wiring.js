@@ -314,7 +314,7 @@ async function prowlarrIndexers({ http, key }) {
   return list.body.filter((i) => i.enable !== false).map((i) => i.name);
 }
 
-const INDEXER_GUIDE = 'Open Prowlarr (dashboard, Search sources), choose Indexers, then Add Indexer, '
+const INDEXER_GUIDE = 'Open Prowlarr (Apps page, Search sources), choose Indexers, then Add Indexer, '
   + 'and pick your tracker. Public trackers need nothing else. For a private tracker that asks for a cookie: '
   + 'sign in to the tracker in your browser, press F12, open Application, then Storage, Cookies, the tracker site, '
   + 'and copy the uid and pass values into the Cookie box as uid=...; pass=... then Test and Save. '
@@ -486,7 +486,7 @@ async function wireApps({
       try {
         await fsImpl.writeFile(file, result.text);
         report.push(step('bazarr', 'Connect to TV and films', 'done',
-          'Connected to Sonarr and Radarr. Restart Bazarr from the dashboard to apply it.'));
+          'Connected to Sonarr and Radarr. Restart Bazarr from the Apps page to apply it.'));
       } catch {
         report.push(step('bazarr', 'Connect to TV and films', 'failed', 'The Bazarr settings file could not be written.'));
       }

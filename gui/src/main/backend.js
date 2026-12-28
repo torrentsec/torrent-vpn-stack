@@ -357,7 +357,7 @@ function createBackend({
       const cause = redactSecrets(error?.message || String(error), secrets());
       log(`Connecting your apps failed: ${cause}`);
       return [{ app: 'qbittorrent', action: 'Connect your apps', status: 'failed',
-        detail: `Connecting did not finish: ${cause} Run it again from the dashboard.` }];
+        detail: `Connecting did not finish: ${cause} Run it again from the Apps page.` }];
     }
   }
 

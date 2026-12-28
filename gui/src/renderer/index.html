@@ -25,8 +25,16 @@
       <progress id="step-progress" max="8" value="1" aria-labelledby="step-count"></progress>
       <ol id="step-list"></ol>
     </nav>
-    <nav class="back-nav" id="back-nav" aria-label="Dashboard" hidden>
-      <button type="button" class="button button-quiet" data-go="dashboard">Back to dashboard</button>
+    <nav class="app-nav" id="app-nav" aria-label="Pages" hidden>
+      <ul>
+        <li><button type="button" data-go="dashboard">Home</button></li>
+        <li><button type="button" data-go="downloads">Downloads</button></li>
+        <li><button type="button" data-go="apps">Apps</button></li>
+        <li><button type="button" data-go="connection">Connection</button></li>
+        <li><button type="button" data-go="settings">Settings</button></li>
+        <li><button type="button" data-go="logs">Activity</button></li>
+        <li><button type="button" data-go="help">Help</button></li>
+      </ul>
     </nav>
 
     <main id="main">
@@ -47,7 +55,7 @@
           </ul>
         </div>
         <div class="actions">
-          <button type="button" class="button button-primary" id="open-dashboard" data-go="dashboard" hidden>Open dashboard</button>
+          <button type="button" class="button button-primary" id="open-dashboard" data-go="dashboard" hidden>Go to Home</button>
           <button type="button" class="button button-primary" id="get-started" data-go="check">Get started</button>
           <button type="button" class="button" id="try-demo">Try the demo</button>
         </div>
@@ -264,7 +272,7 @@
         <div class="actions">
           <button type="button" class="button button-primary" id="start-switch">Change provider</button>
           <button type="button" class="button" data-go="connect">Back</button>
-          <button type="button" class="button button-quiet" data-go="dashboard">Cancel</button>
+          <button type="button" class="button button-quiet" data-go="connection">Cancel</button>
         </div>
       </section>
 
@@ -445,7 +453,7 @@
           </div>
           <div class="check-row" id="todo-bypass-row">
             <input type="checkbox" id="todo-bypass">
-            <label for="todo-bypass">On the <strong>Web UI</strong> tab, turn on <strong>Bypass authentication for clients on localhost</strong>. Or save your new sign-in from this app’s dashboard. The VPN needs one of these to pass on its port.</label>
+            <label for="todo-bypass">On the <strong>Web UI</strong> tab, turn on <strong>Bypass authentication for clients on localhost</strong>. Or save your new sign-in on this app’s Connection page. The VPN needs one of these to pass on its port.</label>
           </div>
           <div class="check-row" id="todo-port-row">
             <input type="checkbox" id="todo-port">
@@ -470,18 +478,18 @@
         </div>
         <div id="todo-plex" hidden>
           <h2>Finish in Plex</h2>
-          <p>Open Plex from the dashboard, sign in with your Plex account and add your libraries from <code>/data/media</code>. This app cannot do or check that for you.</p>
+          <p>Open Plex from the Apps page, sign in with your Plex account and add your libraries from <code>/data/media</code>. This app cannot do or check that for you.</p>
         </div>
         <div id="done-message" role="status"></div>
         <div class="actions">
           <button type="button" class="button button-primary" id="done-open">Open qBittorrent</button>
-          <button type="button" class="button" id="done-dashboard" data-go="dashboard">Go to dashboard</button>
+          <button type="button" class="button" id="done-dashboard" data-go="dashboard">Go to Home</button>
         </div>
       </section>
 
-      <!-- Dashboard -->
+      <!-- Home. The message and error boxes move to whichever page is open. -->
       <section data-view="dashboard" hidden>
-        <h1 tabindex="-1">Dashboard</h1>
+        <h1 tabindex="-1">Home</h1>
         <div id="dashboard-message" role="status"></div>
         <div id="dashboard-error"></div>
         <div id="dashboard-body">
@@ -493,42 +501,101 @@
             <button type="button" class="button" id="dash-stop" data-service-action="stop">Stop everything</button>
             <button type="button" class="button button-quiet" id="dash-refresh">Refresh</button>
           </div>
-          <div id="downloads-section">
-            <h2>Downloads</h2>
-            <div id="download-rows" aria-live="off"></div>
-          </div>
+          <ul class="home-cards" aria-label="Summary">
+            <li>
+              <h2>Downloads</h2>
+              <p id="home-downloads-summary">Checking…</p>
+              <button type="button" class="button" data-go="downloads">View downloads</button>
+            </li>
+            <li>
+              <h2>Apps</h2>
+              <p id="home-apps-summary">Checking…</p>
+              <button type="button" class="button" data-go="apps">Manage apps</button>
+            </li>
+            <li>
+              <h2>Connection</h2>
+              <p id="home-connection-summary">Checking…</p>
+              <button type="button" class="button" data-go="connection">View connection</button>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section data-view="downloads" hidden>
+        <h1 tabindex="-1">Downloads</h1>
+        <p class="lead">What is downloading now, and what reached your library recently.</p>
+        <div id="downloads-section" data-live>
+          <h2>In progress and recent</h2>
+          <div id="download-rows" aria-live="off"><p class="hint">Checking your downloads…</p></div>
+        </div>
+      </section>
+
+      <section data-view="apps" hidden>
+        <h1 tabindex="-1">Apps</h1>
+        <p class="lead">Open, stop or restart each app. To start or stop them all, use Home.</p>
+        <div data-live>
+          <h2>Your apps</h2>
+          <ul class="status-list" id="service-rows" aria-label="Your apps"><li>Checking your apps…</li></ul>
+        </div>
+        <h2>Change your setup</h2>
+        <ul class="tasks">
+          <li><button type="button" class="button" data-go="change-services">Change your apps</button><span>Add or remove apps.</span></li>
+          <li><button type="button" class="button" data-go="wiring">Connect my apps</button><span>Link downloads, search and libraries together. Safe to run again.</span></li>
+        </ul>
+      </section>
+
+      <section data-view="connection" hidden>
+        <h1 tabindex="-1">Connection</h1>
+        <p class="lead">How your downloads reach the internet.</p>
+        <div data-live>
           <div id="vpn-alert"></div>
           <div id="vpn-section">
             <h2>Your VPN</h2>
-            <ul class="status-list" id="vpn-rows" aria-label="Your VPN"></ul>
+            <ul class="status-list" id="vpn-rows" aria-label="Your VPN"><li>Checking your connection…</li></ul>
           </div>
           <div id="seedbox-section" hidden>
             <h2>Your seedbox</h2>
             <ul class="status-list" id="seedbox-rows" aria-label="Your seedbox"></ul>
             <dl class="review" id="seedbox-wiring-dashboard"></dl>
           </div>
-          <h2>Your apps</h2>
-          <ul class="status-list" id="service-rows" aria-label="Your apps"></ul>
-          <details id="dashboard-checks-details">
-            <summary>What was checked</summary>
-            <ul class="status-list" id="dashboard-checks" aria-label="Checks"></ul>
-          </details>
         </div>
-        <h2>Look after your setup</h2>
+        <h2>Change your connection</h2>
         <ul class="tasks">
-          <li><button type="button" class="button" data-go="change-services">Change your apps</button><span>Add or remove apps.</span></li>
-          <li><button type="button" class="button" data-go="wiring">Connect my apps</button><span>Link downloads, search and libraries together. Safe to run again.</span></li>
           <li id="task-port" hidden><button type="button" class="button" data-go="port">Update forwarded port</button><span>Enter a new port from your VPN provider.</span></li>
           <li id="task-seedbox" hidden><button type="button" class="button" data-go="seedbox-change">Change seedbox details</button><span>Address, folder, key or qBittorrent address.</span></li>
           <li id="task-vpn-details"><button type="button" class="button" data-go="vpn">Change VPN details</button><span>Use a new key or password, or connect somewhere else.</span></li>
           <li id="task-change-provider"><button type="button" class="button" data-go="change-provider">Change VPN provider</button><span>Your current settings are backed up first.</span></li>
           <li id="task-login"><button type="button" class="button" data-go="login">Save qBittorrent sign-in</button><span id="task-login-text">Lets the VPN pass its port number to your downloads.</span></li>
+        </ul>
+      </section>
+
+      <section data-view="settings" hidden>
+        <h1 tabindex="-1">Settings</h1>
+        <p class="lead">Look after your setup: updates, backups and removal.</p>
+        <ul class="tasks">
           <li><button type="button" class="button" data-go="update">Update your apps</button><span>Your settings are backed up first.</span></li>
           <li><button type="button" class="button" id="dash-backup">Back up settings</button><span>Saves a copy to a folder you choose.</span></li>
           <li><button type="button" class="button" data-go="restore">Restore a backup</button><span>Put back settings from an earlier backup.</span></li>
           <li id="task-transcoding"><button type="button" class="button" data-go="transcoding">Faster video conversion</button><span id="task-transcoding-text">Let Jellyfin or Plex use the graphics chip. Linux only.</span></li>
-          <li><button type="button" class="button" data-go="logs">View activity log</button><span>See problems in plain words first.</span></li>
           <li><button type="button" class="button button-danger-outline" data-go="uninstall">Uninstall</button><span>Remove the apps. You choose what happens to your files.</span></li>
+        </ul>
+      </section>
+
+      <section data-view="help" hidden>
+        <h1 tabindex="-1">Help</h1>
+        <p class="lead">See what was checked, and where to go when something is not right.</p>
+        <details id="dashboard-checks-details" data-live>
+          <summary>What was checked</summary>
+          <ul class="status-list" id="dashboard-checks" aria-label="Checks"><li>Checking your setup…</li></ul>
+        </details>
+        <h2>Where to look</h2>
+        <ul class="tasks">
+          <li><button type="button" class="button" data-go="downloads">Something is not downloading</button><span>Downloads shows the progress and any error for each item.</span></li>
+          <li><button type="button" class="button" data-go="apps">An app will not open</button><span>Apps shows what is running. Try Restart beside the app first.</span></li>
+          <li><button type="button" class="button" data-go="wiring">Apps do not find each other</button><span>Connect my apps links them together. Safe to run again.</span></li>
+          <li><button type="button" class="button" data-go="connection">VPN or seedbox trouble</button><span>Connection shows its state and lets you change the details.</span></li>
+          <li><button type="button" class="button" data-go="logs">View activity log</button><span>See problems in plain words first.</span></li>
+          <li><button type="button" class="button" data-go="settings">Undo a settings change</button><span>Settings can restore an earlier backup.</span></li>
         </ul>
       </section>
 
@@ -556,7 +623,7 @@
         <ul class="status-list" id="wiring-rows" aria-label="Connecting your apps"></ul>
         <div class="actions">
           <button type="button" class="button button-primary" id="start-wiring">Connect my apps</button>
-          <button type="button" class="button button-quiet" data-go="dashboard">Back to dashboard</button>
+          <button type="button" class="button button-quiet" data-go="apps">Back to apps</button>
         </div>
       </section>
 
@@ -571,7 +638,7 @@
         <div id="restore-message" role="status"></div>
         <div class="actions">
           <button type="button" class="button button-primary" id="start-restore">Choose backup and restore</button>
-          <button type="button" class="button button-quiet" data-go="dashboard">Cancel</button>
+          <button type="button" class="button button-quiet" data-go="settings">Cancel</button>
         </div>
       </section>
 
@@ -587,7 +654,7 @@
         <div id="transcoding-message" role="status"></div>
         <div class="actions">
           <button type="button" class="button button-primary" id="toggle-transcoding">Turn on</button>
-          <button type="button" class="button button-quiet" data-go="dashboard">Back to dashboard</button>
+          <button type="button" class="button button-quiet" data-go="settings">Back to settings</button>
         </div>
       </section>
 
@@ -602,7 +669,7 @@
         </ul>
         <div class="actions">
           <button type="button" class="button button-primary" id="start-update">Back up and update</button>
-          <button type="button" class="button button-quiet" data-go="dashboard">Cancel</button>
+          <button type="button" class="button button-quiet" data-go="settings">Cancel</button>
         </div>
       </section>
 
@@ -618,7 +685,7 @@
           <div id="vpn-fields"></div>
           <div class="actions">
             <button type="submit" class="button button-primary">Save and reconnect</button>
-            <button type="button" class="button button-quiet" data-go="dashboard">Cancel</button>
+            <button type="button" class="button button-quiet" data-go="connection">Cancel</button>
           </div>
         </form>
       </section>
@@ -633,7 +700,7 @@
           <p>Afterwards, enter the same number in qBittorrent. This app cannot do that for you.</p>
           <div class="actions">
             <button type="submit" class="button button-primary">Save port and reconnect</button>
-            <button type="button" class="button button-quiet" data-go="dashboard">Cancel</button>
+            <button type="button" class="button button-quiet" data-go="connection">Cancel</button>
           </div>
         </form>
       </section>
@@ -662,7 +729,7 @@
           </div>
           <div class="actions">
             <button type="submit" class="button button-primary">Save sign-in</button>
-            <button type="button" class="button button-quiet" data-go="dashboard">Cancel</button>
+            <button type="button" class="button button-quiet" data-go="connection">Cancel</button>
           </div>
         </form>
         <h2>Never signed in?</h2>
@@ -672,7 +739,7 @@
       </section>
 
       <section data-view="logs" hidden>
-        <h1 tabindex="-1">Activity log</h1>
+        <h1 tabindex="-1">Activity</h1>
         <div class="field">
           <label for="log-service">App</label>
           <div class="input-row">
@@ -723,7 +790,7 @@
           </div>
           <div class="actions">
             <button type="submit" class="button button-danger" id="uninstall-submit">Uninstall</button>
-            <button type="button" class="button button-quiet" data-go="dashboard">Cancel</button>
+            <button type="button" class="button button-quiet" data-go="settings">Cancel</button>
           </div>
         </form>
       </section>

@@ -149,7 +149,7 @@ function portAdvice(provider, port) {
     return { task: false, port: null, text: `You do not need to set a port in qBittorrent. The port from ${name} is passed on for you, as long as qBittorrent skips its sign-in for this computer or your sign-in is saved in this app.` };
   }
   if (pfType === 'none') return { task: false, port: null, text: `There is no port to set in qBittorrent, because ${name} does not offer incoming connections.` };
-  if (!port) return { task: false, port: null, text: `You have not entered a port. When you get one from ${name}, choose “Update forwarded port” on the dashboard.` };
+  if (!port) return { task: false, port: null, text: `You have not entered a port. When you get one from ${name}, choose “Update forwarded port” on the Connection page.` };
   return { task: true, port, text: `In qBittorrent, set the port for incoming connections to ${port}. This app cannot do that for you.` };
 }
 

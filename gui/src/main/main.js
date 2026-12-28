@@ -14,7 +14,7 @@ const { VALIDATORS } = require('./validate');
 
 const INDEX = path.join(__dirname, '../renderer/index.html');
 const INDEX_URL = pathToFileURL(INDEX).href;
-const SCREENSHOT_VIEWS = ['welcome', 'mode', 'providers', 'seedbox-providers', 'seedbox', 'services', 'dashboard', 'done'];
+const SCREENSHOT_VIEWS = ['welcome', 'mode', 'providers', 'seedbox-providers', 'seedbox', 'services', 'dashboard', 'downloads', 'apps', 'connection', 'settings', 'logs', 'help', 'done'];
 
 const screenshotDir = app.commandLine.getSwitchValue('screenshot');
 const forcedDemo = Boolean(screenshotDir) || process.env.STACK_SETUP_DEMO === '1' || app.commandLine.hasSwitch('demo');
