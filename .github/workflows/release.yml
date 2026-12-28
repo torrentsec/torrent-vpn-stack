@@ -1,6 +1,8 @@
 name: Release
 
-# Builds the desktop app installers on Windows, macOS and Linux.
+# Builds the desktop app installers on Windows, Linux and macOS.
+# Windows/Linux gate the release; macOS attaches afterwards if its
+# runner ever starts, so a queued/cancelled macOS job cannot block it.
 # Pushing a version tag (for example v0.1.0) also publishes a GitHub Release
 # with the installers attached. Running it by hand only builds them, which is
 # a safe way to check the packaging still works.
@@ -16,52 +18,30 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            command: npm run dist:win
-            files: gui/dist/*.exe
-          - os: macos-latest
-            # Both Apple Silicon and Intel builds.
-            command: npx electron-builder --mac dmg --arm64 --x64 --publish never
-            files: gui/dist/*.dmg
-          - os: ubuntu-latest
-            command: npm run dist:linux
-            files: gui/dist/*.AppImage
-    runs-on: ${{ matrix.os }}
+  build-windows:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: gui/package-lock.json
-
       - name: Install dependencies
         working-directory: gui
         run: npm ci
-
       - name: Run the tests
         working-directory: gui
         run: npm test
-
       - name: Build the installer
         working-directory: gui
         env:
-          # No signing certificate: build unsigned instead of failing while
-          # looking for one.
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: ${{ matrix.command }}
-
+        run: npm run dist:win
       # The v0.2.0 Windows installer shipped an app binary Windows refused
       # to launch, and nothing in CI noticed. Install it and launch the
       # app so a broken binary fails the build instead of the user.
       - name: Smoke-test the Windows installer
-        if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
           $installer = Get-ChildItem gui/dist/*.exe | Select-Object -First 1
@@ -102,28 +82,100 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: installer-${{ matrix.os }}
-          path: ${{ matrix.files }}
+          name: installer-windows
+          path: gui/dist/*.exe
+          if-no-files-found: error
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+      - name: Install dependencies
+        working-directory: gui
+        run: npm ci
+      - name: Run the tests
+        working-directory: gui
+        run: npm test
+      - name: Build the installer
+        working-directory: gui
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist:linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-linux
+          path: gui/dist/*.AppImage
+          if-no-files-found: error
+
+  build-macos:
+    runs-on: macos-latest
+    # macOS runners queue for a long time and get cancelled; that must
+    # never block the Windows/Linux release (v0.2.5, v0.3.0).
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+      - name: Install dependencies
+        working-directory: gui
+        run: npm ci
+      - name: Run the tests
+        working-directory: gui
+        run: npm test
+      - name: Build the installer
+        working-directory: gui
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --mac dmg --arm64 --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-macos
+          path: gui/dist/*.dmg
           if-no-files-found: error
 
   release:
-    needs: build
+    # Only Windows and Linux gate the release.
+    needs: [build-windows, build-linux]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/download-artifact@v4
         with:
-          pattern: installer-*
+          pattern: installer-{windows,linux}
           path: installers
           merge-multiple: true
-
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -la installers
+          cp .github/release-notes.md /tmp/notes.md
+          echo '' >> /tmp/notes.md
+          echo 'macOS: the .dmg build runs separately and is attached to this release when it finishes; if it is not listed yet, it is still pending.' >> /tmp/notes.md
           gh release create "$GITHUB_REF_NAME" installers/* \
             --title "Stack Setup $GITHUB_REF_NAME" \
-            --notes-file .github/release-notes.md
+            --notes-file /tmp/notes.md
+
+  attach-macos:
+    needs: [build-macos, release]
+    if: startsWith(github.ref, 'refs/tags/v') && needs.build-macos.result == 'success'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-macos
+          path: installers
+      - name: Attach the macOS installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" installers/*.dmg --clobber --repo "$GITHUB_REPOSITORY"
