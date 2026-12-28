@@ -68,7 +68,9 @@ jobs:
           Start-Process $installer.FullName -ArgumentList '/S' -Wait
           $app = "$env:LOCALAPPDATA\Programs\Stack Setup\Stack Setup.exe"
           if (-not (Test-Path $app)) { throw "Installed app not found at $app" }
-          $proc = Start-Process $app -PassThru
+          Write-Host "Installed app size: $((Get-Item $app).Length) bytes"
+          try { $proc = Start-Process $app -PassThru -ErrorAction Stop }
+          catch { throw "Windows refused to launch Stack Setup: $($_.Exception.Message)" }
           Start-Sleep 10
           if ($proc.HasExited) { throw "Stack Setup exited immediately with code $($proc.ExitCode)" }
           Stop-Process -Id $proc.Id -Force
