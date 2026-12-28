@@ -304,6 +304,7 @@ async function wireApps({
   let qbtHost = 'gluetun';
   let qbtClientPort = 8080;
   let qbtUseSsl = false;
+  let qbtUrlBase = '';
   if (!seedbox) {
     await attempt('qbittorrent', 'Download folders and categories', () => wireQbittorrent({
       http,
@@ -321,6 +322,7 @@ async function wireApps({
       qbtHost = parsed.hostname;
       qbtClientPort = Number(parsed.port) || (parsed.protocol === 'https:' ? 443 : 80);
       qbtUseSsl = parsed.protocol === 'https:';
+      qbtUrlBase = parsed.pathname.replace(/\/$/, '');
       if (env.SEEDBOX_QBT_USERNAME && env.SEEDBOX_QBT_PASSWORD) {
         await attempt('qbittorrent', 'Categories on the seedbox', () => wireQbittorrent({
           http,
@@ -371,7 +373,7 @@ async function wireApps({
           host: qbtHost,
           port: qbtClientPort,
           useSsl: qbtUseSsl,
-          urlBase: '',
+          urlBase: qbtUrlBase,
           username: seedbox ? (env.SEEDBOX_QBT_USERNAME || '') : (env.QBT_USERNAME || ''),
           password: seedbox ? (env.SEEDBOX_QBT_PASSWORD || '') : (env.QBT_PASSWORD || ''),
           category: spec.category,
