@@ -205,7 +205,7 @@ pull_file() {
   temp_file="$folder/$TEMP_PREFIX$$"
   copied=""
   if http_enabled && [ -z "$http_disabled" ]; then
-    if run_rclone copyto --inplace --no-update-modtime --multi-thread-streams "$(http_streams)" --multi-thread-cutoff 16M ${SEEDBOX_BW_LIMIT:+--bwlimit "$SEEDBOX_BW_LIMIT"} \
+    if run_rclone copyto --no-update-modtime --multi-thread-streams "$(http_streams)" --multi-thread-cutoff 16M ${SEEDBOX_BW_LIMIT:+--bwlimit "$SEEDBOX_BW_LIMIT"} \
       "seedboxhttp:$1" "$temp_file"; then
       copied=https
     else
@@ -217,7 +217,7 @@ pull_file() {
     fi
   fi
   if [ -z "$copied" ]; then
-    if ! run_rclone copyto --inplace --no-update-modtime --multi-thread-streams 1 --sftp-concurrency 1 ${SEEDBOX_BW_LIMIT:+--bwlimit "$SEEDBOX_BW_LIMIT"} \
+    if ! run_rclone copyto --no-update-modtime --multi-thread-streams 1 --sftp-concurrency 1 ${SEEDBOX_BW_LIMIT:+--bwlimit "$SEEDBOX_BW_LIMIT"} \
       "$(remote_path "$1")" "$temp_file"; then
       rm -f "$temp_file"
       problem "Could not pull $1. It will be tried again."

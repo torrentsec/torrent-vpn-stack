@@ -202,7 +202,7 @@ test('seedbox: the entry point has every optional service and no VPN', () => {
 test('seedbox-pull excludes .htaccess and does not set timestamps', () => {
   const script = fs.readFileSync(SCRIPT, 'utf8');
   assert.match(script, /--exclude "\.htaccess"/);
-  assert.match(script, /copyto --inplace --no-update-modtime/);
+  assert.match(script, /copyto --no-update-modtime/);
 });
 
 test('seedbox: segmented HTTPS copy is preferred, with SFTP fallback', options, (t) => {
