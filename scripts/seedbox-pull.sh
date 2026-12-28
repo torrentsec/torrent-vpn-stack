@@ -174,7 +174,7 @@ pull_file() {
 
   # Short and hidden: a long file name plus a suffix could pass the name limit.
   temp_file="$folder/$TEMP_PREFIX$$"
-  if ! run_rclone copyto --inplace --no-update-modtime ${SEEDBOX_BW_LIMIT:+--bwlimit "$SEEDBOX_BW_LIMIT"} \
+  if ! run_rclone copyto --inplace --no-update-modtime --multi-thread-streams 1 --sftp-concurrency 1 ${SEEDBOX_BW_LIMIT:+--bwlimit "$SEEDBOX_BW_LIMIT"} \
     "$(remote_path "$1")" "$temp_file"; then
     rm -f "$temp_file"
     problem "Could not pull $1. It will be tried again."

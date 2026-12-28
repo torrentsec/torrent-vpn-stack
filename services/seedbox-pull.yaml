@@ -11,6 +11,9 @@ services:
     user: ${PUID:-1000}:${PGID:-1000}
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
+    # Router/AdGuard DNS intermittently fails external lookups; seedbox
+    # hostname resolution must not depend on it.
+    dns: [1.1.1.1, 9.9.9.9]
     entrypoint: [/bin/sh, /usr/local/bin/seedbox-pull.sh]
     environment:
       UMASK: ${UMASK:-002}
