@@ -742,6 +742,84 @@ async function uninstall(options) {
   return { removed, kept };
 }
 
+
+/** Refresh bundled stack files; backup replaced, never config/.env/media/override. */
+async function refreshStackFiles({installDir,templateDir,homedir=os.homedir(),now=new Date(),fsImpl=fsp}) {
+  const dir=await safeInstallDir(installDir,homedir,fsImpl);
+  if(!(await readMarker(dir,fsImpl))) throw fail('NOT_MANAGED','Folder not set up by Stack Setup.');
+  const updated=[],restored=[],skipped=[],work=[];
+  for(const file of TEMPLATE_FILES){
+    const source=path.join(templateDir,file), target=path.join(dir,file);
+    const bundled=await fsImpl.readFile(source);
+    const stat=await lstat(target,fsImpl);
+    if(!stat) work.push({file,source,target,state:'missing'});
+    else if(!stat.isFile()) skipped.push({file,reason:'not a file'});
+    else if(!bundled.equals(await fsImpl.readFile(target))) work.push({file,source,target,state:'stale'});
+  }
+  if(!work.length) return {updated,restored,skipped,backupPath:null,lines:[]};
+  let backupPath=null;
+  const stale=work.filter(w=>w.state==='stale');
+  if(stale.length){
+    backupPath=path.join(dir,'backups',`stack-files-${timestamp(now)}`);
+    for(const w of stale){ await fsImpl.mkdir(path.dirname(path.join(backupPath,w.file)),{recursive:true}); await fsImpl.copyFile(w.target,path.join(backupPath,w.file)); }
+  }
+  for(const w of work){
+    await fsImpl.mkdir(path.dirname(w.target),{recursive:true});
+    const tmp=`${w.target}.stack-setup-tmp`;
+    await fsImpl.copyFile(w.source,tmp);
+    try{ await fsImpl.rename(tmp,w.target); }catch(e){ await fsImpl.copyFile(tmp,w.target); await fsImpl.rm(tmp,{force:true}); }
+    (w.state==='stale'?updated:restored).push(w.file);
+  }
+  const lines=[...updated.map(f=>`Updated setup file: ${f}`),...restored.map(f=>`Restored missing setup file: ${f}`)];
+  if(backupPath) lines.push(`Earlier copies backed up to ${backupPath}. Stop everything, then Start everything to use new files.`);
+  return {updated,restored,skipped,backupPath,lines};
+}
+
+async function dirSize(p,fsImpl=fsp){
+  let total=0; const st=await lstat(p,fsImpl); if(!st) return 0; if(st.isFile()) return st.size;
+  for(const e of await fsImpl.readdir(p,{withFileTypes:true}).catch(()=>[])){
+    if(e.isSymbolicLink()) continue;
+    total+=await dirSize(path.join(p,e.name),fsImpl);
+  } return total;
+}
+
+/** Audit accumulation: old installers/quarantine/backups/logs/tmp. Keep newest backup. */
+async function auditAccumulation({installDir,installerFolders=[],homedir=os.homedir(),fsImpl=fsp}={}) {
+  const dir=await safeInstallDir(installDir,homedir,fsImpl);
+  const items=[];
+  const add=async(kind,p,keep=false)=>{ const bytes=await dirSize(p,fsImpl); if(bytes||keep) items.push({kind,path:p,bytes,keep}); };
+  // backups: keep newest one
+  const backupsDir=path.join(dir,'backups');
+  const backups=(await fsImpl.readdir(backupsDir,{withFileTypes:true}).catch(()=>[])).filter(e=>e.isDirectory()).map(e=>e.name).sort();
+  for(const [i,name] of backups.entries()) await add('backup',path.join(backupsDir,name),i===backups.length-1);
+  // logs/tmp in install root only
+  for(const e of await fsImpl.readdir(dir,{withFileTypes:true}).catch(()=>[])){
+    if(e.isFile() && (/\.log$/i.test(e.name)||e.name.endsWith('.tmp')||e.name.endsWith('.stack-setup-tmp'))) await add('log/tmp',path.join(dir,e.name));
+  }
+  // old installers + quarantine in known folders (not installDir)
+  for(const folder of installerFolders){
+    for(const e of await fsImpl.readdir(folder,{withFileTypes:true}).catch(()=>[])){
+      const p=path.join(folder,e.name);
+      if(e.isFile() && /^Stack-Setup-.*\.(exe|dmg|AppImage)$/i.test(e.name)) await add('old installer',p);
+      if(e.isDirectory() && e.name==='Old Stack Setup installers') await add('quarantine',p);
+    }
+  }
+  const removable=items.filter(i=>!i.keep);
+  return {items,totalBytes:items.reduce((a,i)=>a+i.bytes,0),removableBytes:removable.reduce((a,i)=>a+i.bytes,0),
+    lines:items.map(i=>`${i.kind}: ${i.path} (${i.bytes} bytes)${i.keep?' — kept (newest backup)':''}`)};
+}
+
+async function cleanAccumulation(opts={}) {
+  const audit=await auditAccumulation(opts);
+  const removed=[];
+  for(const item of audit.items.filter(i=>!i.keep)){
+    // never config/.env/media: audit only lists known kinds outside those
+    if(/[/\\](config|data|media)([/\\]|$)/.test(item.path)||item.path.endsWith('.env')) continue;
+    await fsp.rm(item.path,{recursive:true,force:true}); removed.push(item);
+  }
+  return {removed,freedBytes:removed.reduce((a,i)=>a+i.bytes,0),kept:audit.items.filter(i=>i.keep)};
+}
+
 module.exports = {
   CONFIG_FOLDERS,
   DATA_FOLDERS,
@@ -759,4 +837,7 @@ module.exports = {
   verifyInstall,
   livePullStatus,
   writeInstall,
+  refreshStackFiles,
+  auditAccumulation,
+  cleanAccumulation,
 };

@@ -500,7 +500,10 @@ function createBackend({
 
   const real = {
     async getState() {
-      return { install: await findInstall() };
+      const found=await findInstall();
+      let stackFiles=null;
+      if(found){ try{ stackFiles=await install.refreshStackFiles({installDir:found.installDir,templateDir,homedir,now:clock()}); stackFiles.lines.forEach(log);}catch(e){ log(e.message);} }
+      return { install: found, stackFiles };
     },
 
     async checkComputer({ services, qbtPort, dataDir, mode = 'vpn' }) {
@@ -676,6 +679,7 @@ function createBackend({
 
     async getDashboard() {
       const found = await requireInstall();
+      const stackFiles=await install.refreshStackFiles({installDir:found.installDir,templateDir,homedir,now:clock()}).catch(()=>null);
       const ps = await docker.compose(found.installDir, ['ps', '--all', '--format', 'json']);
       if (!ps.ok) throw Object.assign(new Error('docker compose ps failed'), { stderr: ps.stderr });
       const health = summariseHealth(parseComposePs(ps.stdout), found.services);
@@ -697,6 +701,7 @@ function createBackend({
         health,
         downloads,
         installDir: found.installDir,
+        stackFiles,
         settings: found.settings,
         services: health.services.map((s) => ({ ...s, appName: getService(s.id).appName, hasPage: getService(s.id).port !== null })),
         checkedAt: new Date().toISOString(),
@@ -769,11 +774,13 @@ function createBackend({
       }
       return exclusive('wireApps', async (report) => {
         report('connect', 'active');
+        const stackFiles=await install.refreshStackFiles({installDir:found.installDir,templateDir,homedir,now:clock()}).catch(()=>null);
         const wiring = await runWiring(found, request);
+        if(stackFiles?.lines.length) wiring.unshift({app:'Stack Setup',action:'Setup files',status:'manual',detail:stackFiles.lines.join(' ')});
         report('connect', 'done');
         // What is saved now, so the page can say so. Never the passwords.
         const updated = await install.readInstall(found.installDir);
-        return { wiring, seedbox: updated?.settings.seedbox ?? null };
+        return { wiring, stackFiles, seedbox: updated?.settings.seedbox ?? null };
       });
     },
 
@@ -898,6 +905,14 @@ function createBackend({
       return { lines, kept: KEPT };
     },
 
+    async getAccumulation() {
+      const found=await requireInstall();
+      return install.auditAccumulation({installDir:found.installDir,installerFolders:ui.installerFolders?.()??[],homedir});
+    },
+    async cleanAccumulation() {
+      const found=await requireInstall();
+      return exclusive('cleanAccumulation',async()=>install.cleanAccumulation({installDir:found.installDir,installerFolders:ui.installerFolders?.()??[],homedir}));
+    },
     async backup() {
       const { installDir } = await requireInstall();
       const destDir = await ui.pickFolder({ kind: 'backup', current: homedir });

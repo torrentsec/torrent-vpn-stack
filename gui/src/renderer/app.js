@@ -1623,6 +1623,8 @@
     const lines = result.ok ? result.data.lines : ['This could not be checked. Close this list and open it to try again.'];
     $('cleanup-rows').replaceChildren(...lines.map((line) => h('li', {}, line)));
     $('cleanup-kept').textContent = result.ok ? result.data.kept : '';
+    const acc = await ask('getAccumulation');
+    $('accumulation-rows').replaceChildren(...(acc.ok && acc.data.lines.length ? acc.data.lines.map((l)=>h('li',{},l)) : [h('li',{},'Nothing accumulated.') ]));
   }
 
   // -------------------------------------------------------------- Uninstall
@@ -1759,6 +1761,7 @@
       button.addEventListener('click', () => act(button.dataset.serviceAction, 'all'));
     }
     click('dash-backup', backUp);
+    click('clean-accumulation', async () => { const r=await ask('cleanAccumulation'); $('accumulation-result').textContent=r.ok?`Removed ${r.data.removed.length} item(s), freed ${r.data.freedBytes} bytes. Newest backup kept.`:'Cleanup failed.'; showCleanup(); });
     click('start-wiring', startWiring);
     click('wiring-open-prowlarr', () => openApp('prowlarr', 'wiring-message'));
     click('start-restore', startRestore);

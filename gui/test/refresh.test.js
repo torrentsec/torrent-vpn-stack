@@ -1,0 +1,45 @@
+'use strict';
+const test=require('node:test'); const assert=require('node:assert/strict');
+const fs=require('node:fs'); const path=require('node:path');
+const install=require('../src/core/install');
+const {REPO_ROOT,sampleKey,tempDir}=require('./helpers');
+async function setup(t){const homedir=tempDir(t);const installDir=path.join(homedir,'stack-setup');
+ await install.writeInstall({installDir,templateDir:REPO_ROOT,homedir,choices:{wireguardPrivateKey:sampleKey(),services:['sonarr']}});
+ return {homedir,installDir};}
+test('stale script refreshed, personal untouched, backup, idempotent',async(t)=>{
+ const s=await setup(t);
+ fs.writeFileSync(path.join(s.installDir,'scripts/seedbox-pull.sh'),'old\n');
+ fs.writeFileSync(path.join(s.installDir,'compose.override.yaml'),'mine\n');
+ fs.mkdirSync(path.join(s.installDir,'config/sonarr'),{recursive:true});
+ fs.writeFileSync(path.join(s.installDir,'config/sonarr/x'),'keep');
+ const env=fs.readFileSync(path.join(s.installDir,'.env'),'utf8');
+ const r=await install.refreshStackFiles({installDir:s.installDir,templateDir:REPO_ROOT,homedir:s.homedir});
+ assert.deepEqual(r.updated,['scripts/seedbox-pull.sh']);
+ assert.match(fs.readFileSync(path.join(s.installDir,'scripts/seedbox-pull.sh'),'utf8'),/HEADERS/);
+ assert.equal(fs.readFileSync(path.join(r.backupPath,'scripts/seedbox-pull.sh'),'utf8'),'old\n');
+ assert.equal(fs.readFileSync(path.join(s.installDir,'compose.override.yaml'),'utf8'),'mine\n');
+ assert.equal(fs.readFileSync(path.join(s.installDir,'config/sonarr/x'),'utf8'),'keep');
+ assert.equal(fs.readFileSync(path.join(s.installDir,'.env'),'utf8'),env);
+ assert.deepEqual((await install.refreshStackFiles({installDir:s.installDir,templateDir:REPO_ROOT,homedir:s.homedir})).updated,[]);
+});
+test('missing restored',async(t)=>{const s=await setup(t);fs.rmSync(path.join(s.installDir,'compose.yaml'));
+ const r=await install.refreshStackFiles({installDir:s.installDir,templateDir:REPO_ROOT,homedir:s.homedir});
+ assert.ok(r.restored.includes('compose.yaml'));});
+test('accumulation audit lists sizes, clean keeps newest backup, never config/env/media',async(t)=>{
+ const s=await setup(t);
+ for(const n of ['stack-files-20260101','stack-files-20260202']){fs.mkdirSync(path.join(s.installDir,'backups',n),{recursive:true});fs.writeFileSync(path.join(s.installDir,'backups',n,'x'),'12345');}
+ fs.writeFileSync(path.join(s.installDir,'old.log'),'log');
+ const dl=path.join(s.homedir,'Downloads');fs.mkdirSync(dl);
+ fs.writeFileSync(path.join(dl,'Stack-Setup-1.0.0-x64.exe'),'installer');
+ fs.mkdirSync(path.join(dl,'Old Stack Setup installers'));fs.writeFileSync(path.join(dl,'Old Stack Setup installers','y'),'q');
+ fs.mkdirSync(path.join(s.installDir,'data/media'),{recursive:true});fs.writeFileSync(path.join(s.installDir,'data/media/movie.mkv'),'media');
+ const audit=await install.auditAccumulation({installDir:s.installDir,installerFolders:[dl],homedir:s.homedir});
+ assert.ok(audit.items.length>=4); assert.ok(audit.removableBytes>0);
+ assert.ok(audit.items.find(i=>i.keep).path.endsWith('20260202'));
+ const r=await install.cleanAccumulation({installDir:s.installDir,installerFolders:[dl],homedir:s.homedir});
+ assert.ok(r.freedBytes>0);
+ assert.ok(fs.existsSync(path.join(s.installDir,'backups/stack-files-20260202/x')));
+ assert.ok(!fs.existsSync(path.join(s.installDir,'backups/stack-files-20260101')));
+ assert.ok(fs.existsSync(path.join(s.installDir,'data/media/movie.mkv')));
+ assert.ok(fs.existsSync(path.join(s.installDir,'.env')));
+});

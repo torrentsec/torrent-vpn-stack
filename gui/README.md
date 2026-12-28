@@ -531,3 +531,7 @@ The product name is defined in `src/core/config.js` and mirrored in
 - **No Rust toolchain.** Node.js is enough to build it.
 
 The cost is a much larger download and more memory use.
+
+### Setup files and accumulation
+
+On launch, dashboard and Connect, supplied files are compared with bundled copies; stale/missing are backed up to `backups/stack-files-<date>` and replaced. Help lists old installers, quarantine, backups and logs with sizes; removal keeps the newest backup and never touches config, .env or media.

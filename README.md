@@ -865,3 +865,5 @@ profile, and add one line to `include:` in `compose.yaml`, and in
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+Updating the app refreshes supplied stack files in your existing setup (backups kept); Help shows accumulated installers/backups/logs for safe cleanup.

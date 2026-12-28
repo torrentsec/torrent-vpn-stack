@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.0.6 — 28 December 2026
+
+- Updating the app now refreshes supplied stack files (compose, services, scripts/seedbox-pull.sh) in an existing setup on launch, dashboard and Connect, backing up replaced files. Config, .env, override, downloads and media untouched. Stop/Start everything to use new files.
+- Help cleanup view audits accumulated old installers, quarantine folders, backups and logs with sizes; safe removal keeps newest backup, never config/.env/media.
+
 ## v1.0.5 — 28 December 2026
 
 - Segmented HTTPS copies now actually sign in: the rclone http backend has no
