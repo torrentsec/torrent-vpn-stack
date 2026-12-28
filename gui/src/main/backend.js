@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const config = require('../core/config');
 const { MIN_COMPOSE_VERSION, createDockerClient, freeDiskSpace, isPortFree, parseComposePs } = require('../core/docker');
-const { SECRET_KEYS, parseEnv, redactSecrets } = require('../core/env');
+const { SECRET_KEYS, parseEnv, redactSecrets, serializeEnv } = require('../core/env');
 const { translateError, translateLogLines } = require('../core/errors');
 const { summariseHealth } = require('../core/health');
 const install = require('../core/install');
@@ -301,12 +301,18 @@ function createBackend({
    * Connect the apps to each other. Never fails the operation around it:
    * each app reports separately, and the dashboard can run it again.
    */
-  async function runWiring(found, { seedboxQbtPassword = '' } = {}) {
+  async function runWiring(found, { seedboxQbtPassword = '', rememberSeedboxQbtPassword = false } = {}) {
     try {
       const env = parseEnv(await fs.promises.readFile(path.join(found.installDir, '.env'), 'utf8').catch(() => ''));
       if (seedboxQbtPassword) {
         env.SEEDBOX_QBT_PASSWORD = seedboxQbtPassword;
         remember(seedboxQbtPassword);
+        if (rememberSeedboxQbtPassword) {
+          const envFile = path.join(found.installDir, '.env');
+          const existing = await fs.promises.readFile(envFile, 'utf8').catch(() => '');
+          await fs.promises.writeFile(envFile,
+            serializeEnv({ SEEDBOX_QBT_PASSWORD: seedboxQbtPassword }, existing), { mode: 0o600 }).catch(() => {});
+        }
       }
       if (found.mode !== 'seedbox' && !env.QBT_PASSWORD) {
         // First run: the temporary password from the logs signs in once, so
@@ -565,7 +571,14 @@ function createBackend({
         await assertDockerReady();
         // On a retry the ports may be held by the apps from the first attempt.
         if (!(await install.readInstall(choices.installDir))) {
-          const [busy] = await busyPorts(choices.services, choices.qbtPort, wanted.bindAddress, choices.mode);
+          const busyAll = await busyPorts(choices.services, choices.qbtPort, wanted.bindAddress, choices.mode);
+          // Plex already running on this computer is a feature, not a clash:
+          // skip the Docker copy and keep using the existing one.
+          if (busyAll.some((b) => b.id === 'plex')) {
+            wanted.services = wanted.services.filter((id) => id !== 'plex');
+            report('check', 'active', { detail: 'Plex is already running on this computer, so the Docker copy will not be installed. Your existing Plex keeps working; point its libraries at the tv and movies folders.' });
+          }
+          const [busy] = busyAll.filter((b) => b.id !== 'plex');
           if (busy) {
             throw problem(busy.id === 'qbittorrent' ? 'PORT_BUSY' : 'APP_PORT_BUSY', `Port ${busy.port}, needed by ${busy.plainName}, is taken.`);
           }
@@ -698,11 +711,11 @@ function createBackend({
     },
 
     /** Connect the apps to each other again. Safe to re-run. */
-    async wireApps({ seedboxQbtPassword }) {
+    async wireApps({ seedboxQbtPassword, rememberSeedboxQbtPassword }) {
       const found = await requireInstall();
       return exclusive('wireApps', async (report) => {
         report('connect', 'active');
-        const wiring = await runWiring(found, { seedboxQbtPassword });
+        const wiring = await runWiring(found, { seedboxQbtPassword, rememberSeedboxQbtPassword });
         report('connect', 'done');
         return { wiring };
       });

@@ -220,6 +220,23 @@ async function writeInstall({
 
   // Recyclarr starter config: copy the template once, never overwrite edits
   // (the wiring step fills in API keys).
+  // No sign-in prompt on this computer: seed each *arr config so its first
+  // open does not force an authentication setup dialog. Only when absent;
+  // the app fills in the rest itself.
+  for (const app of ['sonarr', 'radarr', 'lidarr', 'prowlarr']) {
+    const file = path.join(configDir, app, 'config.xml');
+    if (!(await lstat(file, fsImpl))) {
+      await fsImpl.writeFile(file, [
+        '<Config>',
+        '  <AuthenticationMethod>Forms</AuthenticationMethod>',
+        '  <AuthenticationRequired>DisabledForLocalAddresses</AuthenticationRequired>',
+        '  <AllowedHosts>127.0.0.1,localhost</AllowedHosts>',
+        '</Config>',
+        '',
+      ].join('\n')).catch(() => {});
+    }
+  }
+
   const recyclarrConfig = path.join(configDir, 'recyclarr', 'recyclarr.yml');
   if (!(await lstat(recyclarrConfig, fsImpl))) {
     const templateText = await unlessMissing(

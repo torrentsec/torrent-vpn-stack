@@ -22,6 +22,7 @@ const ENV_KEYS = Object.freeze([
   { key: 'SEEDBOX_REMOTE_CLEANUP_DAYS', comment: 'Empty means files are never deleted from the seedbox.' },
   { key: 'SEEDBOX_QBT_URL', comment: 'Note of the seedbox qBittorrent address and user, for wiring the apps. The password is not stored.' },
   { key: 'SEEDBOX_QBT_USERNAME' },
+  { key: 'SEEDBOX_QBT_PASSWORD', comment: 'Only filled when you tick remember in Connect my apps. Anyone who can read this file can sign in to the seedbox qBittorrent.' },
   { key: 'VPN_PROVIDER', comment: 'VPN provider and connection type. These five settings belong together.' },
   { key: 'VPN_TYPE' },
   { key: 'VPN_PORT_FORWARDING' },
@@ -54,7 +55,7 @@ const ENV_KEYS = Object.freeze([
 ]);
 
 const SECRET_KEYS = Object.freeze([
-  'WIREGUARD_PRIVATE_KEY', 'WIREGUARD_PRESHARED_KEY', 'OPENVPN_PASSWORD', 'GSP_GTN_API_KEY', 'QBT_PASSWORD', 'PLEX_CLAIM',
+  'WIREGUARD_PRIVATE_KEY', 'WIREGUARD_PRESHARED_KEY', 'OPENVPN_PASSWORD', 'GSP_GTN_API_KEY', 'QBT_PASSWORD', 'PLEX_CLAIM', 'SEEDBOX_QBT_PASSWORD',
 ]);
 
 const LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=(.*)$/;

@@ -192,3 +192,9 @@ test('seedbox: the entry point has every optional service and no VPN', () => {
   const vpn = included('compose.yaml').filter((id) => !['gluetun', 'qbittorrent'].includes(id));
   assert.deepEqual(included('compose.seedbox.yaml'), ['seedbox-pull', ...vpn]);
 });
+
+test('seedbox-pull excludes .htaccess and does not set timestamps', () => {
+  const script = fs.readFileSync(SCRIPT, 'utf8');
+  assert.match(script, /--exclude "\.htaccess"/);
+  assert.match(script, /copyto --inplace --no-update-modtime/);
+});

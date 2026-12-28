@@ -64,9 +64,10 @@ function httpClient(fetchImpl, timeoutMs = 10000) {
     }
     const response = await fetchImpl(url, init);
     const text = await response.text().catch(() => '');
+    const setCookie = response.headers?.getSetCookie?.() ?? (response.headers?.get?.('set-cookie') ? [response.headers.get('set-cookie')] : []);
     let body = null;
     try { body = text ? JSON.parse(text) : null; } catch { body = null; }
-    return { status: response.status, ok: response.status >= 200 && response.status < 300, body, text };
+    return { status: response.status, ok: response.status >= 200 && response.status < 300, body, text, setCookie };
   }
   return { request };
 }
@@ -95,16 +96,19 @@ function step(app, action, status, detail) {
  * point of view (/data/torrents locally, the completed folder on a seedbox).
  */
 async function wireQbittorrent({ http, base, username, password, saveRoot, setGlobalPaths }) {
-  const headers = {};
+  const headers = { Referer: base };
   if (username) {
     const login = await http.request(`${base}/api/v2/auth/login`, {
-      method: 'POST', form: { username, password: password ?? '' },
+      method: 'POST', headers, form: { username, password: password ?? '' },
     });
     // qBittorrent answers 200 with "Ok." or "Fails."; some versions use 403.
     if (!login.ok || /fails/i.test(login.text)) {
       throw new Error('qBittorrent did not accept the sign-in.');
     }
-    headers.Referer = base;
+    // The session cookie must ride on every later call, or preferences and
+    // categories answer 403 even though the sign-in succeeded.
+    const cookies = (login.setCookie ?? []).map((c) => c.split(';')[0]).filter(Boolean);
+    if (cookies.length) headers.Cookie = cookies.join('; ');
   }
   const prefs = await http.request(`${base}/api/v2/app/preferences`, { headers });
   if (!prefs.ok) throw new Error('qBittorrent did not answer. It may still be starting, or it needs a sign-in.');
@@ -273,6 +277,49 @@ function recyclarrConfig(text, { sonarrKey, radarrKey }) {
   return { text: out, changed: out !== text, placeholdersLeft: /PUT-YOUR-/.test(out) };
 }
 
+
+/**
+ * No sign-in prompt on this computer. The apps force an authentication
+ * setup dialog on first open; set Forms auth with local addresses exempt
+ * so opening them locally never asks, while remote access still would.
+ */
+async function ensureLocalAuth({ http, base, api, key }) {
+  const headers = { 'X-Api-Key': key };
+  const current = await http.request(`${base}/api/${api}/config/host`, { headers });
+  if (!current.ok || !current.body) throw new Error('The app did not answer. It may still be starting.');
+  const cfg = current.body;
+  if (cfg.authenticationRequired === 'disabledForLocalAddresses' && cfg.authenticationMethod !== 'none') return 'already';
+  const next = {
+    ...cfg,
+    authenticationMethod: cfg.authenticationMethod === 'none' ? 'forms' : cfg.authenticationMethod,
+    authenticationRequired: 'disabledForLocalAddresses',
+    allowedHosts: cfg.allowedHosts || '127.0.0.1,localhost',
+  };
+  if (cfg.authenticationMethod === 'none') {
+    // Only ever asked from non-local addresses; generated, never shown.
+    next.username = 'stack-setup';
+    next.password = require('node:crypto').randomBytes(18).toString('base64url');
+    next.passwordConfirmation = next.password;
+  }
+  const saved = await http.request(`${base}/api/${api}/config/host`, { method: 'PUT', headers, json: next });
+  if (!saved.ok) throw new Error('The app refused the local sign-in settings.');
+  return 'done';
+}
+
+/** Which indexers Prowlarr already has, so guidance matches reality. */
+async function prowlarrIndexers({ http, key }) {
+  const headers = { 'X-Api-Key': key };
+  const list = await http.request('http://127.0.0.1:9696/api/v1/indexer', { headers });
+  if (!list.ok || !Array.isArray(list.body)) throw new Error('Prowlarr did not answer. It may still be starting.');
+  return list.body.filter((i) => i.enable !== false).map((i) => i.name);
+}
+
+const INDEXER_GUIDE = 'Open Prowlarr (dashboard, Search sources), choose Indexers, then Add Indexer, '
+  + 'and pick your tracker. Public trackers need nothing else. For a private tracker that asks for a cookie: '
+  + 'sign in to the tracker in your browser, press F12, open Application, then Storage, Cookies, the tracker site, '
+  + 'and copy the uid and pass values into the Cookie box as uid=...; pass=... then Test and Save. '
+  + 'It syncs to the other apps automatically.';
+
 /**
  * Wire everything that is installed. `services` is the installed service id
  * list; `env` carries QBT_USERNAME/QBT_PASSWORD and SEEDBOX_* values when
@@ -363,6 +410,9 @@ async function wireApps({
     }
     const base = `http://127.0.0.1:${spec.port}`;
     const common = { http, base, api: spec.api, key: keys[app] };
+    await attempt(app, 'No sign-in on this computer', () => ensureLocalAuth(common),
+      'Opening it on this computer will not ask for a sign-in.',
+      'Already opens without a sign-in on this computer.');
     if (!seedbox || qbtUrl) {
       await attempt(app, 'Torrent downloads', () => ensureDownloadClient({
         ...common,
@@ -477,14 +527,34 @@ async function wireApps({
     report.push(step('seerr', 'Connect requests', 'manual',
       'Open Seerr and sign in with your player account to finish connecting it.'));
   }
-  if (has('prowlarr')) {
-    report.push(step('prowlarr', 'Choose search sources', 'manual',
-      'Add the indexers you use in Prowlarr. They sync to the other apps automatically.'));
+  if (has('prowlarr') && keys.prowlarr) {
+    await attempt('prowlarr', 'No sign-in on this computer',
+      () => ensureLocalAuth({ http, base: 'http://127.0.0.1:9696', api: 'v1', key: keys.prowlarr }),
+      'Opening it on this computer will not ask for a sign-in.',
+      'Already opens without a sign-in on this computer.');
+    try {
+      const names = await prowlarrIndexers({ http, key: keys.prowlarr });
+      if (names.length) {
+        report.push(step('prowlarr', 'Search sources', 'already',
+          `Already added: ${names.join(', ')}. They sync to the other apps automatically.`));
+      } else {
+        report.push(step('prowlarr', 'Add a search source', 'manual', INDEXER_GUIDE));
+      }
+    } catch (error) {
+      report.push(step('prowlarr', 'Add a search source', 'manual', INDEXER_GUIDE));
+    }
+  } else if (has('prowlarr')) {
+    report.push(step('prowlarr', 'Add a search source', 'manual', INDEXER_GUIDE));
+  }
+  if (has('sonarr') || has('radarr')) {
+    report.push(step(has('sonarr') ? 'sonarr' : 'radarr', 'Import an existing library', 'manual',
+      'Already have films or shows on disk? In Sonarr or Radarr choose Library Import, point it at the folder, '
+      + 'and it matches what is there without moving files. Add that folder as a library folder first if it is not listed.'));
   }
 
   return report;
 }
 
 module.exports = {
-  CATEGORIES, apiKeyFromXml, sabnzbdApiKey, bazarrConfig, recyclarrConfig, wireApps,
+  CATEGORIES, INDEXER_GUIDE, apiKeyFromXml, sabnzbdApiKey, bazarrConfig, recyclarrConfig, wireApps,
 };

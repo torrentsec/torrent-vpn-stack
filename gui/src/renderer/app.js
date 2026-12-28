@@ -976,13 +976,15 @@
   async function renderWiring() {
     const settings = await ensureSettings();
     $('wiring-seedbox-password').hidden = (dashboard?.mode ?? state.install?.mode) !== 'seedbox';
+    const qbtUser = dashboard?.settings?.seedbox?.qbtUsername || state.install?.settings?.seedbox?.qbtUsername;
+    if (qbtUser) $('wiring-qbt-username').textContent = qbtUser;
     $('wiring-message').replaceChildren();
   }
 
   async function startWiring() {
     const button = $('start-wiring');
     setBusy(button, true, 'Connecting…');
-    const result = await ask('wireApps', { seedboxQbtPassword: $('wiring-qbt-password').value });
+    const result = await ask('wireApps', { seedboxQbtPassword: $('wiring-qbt-password').value, rememberSeedboxQbtPassword: $('wiring-qbt-remember').checked });
     $('wiring-qbt-password').value = '';
     setBusy(button, false);
     if (!result.ok) {
@@ -1549,6 +1551,7 @@
     }
     click('dash-backup', backUp);
     click('start-wiring', startWiring);
+    click('wiring-open-prowlarr', () => openApp('prowlarr', 'wiring-message'));
     click('start-restore', startRestore);
     click('toggle-transcoding', toggleTranscoding);
     click('start-update', () => startUpdate());

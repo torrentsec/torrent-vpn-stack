@@ -30,6 +30,8 @@ function fakeApps() {
     prowlarrApps: [],
     sabConfig: { misc: { complete_dir: '/x', download_dir: '/y' }, categories: [{ name: 'tv', dir: '/wrong' }] },
     requests: [],
+    hostConfig: {},
+    indexers: [],
   };
   const json = (body, status = 200) => ({
     status, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
@@ -39,7 +41,11 @@ function fakeApps() {
     const method = init.method ?? 'GET';
     state.requests.push({ url: String(url), method, body: init.body ?? '', headers: init.headers ?? {} });
     if (u.pathname.startsWith('/api/v2/')) {
-      if (u.pathname.endsWith('/auth/login')) return json('Ok.');
+      if (u.pathname.endsWith('/auth/login')) {
+        return { status: 200, text: async () => 'Ok.',
+          headers: { getSetCookie: () => ['SID=session-cookie; path=/'], get: () => null } };
+      }
+      if (init.headers?.Cookie !== 'SID=session-cookie') return json('Forbidden', 403);
       if (u.pathname.endsWith('/app/preferences')) return json(state.qbtPrefs);
       if (u.pathname.endsWith('/app/setPreferences')) {
         Object.assign(state.qbtPrefs, JSON.parse(new URLSearchParams(init.body).get('json')));
@@ -64,6 +70,11 @@ function fakeApps() {
       return json({ status: true });
     }
     if (u.port === '9696') {
+      if (u.pathname.endsWith('/indexer')) return json(state.indexers);
+      if (u.pathname.endsWith('/config/host')) {
+        if (method === 'PUT') { state.hostConfig['9696'] = JSON.parse(init.body); return json(state.hostConfig['9696']); }
+        return json(state.hostConfig['9696'] ?? { authenticationMethod: 'none', authenticationRequired: 'enabled', allowedHosts: '' });
+      }
       if (u.pathname.endsWith('/applications/schema')) {
         return json(['Sonarr', 'Radarr', 'Lidarr'].map((implementation) => ({
           implementation,
@@ -74,6 +85,10 @@ function fakeApps() {
       return json(state.prowlarrApps);
     }
     const port = u.port;
+    if (u.pathname.endsWith('/config/host')) {
+      if (method === 'PUT') { state.hostConfig[port] = JSON.parse(init.body); return json(state.hostConfig[port]); }
+      return json(state.hostConfig[port] ?? { authenticationMethod: 'none', authenticationRequired: 'enabled', allowedHosts: '' });
+    }
     if (u.pathname.endsWith('/downloadclient/schema')) {
       return json(['QBittorrent', 'Sabnzbd'].map((implementation) => ({
         implementation,
@@ -143,7 +158,9 @@ test('wiring connects everything once, then reports already set', async (t) => {
   assert.doesNotMatch(JSON.stringify(first), /secret-pw|sonarr-key|sab-key/);
   // Manual steps are labelled, not claimed.
   assert.ok(first.some((r) => r.app === 'jellyfin' && r.status === 'manual'));
-  assert.ok(first.some((r) => r.app === 'prowlarr' && r.status === 'manual'));
+  assert.ok(first.some((r) => r.app === 'prowlarr' && r.status === 'manual' && /uid=/.test(r.detail)));
+  assert.equal(state.hostConfig['8989'].authenticationRequired, 'disabledForLocalAddresses');
+  assert.equal(state.hostConfig['9696'].allowedHosts, '127.0.0.1,localhost');
 
   const requestsBefore = state.requests.filter((r) => r.method === 'POST').length;
   const second = await wireApps(options);
@@ -189,7 +206,7 @@ test('seedbox wiring maps remote paths and needs the password for categories', a
     services: ['seedbox-pull', 'sonarr'],
     configDir,
     env: {
-      SEEDBOX_QBT_URL: 'https://seedbox.example.com:8443',
+      SEEDBOX_QBT_URL: 'https://seedbox.example.com:8443/me/qbittorrent/',
       SEEDBOX_QBT_USERNAME: 'me',
       SEEDBOX_REMOTE_DIR: '/downloads/completed',
     },
@@ -200,6 +217,7 @@ test('seedbox wiring maps remote paths and needs the password for categories', a
   assert.equal(client.fields.find((f) => f.name === 'host').value, 'seedbox.example.com');
   assert.equal(client.fields.find((f) => f.name === 'port').value, 8443);
   assert.equal(client.fields.find((f) => f.name === 'useSsl').value, true);
+  assert.equal(client.fields.find((f) => f.name === 'urlBase').value, '/me/qbittorrent');
   assert.deepEqual(state.mappings, [{
     host: 'seedbox.example.com', remotePath: '/downloads/completed/', localPath: '/data/torrents/',
   }]);
@@ -215,4 +233,12 @@ test('bazarr and recyclarr config edits are careful', () => {
   const rec = recyclarrConfig('api_key: PUT-YOUR-SONARR-API-KEY-HERE\n', { sonarrKey: 'k' });
   assert.equal(rec.changed, true);
   assert.equal(rec.placeholdersLeft, false);
+});
+
+test('existing prowlarr indexers are reported, not re-asked', async (t) => {
+  const configDir = tempConfig(t, { 'prowlarr/config.xml': xml('k') });
+  const { state, fetchImpl } = fakeApps();
+  state.indexers = [{ name: 'TorrentDay', enable: true }];
+  const report = await wireApps({ mode: 'seedbox', services: ['prowlarr'], configDir, env: {}, fetchImpl });
+  assert.ok(report.some((r) => r.action === 'Search sources' && r.status === 'already' && /TorrentDay/.test(r.detail)));
 });

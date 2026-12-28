@@ -534,9 +534,19 @@
         <div id="wiring-seedbox-password" hidden>
           <div class="field">
             <label for="wiring-qbt-password">Seedbox qBittorrent password</label>
-            <p class="hint" id="wiring-qbt-password-hint">Used once to connect the apps, then forgotten. It is never stored. Leave it empty to skip the seedbox categories.</p>
+            <p class="hint" id="wiring-qbt-password-hint">For user <strong id="wiring-qbt-username">your seedbox user</strong>. Leave it empty if you saved it before, or to skip the seedbox categories.</p>
             <input type="password" id="wiring-qbt-password" autocomplete="off" aria-describedby="wiring-qbt-password-hint">
+            <div class="check-row">
+              <input type="checkbox" id="wiring-qbt-remember" aria-describedby="wiring-qbt-remember-hint">
+              <label for="wiring-qbt-remember">Remember it so I am not asked again</label>
+            </div>
+            <p class="hint" id="wiring-qbt-remember-hint">Stored in the .env settings file on this computer. Anyone who can read that file could sign in to your seedbox qBittorrent. Unticked, it is used once and forgotten.</p>
           </div>
+        </div>
+        <div class="field">
+          <h2>Search sources (indexers)</h2>
+          <p class="hint">Downloads need a search source in Prowlarr. Public trackers need nothing else. For a private tracker that asks for a cookie: sign in to the tracker in your browser, press F12, open Application, then Storage, Cookies, the tracker site, and copy the uid and pass values into Prowlarr's Cookie box as uid=...; pass=... then Test and Save. Connect below checks what is already added.</p>
+          <button type="button" class="button" id="wiring-open-prowlarr">Open Prowlarr to add one</button>
         </div>
         <div id="wiring-message" role="status"></div>
         <ul class="status-list" id="wiring-rows" aria-label="Connecting your apps"></ul>
