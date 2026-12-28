@@ -31,6 +31,13 @@
 
 # Torrent VPN stack: qBittorrent behind a VPN, plus *arr apps, in Docker
 
+[![Release](https://img.shields.io/github/v/release/torrentsec/torrent-vpn-stack)](https://github.com/torrentsec/torrent-vpn-stack/releases)
+[![Validate](https://github.com/torrentsec/torrent-vpn-stack/actions/workflows/validate.yml/badge.svg)](https://github.com/torrentsec/torrent-vpn-stack/actions/workflows/validate.yml)
+[![Desktop app](https://github.com/torrentsec/torrent-vpn-stack/actions/workflows/gui.yml/badge.svg)](https://github.com/torrentsec/torrent-vpn-stack/actions/workflows/gui.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+**[Download Stack Setup](https://github.com/torrentsec/torrent-vpn-stack/releases/latest)** — Windows `.exe`, macOS `.dmg` (Apple Silicon and Intel), Linux `.AppImage`. Installers are unsigned; see [Desktop app](#desktop-app-guided-setup).
+
 > [!WARNING]
 > **This repository is no longer maintained.** It is provided as-is and will not
 > receive updates, fixes or support. Issues and pull requests may not be
@@ -57,6 +64,7 @@ A modular Docker Compose stack with a desktop app to install and look after it:
 
 ## Contents
 
+- [Who this is for](#who-this-is-for)
 - [Desktop app (guided setup)](#desktop-app-guided-setup)
 - [Quick start (terminal)](#quick-start-terminal)
 - [VPN providers](#vpn-providers)
@@ -67,9 +75,30 @@ A modular Docker Compose stack with a desktop app to install and look after it:
 - [Wiring the apps together](#wiring-the-apps-together)
 - [Configuration reference](#configuration-reference)
 - [Everyday commands](#everyday-commands)
+- [Indexers, including Korean sources](#indexers-including-korean-sources)
+- [Library naming for Plex and Jellyfin](#library-naming-for-plex-and-jellyfin)
 - [Troubleshooting](#troubleshooting)
+- [FAQ](#faq)
+- [Contributing](#contributing)
 - [Upgrading from older versions](#upgrading-from-older-versions)
 - [Repository layout](#repository-layout)
+
+## Who this is for
+
+A good fit if you want a home media library without hand-editing Compose
+files, or a seedbox and a home library that work as one system. Probably not
+if you already maintain a Compose setup you like, or need a long-proven tool.
+
+| Alternative | Better when you want | This stack's difference |
+|---|---|---|
+| Manual Docker Compose guides | Full control and understanding | A guided desktop app instead of hand-edited files, with the same Compose underneath |
+| [TRaSH Guides](https://trash-guides.info/) | Detailed quality and folder advice | Installs and wires the apps; Recyclarr can sync TRaSH quality profiles |
+| Swizzin / seedbox panels | To manage apps on the seedbox itself | Focuses on the home side: copying finished files home, importing, seeding rules |
+| Umbrel / CasaOS | A general home server with many kinds of apps | Does one job — media — with VPN or seedbox downloading |
+
+Those projects are more established. The case here is narrow: one guided
+installer covering the media apps and either download route, with honest
+status reporting instead of silent failure.
 
 ## Desktop app (guided setup)
 
@@ -81,12 +110,34 @@ between VPN mode and seedbox mode, then compare the
 you use. For a seedbox it can create an SSH key, test the sign-in and completed
 folder, and record the seedbox's identity. It asks which apps you want — Jellyfin,
 Plex, both or neither — and where files should live, then downloads, starts and
-checks everything. Afterwards its dashboard shows the stack's health in plain
-words, including the last seedbox copy check in seedbox mode, and lets you start,
-stop, update, back up, change provider or seedbox details and uninstall. A demo
-mode with sample data lets you look around first; it installs nothing.
+checks everything. A demo mode with sample data lets you look around first; it
+installs nothing.
 
-![Choosing a VPN provider in Stack Setup](gui/docs/images/providers.png)
+Afterwards the app is a multi-page home for the stack (Calm Harbour theme):
+
+- **Home** — one plain-words status (“Not turned on yet”, “On and
+  protected”, “On — downloads on your seedbox”), start/stop everything, and
+  summary cards for Downloads, Media library and your connection.
+- **Downloads** — live list with progress, speed and time left; expandable
+  details show connection, protocol, host, transport (HTTPS streams or SFTP),
+  sizes, category, quality, indexer, paths and hash. Unknown values say
+  “Not reported”, never a guess.
+- **Apps** — per-app Open / Restart / Stop, change which apps are installed,
+  and **Connect my apps**, which wires download clients, categories, root
+  folders, Prowlarr sync, Bazarr and Recyclarr, reporting each step. In
+  seedbox mode you enter the seedbox qBittorrent password once; tick
+  **Remember** and it is stored in `.env` (treat that file as a secret) and
+  used to derive the segmented-HTTPS copy settings.
+- **Connection** — VPN or seedbox status, provider details, forwarded-port
+  expiry warnings.
+- **Settings** — update, back up, restore, hardware transcoding, uninstall
+  (kept apart at the bottom).
+- **Activity** — plain problems first, technical log collapsed, secrets hidden.
+- **Help** — checks and guidance links.
+
+![Stack Setup Home page](docs/images/home.png)
+
+![Stack Setup Downloads page](docs/images/downloads.png)
 
 You still need Docker (the app links to Docker's instructions but does not
 install it for you) and either a **paid** VPN plan or a seedbox. Two honest
@@ -98,14 +149,18 @@ limits:
   `.AppImage`), or [build the app yourself](gui/README.md#build-an-installer).
   They are not signed or notarised, so your system may warn you before opening
   one; the [app README](gui/README.md#get-the-app) explains each warning.
-- **The Windows installer is tested** — install, launch and uninstall run
-  in CI on every release, and 0.2.2 was verified end to end on a real
-  Windows machine — **but the app has not been tested against a live
-  stack.** Its tests use a
-  simulated Docker and simulated app APIs; no real VPN account, seedbox or
-  Usenet provider has been tested with it. It connects the apps to each other
-  automatically and reports each step, but that wiring is only as proven as
-  its tests. [Limitations](gui/README.md#limitations) lists the rest.
+- **What is proven, and what is not.** The Windows installer is tested in CI
+  (install, launch, uninstall) and the app has been used end to end on a real
+  Windows machine in seedbox mode: guided setup, Connect my apps, segmented
+  HTTPS/SFTP copies home, Sonarr import and Plex playback. The test suite
+  (223 tests at v0.4.1) still simulates Docker and app APIs for most wiring,
+  so live VPN sign-in for every provider, every seedbox provider's HTTPS
+  layout, Plex claim, and Usenet wiring are **not** all proven against real
+  accounts — wiring is tested against fake-HTTP APIs, and any HTTPS copy
+  failure falls back to SFTP. Releases are decoupled: the release is created
+  first and each platform's installer attaches as it finishes, so one slow
+  platform never blocks the others. [Limitations](gui/README.md#limitations)
+  lists the rest.
 
 ## Quick start (terminal)
 
@@ -263,9 +318,10 @@ a key for you or copy in a key file you choose, tests the connection before
 installing, records the seedbox's identity from that first test, and shows the
 fingerprint to compare with your provider's. That first recording is
 trust-on-first-use: if the fingerprint does not match what your provider
-publishes, do not continue. The app never asks for or stores the qBittorrent
-password; you enter that in Sonarr and Radarr yourself. The terminal steps
-below do the same job by hand.
+publishes, do not continue. Connect my apps asks for the seedbox qBittorrent
+password once to wire Sonarr/Radarr; it is stored only if you tick
+**Remember**, in `.env`, where it also enables segmented HTTPS copies.
+The terminal steps below do the same job by hand.
 
 1. **Arrange the folders on the seedbox.** In the seedbox's qBittorrent, under
    **Tools → Options → Downloads**:
@@ -339,12 +395,11 @@ including the root folders, stays the same.
 | Sonarr/Radarr/Lidarr | Settings → Download Clients → qBittorrent | The seedbox's qBittorrent host, port, username and password. Turn on **Use SSL** if its address starts with `https`, and put any path after the host in **URL Base**. Category `tv` / `movies` / `music`. |
 | Sonarr/Radarr/Lidarr | Settings → Download Clients → Remote Path Mappings | **Host:** the same host as above. **Remote Path:** the completed folder as qBittorrent shows it, such as `/downloads/completed/`. **Local Path:** `/data/torrents/` |
 
-`SEEDBOX_QBT_URL` and `SEEDBOX_QBT_USERNAME` in `.env` are only a note of that
-address and user for the desktop app's wiring guidance; Compose and the pull
-service do not use them, and the password is not stored. Use an `https` address,
-because the password is sent over the internet. The desktop app checks only
-that the address answers, without signing in, so it cannot prove the username
-or password works.
+`SEEDBOX_QBT_URL` and `SEEDBOX_QBT_USERNAME` in `.env` note that address and
+user for the desktop app's wiring; `SEEDBOX_QBT_PASSWORD` is present only if
+you ticked Remember in Connect my apps. Compose does not use them; the pull
+service uses the derived `SEEDBOX_HTTP_*` settings. Use an `https` address,
+because the password is sent over the internet.
 
 ### How pulling works
 
@@ -389,6 +444,14 @@ or password works.
   were last modified more than that many days ago are deleted, **even if they are
   still seeding**, so choose a number longer than you want to seed. Files that
   were not pulled are never deleted.
+- **Delete after copy, once ratio is met (recommended pattern).** Set the
+  seedbox qBittorrent to stop seeding at your ratio limit (for example 1.5),
+  and only delete a torrent and its files when three things are all true:
+  ratio reached, torrent stopped/paused, and every file is recorded in
+  `ledger.tsv` (copied home). `SEEDBOX_REMOTE_CLEANUP_DAYS` is the simpler
+  built-in version — age-based, and it deletes even while seeding — so pick
+  a period longer than you want to seed, or leave it off and clean up by
+  ratio yourself.
 - **Sonarr and Radarr may wait.** They see a download finish on the seedbox
   before it has been copied, and may warn that no files were found until it
   arrives.
@@ -531,7 +594,7 @@ connects Bazarr, and fills in Recyclarr's API keys. Each step is reported
 separately, existing entries are left alone, and anything that needs a person
 (indexers, player sign-in, Seerr) is labelled as your turn. In seedbox mode it
 also adds the remote path mapping; the seedbox qBittorrent password is asked
-for once and never stored.
+for once and stored only if you tick Remember.
 
 Doing it by hand instead: containers reach each other by service name. The one
 exception is qBittorrent, which you reach through **`gluetun`**. In seedbox
@@ -612,6 +675,43 @@ docker exec qbittorrent curl -s https://ipinfo.io/ip    # should be the VPN's IP
 docker logs gluetun 2>&1 | grep -i "port forwarded"     # ProtonVPN and Private Internet Access only
 ```
 
+## Indexers, including Korean sources
+
+This stack ships no indexers and recommends none; you add sources you are
+entitled to use in Prowlarr, and it syncs them to Sonarr/Radarr. Private
+trackers usually need cookie or API-key sign-in in Prowlarr — the desktop
+app guides that step and detects indexers you have already added.
+
+Public Korean trackers exist in Prowlarr's definitions (for example
+Torrentsome and Torrenttip, both Korean-language). Their domains rotate
+every few weeks — the number in the hostname increments — so when searches
+go quiet, check a current Korean ranking (search Naver for 토렌트 사이트 순위)
+and update the indexer's base URL in Prowlarr. These sites sit behind
+Cloudflare, so enable FlareSolverr and tag those indexers for it. Release
+names are often Korean-first; searching the Korean title usually works
+better than the English one.
+
+## Library naming for Plex and Jellyfin
+
+Plex and Jellyfin match best with one folder per title and the year in the
+name. Recommended layout, on drives named for their job (for example a
+**Movies** drive and a **TV Shows** drive):
+
+```text
+Movies/Title (Year)/Title (Year) [Quality].mkv
+TV Shows/Show (Year)/Season 01/Show - S01E01 - Episode Title [Quality].mkv
+```
+
+Set the same formats in Sonarr (Settings → Media Management: series folder
+`{Series Title} ({Series Year})`, season folder `Season {season:00}`,
+episode `{Series Title} - S{season:00}E{episode:00} - {Episode Title}`)
+and Radarr (movie folder and file `{Movie Title} ({Release Year})`), turn
+on renaming, and split collection packs into one folder per film — Plex
+cannot match eight films in one folder reliably. Point Plex libraries at
+the `Movies` and `TV Shows` folders themselves, not drive roots, and
+force-refresh after any rename; empty the trash only once the new paths
+show correctly.
+
 ## Troubleshooting
 
 | Symptom | Things to check |
@@ -635,7 +735,36 @@ docker logs gluetun 2>&1 | grep -i "port forwarded"     # ProtonVPN and Private 
 | Seedbox: `directory not found` | `SEEDBOX_REMOTE_DIR` is not the path SFTP shows. Some providers show a shorter one than qBittorrent does. |
 | Seedbox: files arrive but are not imported | Check the remote path mapping: its host must match the download client's exactly, and its remote path must be the one qBittorrent shows. |
 | Seedbox: Gluetun still starts, or Compose asks for `GSP_GTN_API_KEY` | `COMPOSE_FILE=compose.seedbox.yaml` is missing from `.env` or still commented out. |
+| Seedbox copy fails at the very end with `chtimes: operation not permitted` | Windows-mounted folders reject setting modification times. Current `seedbox-pull` passes `--local-no-set-modtime`; update the script/container. Note `--no-update-modtime` alone does not fix new copies. |
+| Seedbox copies intermittently fail to resolve the host | Router/AdGuard DNS can fail intermittently from containers. `seedbox-pull` pins `dns: [1.1.1.1, 9.9.9.9]`; keep that override. |
+| Downloads land in the wrong folder / are not imported | Categories must match exactly: Sonarr/Radarr category names and save paths on the seedbox (`tv`/`movies` or your custom names), plus the remote path mapping host. Check all three. |
 | A Web UI is unreachable from another device | Set `BIND_ADDRESS=0.0.0.0` and run `docker compose up -d`. |
+
+## FAQ
+
+**Do I need to know Docker?** Not to follow the desktop app. Basic Docker
+knowledge helps if something breaks; the Activity page shows plain problems
+first.
+
+**Do I need a VPN and a seedbox?** No — choose one mode.
+
+**Does a VPN make me anonymous?** No. It hides your home IP from other
+torrent users; your provider can still see your connection. Only qBittorrent
+traffic goes through the VPN, not your whole computer.
+
+**Is it free?** The software is MIT-licensed. VPNs, seedboxes and Usenet
+usually cost money; no media is included. Only download content you have
+the right to access.
+
+**Can I close Stack Setup?** Yes — downloads and media apps keep running.
+
+## Contributing
+
+Issues and pull requests are welcome, with the unmaintained notice above in
+mind. Run the GUI tests with `cd gui && npm test`, and validate Compose
+changes against `.github/workflows/validate.yml`. Keep changes modular (one
+service per file under `services/`), plain-English in the GUI, and honest
+about what is untested. Never commit `.env`, keys or passwords.
 
 ## Upgrading from older versions
 
