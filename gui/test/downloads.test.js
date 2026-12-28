@@ -139,3 +139,65 @@ test('importPending while still copying home is copying, not importing', async (
   });
   assert.equal(landed.items[0].label, 'Importing into your library');
 });
+
+test('speed sampling is pure and never invents a rate', () => {
+  const { sampleSpeed, parseTimeleft, connectionWords } = require('../src/core/downloads');
+  assert.equal(sampleSpeed(null, { bytes: 100, at: 1000 }).speedBps, null);
+  assert.equal(sampleSpeed({ bytes: 100, at: 1000 }, { bytes: 1100, at: 2000 }).speedBps, 1000);
+  assert.equal(sampleSpeed({ bytes: 1100, at: 2000 }, { bytes: 100, at: 3000 }).speedBps, null); // restarted
+  assert.equal(sampleSpeed({ bytes: 100, at: 1000 }, { bytes: 200, at: 1000 }).speedBps, null); // no time passed
+  assert.equal(parseTimeleft('01:02:03'), 3723);
+  assert.equal(parseTimeleft(''), null);
+  assert.match(connectionWords('seedbox', { host: 'tree.seedhost.eu', user: 'desyser', port: 22 }).transport,
+    /SFTP, single stream \(desyser@tree\.seedhost\.eu:22\)/);
+  assert.match(connectionWords('seedbox', { host: 'h', httpConfigured: true, httpStreams: 8 }).transport,
+    /segmented HTTPS, 8 streams/);
+});
+
+test('download details carry every reported data point, unknowns stay null', async (t) => {
+  const configDir = configWithKeys(t, ['sonarr']);
+  const dataDir = tempDir(t);
+  const folder = path.join(dataDir, 'torrents', 'tv', 'Show S01E01');
+  fs.mkdirSync(folder, { recursive: true });
+  const partial = path.join(folder, '.seedbox-pull.partial-1');
+  fs.writeFileSync(partial, Buffer.alloc(1000000));
+  const record = {
+    id: 7, title: 'Show S01E01', status: 'completed', trackedDownloadState: 'importPending',
+    size: 4000000, sizeleft: 0, downloadClient: 'qBittorrent', downloadId: 'ABC123',
+    protocol: 'torrent', indexer: 'TorrentDay', quality: { quality: { name: 'WEBDL-2160p' } },
+    outputPath: '/data/torrents/tv/Show S01E01',
+    statusMessages: [{ title: 'Show S01E01', messages: ['No files found are eligible for import'] }],
+    estimatedCompletionTime: '2026-12-28T19:30:00Z',
+  };
+  const samples = new Map();
+  const seedbox = {
+    host: 'tree.seedhost.eu', port: 22, user: 'desyser', remoteDir: '/home21/desyser/downloads',
+    qbtUrl: 'https://tree.seedhost.eu/desyser/qbittorrent/', httpConfigured: false,
+  };
+  const fetchImpl = async (url) => jsonResponse(url.includes('/queue') ? { records: [record] } : { records: [] });
+  const first = await fetchDownloads({
+    configDir, dataDir, services: ['sonarr'], mode: 'seedbox', fetchImpl, seedbox, samples, now: 100000,
+  });
+  const d = first.items[0].details;
+  assert.equal(d.stage, 'Copying home from the seedbox');
+  assert.equal(d.connection, 'Seedbox qBittorrent at https://tree.seedhost.eu/desyser/qbittorrent/');
+  assert.match(d.transport, /SFTP, single stream/);
+  assert.equal(d.quality, 'WEBDL-2160p');
+  assert.equal(d.indexer, 'TorrentDay');
+  assert.equal(d.protocol, 'torrent');
+  assert.equal(d.category, null); // not reported by the queue: never invented
+  assert.equal(d.copiedBytes, 1000000);
+  assert.equal(d.remainingBytes, 3000000);
+  assert.equal(d.speedBps, null); // first sample
+  assert.equal(d.downloadId, 'ABC123');
+  assert.match(d.remotePathMapping, /\/home21\/desyser\/downloads\/ → \/data\/torrents\//);
+  assert.ok(d.statusMessages.some((m) => /No files found/.test(m)));
+
+  fs.writeFileSync(partial, Buffer.alloc(3000000));
+  const second = await fetchDownloads({
+    configDir, dataDir, services: ['sonarr'], mode: 'seedbox', fetchImpl, seedbox, samples, now: 102000,
+  });
+  assert.equal(second.items[0].details.speedBps, 1000000); // 2MB in 2s
+  assert.equal(second.items[0].details.etaSeconds, 1); // 1MB left at 1MB/s
+  assert.equal(second.items[0].percent, 75);
+});

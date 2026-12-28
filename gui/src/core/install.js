@@ -128,6 +128,35 @@ function storageDirs(dir, env) {
 }
 
 /**
+ * Live seedbox-pull evidence: partial files being written right now and
+ * files already in the ledger. The status file is only written at the end
+ * of a cycle, so mid-copy it can be hours stale with an old error; this is
+ * what the dashboard should believe.
+ */
+async function livePullStatus(configDir, dataDir) {
+  const ledger = await unlessMissing(
+    fs.promises.readFile(path.join(configDir, 'seedbox-pull', 'ledger.tsv'), 'utf8'), '');
+  const ledgerFiles = ledger.split('\n').filter((line) => line.trim()).length;
+  let partialCount = 0;
+  let copyingBytes = 0;
+  const walk = async (dir, depth) => {
+    if (depth > 4) return;
+    let entries;
+    try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) await walk(full, depth + 1);
+      else if (entry.name.startsWith('.seedbox-pull.partial-')) {
+        partialCount += 1;
+        copyingBytes += (await fs.promises.stat(full).catch(() => ({ size: 0 }))).size;
+      }
+    }
+  };
+  if (dataDir) await walk(path.join(dataDir, 'torrents'), 0);
+  return { copying: partialCount > 0, copyingBytes, partialCount, ledgerFiles };
+}
+
+/**
  * Create or update an install. Safe to run again: existing .env values stay
  * unless `choices` replaces them, and nothing in config or data is touched.
  */
@@ -280,10 +309,14 @@ async function readInstall(installDir) {
   const env = parseEnv(await readEnvText(dir));
   const provider = providerFromEnv(env);
   const mode = env.DOWNLOAD_MODE === 'seedbox' || marker.mode === 'seedbox' ? 'seedbox' : 'vpn';
-  const { configDir } = storageDirs(dir, env);
-  const pullStatus = mode === 'seedbox'
+  const { configDir, dataDir } = storageDirs(dir, env);
+  let pullStatus = mode === 'seedbox'
     ? parsePullStatus(await unlessMissing(fs.promises.readFile(path.join(configDir, 'seedbox-pull', 'status'), 'utf8'), ''))
     : null;
+  if (mode === 'seedbox') {
+    const live = await livePullStatus(configDir, dataDir);
+    pullStatus = { ...(pullStatus ?? { lastRun: null, result: '', filesPulled: 0, totalPulled: 0, lastError: '' }), live };
+  }
   return {
     installDir: dir,
     marker,
@@ -302,6 +335,10 @@ async function readInstall(installDir) {
         host: env.SEEDBOX_HOST || '', port: Number(env.SEEDBOX_PORT) || 22, user: env.SEEDBOX_USER || '',
         remoteDir: env.SEEDBOX_REMOTE_DIR || '', qbtUrl: env.SEEDBOX_QBT_URL || '',
         qbtUsername: env.SEEDBOX_QBT_USERNAME || '',
+        qbtPasswordRemembered: Boolean(env.SEEDBOX_QBT_PASSWORD),
+        httpBase: env.SEEDBOX_HTTP_BASE || '', httpUser: env.SEEDBOX_HTTP_USER || '',
+        httpStreams: Number(env.SEEDBOX_HTTP_STREAMS) || 8,
+        httpConfigured: Boolean(env.SEEDBOX_HTTP_BASE && env.SEEDBOX_HTTP_USER && env.SEEDBOX_HTTP_PASSWORD),
       },
       timeZone: env.TZ || 'Etc/UTC',
       bindAddress: env.BIND_ADDRESS || '127.0.0.1',
@@ -350,20 +387,9 @@ async function isReachable(url, fetchImpl) {
 
 /** Direct evidence copying works: a partial file, or ledger entries. */
 async function pullEvidence(configDir, dataDir) {
-  const ledger = await unlessMissing(
-    fs.promises.readFile(path.join(configDir, 'seedbox-pull', 'ledger.tsv'), 'utf8'), '');
-  const walk = async (dir, depth) => {
-    if (depth > 4) return false;
-    let entries;
-    try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return false; }
-    for (const entry of entries) {
-      if (entry.isDirectory() && await walk(path.join(dir, entry.name), depth + 1)) return true;
-      if (entry.name.startsWith('.seedbox-pull.partial-')) return true;
-    }
-    return false;
-  };
-  if (await walk(path.join(dataDir, 'torrents'), 0)) return 'copying';
-  return ledger.trim() ? 'copied' : null;
+  const live = await livePullStatus(configDir, dataDir);
+  if (live.copying) return 'copying';
+  return live.ledgerFiles ? 'copied' : null;
 }
 
 /**
@@ -403,7 +429,9 @@ async function verifySeedboxInstall({ docker, installDir, sleepImpl, attempts })
         detail: pullOk
           ? evidence === 'copying'
             ? 'Copying home from your seedbox now.'
-            : `Last checked ${status.lastRun}. ${status.totalPulled} files copied so far.`
+            : evidence === 'copied'
+              ? 'Files have been copied home from your seedbox.'
+              : `Last checked ${status.lastRun}. ${status.totalPulled} files copied so far.`
           : status?.lastError
             ? `The last check failed: ${status.lastError}`
             : 'No successful check yet. The first one can take a few minutes.',
@@ -717,5 +745,6 @@ module.exports = {
   uninstall,
   uninstallPlan,
   verifyInstall,
+  livePullStatus,
   writeInstall,
 };

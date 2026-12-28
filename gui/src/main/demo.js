@@ -273,8 +273,9 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
         downloads: {
           items: mode === 'seedbox' ? [{
             id: 'demo-1', app: 'sonarr', appLabel: 'TV shows', title: 'Sample Show S01E01 2160p WEB-DL',
-            state: 'copying', label: 'Copying home from the seedbox', percent: 100,
+            state: 'copying', label: 'Copying home from the seedbox', percent: 15, copiedBytes: 1100000000,
             size: 7400000000, sizeleft: 0, timeleft: null, downloadClient: 'qBittorrent', error: null,
+            details: { stage: 'Copying home from the seedbox', status: 'completed', trackedState: 'importPending', app: 'TV shows', downloadClient: 'qBittorrent', connection: 'Seedbox qBittorrent (sample)', transport: 'Copy home: SFTP, single stream (sample)', category: null, quality: 'WEBDL-2160p', indexer: null, protocol: 'torrent', size: 7400000000, downloadedBytes: 1100000000, copiedBytes: 1100000000, remainingBytes: 6300000000, percent: 15, speedBps: 8500000, speedSource: 'Measured from the copy home', etaSeconds: 741, timeleft: null, estimatedCompletionTime: null, added: null, outputPath: '/data/torrents/tv/Sample Show S01E01', remotePathMapping: '/downloads/completed/ \u2192 /data/torrents/', statusMessages: [], error: null, downloadId: null },
           }, {
             id: 'demo-2', app: 'sonarr', appLabel: 'TV shows', title: 'Sample Show S01E02 2160p WEB-DL',
             state: 'downloading', label: 'Downloading on the seedbox', percent: 62,

@@ -83,6 +83,7 @@ function createBackend({
   let pendingKnownHosts = null; // host key recorded by the connection test
   let pendingKnownHostsFor = null; // {host, port} that host key belongs to
   let pendingSeedboxTest = null; // details of the last successful connection test
+  const downloadSamples = new Map(); // progress samples for download speed, between polls
 
   const isDemo = () => forcedDemo || settings.get().demo;
   const secrets = () => [...knownSecrets];
@@ -651,6 +652,7 @@ function createBackend({
       const downloads = await fetchDownloads({
         configDir: found.settings.configDir, dataDir: found.settings.dataDir,
         services: found.services, mode: found.mode, fetchImpl,
+        seedbox: found.settings.seedbox, samples: downloadSamples,
       }).catch(() => ({ items: [], recent: [], errors: [], copyingBytes: null }));
       return {
         ...checked,

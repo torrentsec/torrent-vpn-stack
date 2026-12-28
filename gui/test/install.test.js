@@ -420,3 +420,16 @@ test('hardware transcoding writes and removes the compose override', async (t) =
   env = parseEnv(read(installDir, '.env'));
   assert.equal(env.COMPOSE_FILE, '');
 });
+
+test('live pull status reflects partials and ledger over a stale status file', async (t) => {
+  const { livePullStatus } = require('../src/core/install');
+  const dir = tempDir(t);
+  const configDir = path.join(dir, 'config');
+  const dataDir = path.join(dir, 'data');
+  fs.mkdirSync(path.join(configDir, 'seedbox-pull'), { recursive: true });
+  fs.mkdirSync(path.join(dataDir, 'torrents', 'tv', 'Show'), { recursive: true });
+  fs.writeFileSync(path.join(configDir, 'seedbox-pull', 'ledger.tsv'), 'tv/a.mkv\t1\t1\ntv/b.mkv\t2\t2\n');
+  fs.writeFileSync(path.join(dataDir, 'torrents', 'tv', 'Show', '.seedbox-pull.partial-1'), Buffer.alloc(4321));
+  const live = await livePullStatus(configDir, dataDir);
+  assert.deepEqual(live, { copying: true, copyingBytes: 4321, partialCount: 1, ledgerFiles: 2 });
+});

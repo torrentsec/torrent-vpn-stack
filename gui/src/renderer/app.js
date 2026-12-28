@@ -44,6 +44,7 @@
   let running = null; // the operation shown on the progress screen
   let dashboard = null;
   let dashboardKey = '';
+  const openDownloadDetails = new Set(); // expanded Details survive the 5s poll
 
   const service = (id) => state.services.find((s) => s.id === id);
   const plainNames = (ids) => ids.map((id) => service(id).plainName);
@@ -467,8 +468,10 @@
     ] : [['qBittorrent address', seedbox.qbtUrl || 'Not entered']];
     rows.push(
       ['Username', seedbox.qbtUsername || 'Not entered'],
-      ['Password', 'Enter it in Sonarr and Radarr; it is not stored here'],
-      ['Category', 'tv in Sonarr, movies in Radarr, music in Lidarr'],
+      ['Password', seedbox.qbtPasswordRemembered
+        ? 'Remembered in the settings file on this computer'
+        : 'Enter it in Sonarr and Radarr; it is not stored here'],
+      ['Category', 'Set in each app; Connect my apps sets it for you'],
       ['Remote Path Mapping', `${seedbox.remoteDir}/  →  /data/torrents/`],
     );
     return rows.map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, h('span', {}, value))));
@@ -1221,13 +1224,64 @@
         ...errors.map((e) => h('p', { class: 'hint' }, e))]);
       return;
     }
+    const formatSpeed = (bps) => (bps ? `${formatBytes(bps)}/s` : '');
+    const formatEta = (seconds) => {
+      if (seconds === null || seconds === undefined) return '';
+      if (seconds < 60) return 'under a minute';
+      if (seconds < 3600) return `about ${Math.round(seconds / 60)}m`;
+      return `about ${Math.floor(seconds / 3600)}h ${Math.round((seconds % 3600) / 60)}m`;
+    };
+    const detailsList = (item) => {
+      const d = item.details ?? {};
+      const bytes = (value) => (value ? formatBytes(value) : 'Not reported');
+      const text = (value) => (value === null || value === undefined || value === '' ? 'Not reported' : String(value));
+      const rows = [
+        ['Stage', text(d.stage ?? item.label)],
+        ['App status', [d.status, d.trackedState].filter(Boolean).join(' / ') || 'Not reported'],
+        ['App', text(d.app ?? item.appLabel)],
+        ['Download client', text(d.downloadClient ?? item.downloadClient)],
+        ['Connection', text(d.connection)],
+        ['Copy transport', text(d.transport)],
+        ['Category', text(d.category)],
+        ['Quality', text(d.quality)],
+        ['Indexer', text(d.indexer)],
+        ['Protocol', text(d.protocol)],
+        ['Total size', bytes(d.size ?? item.size)],
+        ['Downloaded / copied', bytes(d.downloadedBytes)],
+        ['Remaining', bytes(d.remainingBytes)],
+        ['Progress', d.percent === null || d.percent === undefined ? 'Not reported' : `${d.percent}%`],
+        ['Speed', d.speedBps ? `${formatSpeed(d.speedBps)}${d.speedSource ? ` (${d.speedSource.toLowerCase()})` : ''}` : 'Not reported yet'],
+        ['ETA', formatEta(d.etaSeconds) || text(d.timeleft)],
+        ['Estimated completion', text(d.estimatedCompletionTime)],
+        ['Added', text(d.added)],
+        ['Output path', text(d.outputPath)],
+        ['Remote path mapping', text(d.remotePathMapping)],
+        ['Status messages', d.statusMessages?.length ? d.statusMessages.join('; ') : 'None'],
+        ['Error', text(d.error ?? item.error)],
+        ['Download ID', text(d.downloadId)],
+      ];
+      return h('details', {
+        class: 'download-details',
+        open: openDownloadDetails.has(item.id) ? '' : null,
+        ontoggle: (event) => {
+          if (event.target.open) openDownloadDetails.add(item.id);
+          else openDownloadDetails.delete(item.id);
+        },
+      },
+      h('summary', {}, 'Details'),
+      h('dl', { class: 'review download-detail-list' },
+        rows.map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, h('span', {}, value))))));
+    };
     const row = (item) => {
+      const speed = item.details?.speedBps ? formatSpeed(item.details.speedBps) : '';
+      const eta = formatEta(item.details?.etaSeconds);
       const detail = [item.label,
         item.copiedBytes ? `${formatBytes(item.copiedBytes)} of ${formatBytes(item.size)}` : item.size ? formatBytes(item.size) : '',
-        item.state === 'downloading' ? formatTimeleft(item.timeleft) : '',
+        speed,
+        eta ? `${eta} left` : item.state === 'downloading' ? formatTimeleft(item.timeleft) : '',
         item.downloadClient ? `via ${item.downloadClient}` : '',
         item.error ?? '',
-      ].filter(Boolean).join(' · ');
+      ].filter(Boolean).join(' \u00b7 ');
       const bar = item.percent === null || item.percent === undefined ? null
         : h('progress', {
           class: 'download-bar', max: '100', value: String(item.percent),
@@ -1237,7 +1291,8 @@
         h('div', { class: 'status-main' },
           h('strong', {}, item.title),
           h('p', {}, detail),
-          bar),
+          bar,
+          detailsList(item)),
         h('span', { class: 'status-text' },
           item.percent === null || item.percent === undefined ? '' : `${item.percent}%`));
     };
@@ -1253,14 +1308,32 @@
 
   function renderDashboardSeedbox({ seedbox, pullStatus, isDemo }) {
     const status = pullStatus;
+    const live = status?.live;
+    const copied = live?.ledgerFiles ?? status?.totalPulled ?? 0;
+    let rowStatus = 'unconfirmed';
+    let detail = 'No copy check has finished yet.';
+    let text = 'Not confirmed';
+    if (live?.copying) {
+      // A partial file being written beats a stale status file and its
+      // old error: copying is plainly working right now.
+      rowStatus = 'passed';
+      detail = `Copying home now: ${formatBytes(live.copyingBytes)} copied so far in the current file. ${copied} files copied so far.`;
+      text = 'Copying now';
+    } else if (live?.ledgerFiles > 0 || status?.result === 'ok') {
+      rowStatus = 'passed';
+      detail = status?.lastRun && status.result === 'ok'
+        ? `Last checked ${status.lastRun}. ${copied} files copied so far.`
+        : `${copied} files copied home so far.`;
+      text = 'Copying works';
+    } else if (status) {
+      detail = `Last checked ${status.lastRun}. ${copied} files copied so far.${status.lastError ? ` Last problem: ${status.lastError}` : ''}`;
+    }
     replace($('seedbox-rows'), [
       statusRow({
-        status: status?.result === 'ok' ? 'passed' : 'unconfirmed',
+        status: rowStatus,
         label: seedbox ? `${seedbox.user}@${seedbox.host}` : 'Seedbox',
-        detail: status
-          ? `Last checked ${status.lastRun}. ${status.totalPulled} files copied so far.${status.lastError ? ` Last problem: ${status.lastError}` : ''}`
-          : 'No copy check has finished yet.',
-        text: isDemo ? 'Sample' : status?.result === 'ok' ? 'Copying works' : 'Not confirmed',
+        detail,
+        text: isDemo ? 'Sample' : text,
       }),
     ]);
     $('seedbox-wiring-dashboard').replaceChildren(...seedboxWiringRows(seedbox));

@@ -21,6 +21,38 @@ const APPS = Object.freeze({
   radarr: { ...ARR.radarr, label: 'Films' },
 });
 
+/**
+ * Speed from two progress samples. Pure and testable: a first sample, a
+ * clock that did not move, or progress going backwards (a restarted copy)
+ * all report no speed rather than inventing one.
+ */
+function sampleSpeed(previous, { bytes, at }) {
+  const sample = { bytes, at };
+  if (!previous || !Number.isFinite(bytes) || !Number.isFinite(previous.bytes)
+    || !(at > previous.at) || bytes < previous.bytes) {
+    return { speedBps: null, sample };
+  }
+  return { speedBps: (bytes - previous.bytes) / ((at - previous.at) / 1000), sample };
+}
+
+const parseTimeleft = (timeleft) => {
+  const parts = String(timeleft ?? '').split(':').map(Number);
+  if (parts.length < 2 || parts.some(Number.isNaN)) return null;
+  const [a, b, c] = parts;
+  return parts.length === 3 ? a * 3600 + b * 60 + c : a * 60 + b;
+};
+
+/** How this download is connected, in words, from settings only. */
+function connectionWords(mode, seedbox = {}) {
+  if (mode !== 'seedbox') return { connection: 'On this computer, through the VPN', transport: null };
+  const qbt = seedbox.qbtUrl || (seedbox.host ? `https://${seedbox.host}` : null);
+  const connection = qbt ? `Seedbox qBittorrent at ${qbt}` : 'Seedbox qBittorrent (address not recorded)';
+  const transport = seedbox.httpConfigured
+    ? `Copy home: segmented HTTPS, ${seedbox.httpStreams || 8} streams, SFTP fallback (${seedbox.host || 'seedbox'})`
+    : `Copy home: SFTP, single stream (${seedbox.user ? `${seedbox.user}@` : ''}${seedbox.host || 'seedbox'}:${seedbox.port || 22})`;
+  return { connection, transport };
+}
+
 const percentOf = (size, sizeleft) => {
   if (!Number.isFinite(size) || size <= 0) return null;
   const left = Number.isFinite(sizeleft) ? Math.min(Math.max(sizeleft, 0), size) : size;
@@ -61,22 +93,80 @@ function queueItem(app, record, context) {
     || [...context.copiedPaths].some((p) => p.includes(title) || (outputName && p.includes(outputName)));
   const { state, label } = stateLabel(record, { mode: context.mode, copied });
   const partial = (context.partials ?? []).find((f) => f.path.includes(title) || (outputName && f.path.includes(outputName)));
+  const id = `${app}-${record.id ?? title}`;
+  const copiedBytes = state === 'copying' && partial ? partial.size : null;
+  const downloadedBytes = state === 'copying' ? copiedBytes
+    : size > 0 ? Math.max(0, size - sizeleft) : null;
+  const remainingBytes = state === 'copying'
+    ? (partial && size > 0 ? Math.max(0, size - partial.size) : null)
+    : size > 0 ? sizeleft : null;
+  // Speed: an app-reported rate if there is one, else measured progress
+  // between dashboard polls (partial growth while copying, sizeleft
+  // shrinking while downloading). Samples live in the backend.
+  let speedBps = Number(record.downloadSpeed ?? record.speed) || null;
+  let speedSource = speedBps ? 'Reported by the app' : null;
+  if (!speedBps && downloadedBytes !== null && context.samples) {
+    const measured = sampleSpeed(context.samples.get(id), { bytes: downloadedBytes, at: context.now });
+    context.samples.set(id, measured.sample);
+    speedBps = measured.speedBps;
+    speedSource = speedBps ? (state === 'copying' ? 'Measured from the copy home' : 'Measured between checks') : null;
+  }
+  const etaSeconds = speedBps && remainingBytes !== null
+    ? Math.round(remainingBytes / speedBps)
+    : parseTimeleft(record.timeleft)
+      ?? (record.estimatedCompletionTime
+        ? Math.max(0, Math.round((Date.parse(record.estimatedCompletionTime) - context.now) / 1000)) || null
+        : null);
+  const { connection, transport } = connectionWords(context.mode, context.seedbox);
+  const messages = (record.statusMessages ?? [])
+    .flatMap((m) => [m.title, ...(m.messages ?? [])]).filter(Boolean);
+  const percent = state === 'copying'
+    ? (partial && size > 0 ? Math.min(99, Math.floor((partial.size / size) * 100)) : null)
+    : state === 'importing' ? 100 : percentOf(size, sizeleft);
   return {
-    id: `${app}-${record.id ?? title}`,
+    id,
     app,
     appLabel: APPS[app].label,
     title,
     state,
     label,
-    percent: state === 'copying'
-      ? (partial && size > 0 ? Math.min(99, Math.floor((partial.size / size) * 100)) : null)
-      : state === 'importing' ? 100 : percentOf(size, sizeleft),
-    copiedBytes: state === 'copying' && partial ? partial.size : null,
+    percent,
+    copiedBytes,
     size,
     sizeleft,
     timeleft: record.timeleft || null,
     downloadClient: record.downloadClient || null,
     error: record.errorMessage || null,
+    details: {
+      stage: label,
+      status: record.status || null,
+      trackedState: record.trackedDownloadState || null,
+      app: APPS[app].label,
+      downloadClient: record.downloadClient || null,
+      connection,
+      transport,
+      category: record.category || null,
+      quality: record.quality?.quality?.name || record.quality?.name || null,
+      indexer: record.indexer || null,
+      protocol: record.protocol || null,
+      size: size || null,
+      downloadedBytes,
+      copiedBytes,
+      remainingBytes,
+      percent,
+      speedBps,
+      speedSource,
+      etaSeconds,
+      timeleft: record.timeleft || null,
+      estimatedCompletionTime: record.estimatedCompletionTime || null,
+      added: record.added || record.date || null,
+      outputPath: record.outputPath || null,
+      remotePathMapping: context.mode === 'seedbox' && context.seedbox?.remoteDir
+        ? `${context.seedbox.remoteDir}/ \u2192 /data/torrents/` : null,
+      statusMessages: messages,
+      error: record.errorMessage || null,
+      downloadId: record.downloadId || null,
+    },
   };
 }
 
@@ -157,11 +247,12 @@ async function appDownloads(app, { configDir, http, context, fsImpl }) {
  */
 async function fetchDownloads({
   configDir, dataDir = null, services = [], mode = 'vpn', fetchImpl = fetch, fsImpl = fs.promises,
+  seedbox = {}, samples = new Map(), now = Date.now(),
 } = {}) {
   const http = httpClient(fetchImpl, 5000);
   const paths = mode === 'seedbox' ? await copiedPaths(configDir, fsImpl) : new Set();
   const partials = mode === 'seedbox' ? await partialFiles(dataDir, fsImpl) : [];
-  const context = { mode, copiedPaths: paths, copiedTitles: new Set(), partials };
+  const context = { mode, copiedPaths: paths, copiedTitles: new Set(), partials, seedbox, samples, now };
   const wanted = Object.keys(APPS).filter((app) => services.includes(app));
   const results = await Promise.all(wanted.map(async (app) => {
     try {
@@ -171,6 +262,8 @@ async function fetchDownloads({
     }
   }));
   const activeTitles = new Set(results.flatMap((r) => r.items.map((i) => i.title)));
+  const activeIds = new Set(results.flatMap((r) => r.items.map((i) => i.id)));
+  for (const key of samples.keys()) if (!activeIds.has(key)) samples.delete(key);
   return {
     items: results.flatMap((r) => r.items),
     recent: [...new Map(results.flatMap((r) => r.recent)
@@ -180,4 +273,4 @@ async function fetchDownloads({
   };
 }
 
-module.exports = { fetchDownloads, percentOf, stateLabel };
+module.exports = { fetchDownloads, percentOf, stateLabel, sampleSpeed, parseTimeleft, connectionWords };
