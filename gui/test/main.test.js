@@ -139,6 +139,20 @@ test('requests with the wrong shape are refused', async (t) => {
   assert.equal(backend.isBusy(), false);
 });
 
+test('connect my apps accepts the exact renderer payload with remember ticked', () => {
+  // Regression: renderer sends rememberSeedboxQbtPassword; the validator
+  // allowlist omitted it, so every Connect submit failed "Unexpected request".
+  assert.deepEqual(
+    VALIDATORS.wireApps({ seedboxQbtPassword: 'secret', rememberSeedboxQbtPassword: true }),
+    { seedboxQbtPassword: 'secret', rememberSeedboxQbtPassword: true },
+  );
+  assert.deepEqual(
+    VALIDATORS.wireApps({ seedboxQbtPassword: '', rememberSeedboxQbtPassword: false }),
+    { seedboxQbtPassword: '', rememberSeedboxQbtPassword: false },
+  );
+  assert.throws(() => VALIDATORS.wireApps({ seedboxQbtPassword: 'x', rememberSeedboxQbtPassword: 'yes' }));
+});
+
 test('install writes settings, starts the apps and reports each stage', async (t) => {
   const s = setUp(t);
   const data = ok(await s.call('install', s.choices()));

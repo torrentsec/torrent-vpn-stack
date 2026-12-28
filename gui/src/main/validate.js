@@ -197,8 +197,11 @@ const VALIDATORS = Object.freeze({
   restoreBackup: nothing,
   setTranscoding: (v) => ({ on: boolean(shape(v, ['on']).on) }),
   wireApps(v) {
-    shape(v, ['seedboxQbtPassword']);
-    return { seedboxQbtPassword: text(v.seedboxQbtPassword ?? '', { field: 'seedboxQbtPassword', max: 200 }) };
+    shape(v, ['seedboxQbtPassword', 'rememberSeedboxQbtPassword']);
+    return {
+      seedboxQbtPassword: text(v.seedboxQbtPassword ?? '', { field: 'seedboxQbtPassword', max: 200 }),
+      rememberSeedboxQbtPassword: boolean(v.rememberSeedboxQbtPassword ?? false),
+    };
   },
   uninstall(v) {
     shape(v, ['keepData', 'confirm']);
