@@ -388,7 +388,18 @@ function createBackend({
         '-o', 'StrictHostKeyChecking=accept-new', '-o', `UserKnownHostsFile=${knownHostsFile}`,
         `${details.user}@${details.host}`, '--', `test -d ${quoted} && echo STACK_SETUP_OK`,
       ]);
-      const knownHosts = await fs.promises.readFile(knownHostsFile, 'utf8').catch(() => '');
+      let knownHosts = await fs.promises.readFile(knownHostsFile, 'utf8').catch(() => '');
+      // Record every host key type, not just the one ssh negotiated:
+      // rclone may negotiate a different type and then refuse the server.
+      if (result.code === 0) {
+        const scanned = await new Promise((resolve) => {
+          execFile('ssh-keyscan', ['-p', String(details.port), '-t', 'ed25519,rsa,ecdsa', details.host],
+            { timeout: 15000 }, (error, stdout) => resolve(error ? '' : String(stdout ?? '')));
+        });
+        const lines = new Set(knownHosts.split('\n').filter(Boolean));
+        for (const line of scanned.split('\n')) if (line.trim() && !line.startsWith('#')) lines.add(line.trim());
+        if (lines.size) knownHosts = [...lines].join('\n') + '\n';
+      }
       const hostKeyChanged = /host key verification failed|remote host identification has changed/i.test(result.stderr);
       if (knownHosts && !hostKeyChanged) {
         pendingKnownHosts = knownHosts;
