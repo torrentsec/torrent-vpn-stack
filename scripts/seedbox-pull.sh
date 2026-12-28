@@ -315,7 +315,7 @@ pull_file() {
     transport=https
     # Small files gain nothing from range streams; do not waste them.
     if [ "$2" -lt "$SMALL_FILE" ]; then streams=1; else streams="$(adaptive_streams)"; fi
-    if run_rclone copyto --no-update-modtime --multi-thread-streams "$streams" --multi-thread-cutoff 16M ${bw_limit:+--bwlimit "$bw_limit"} \
+    if run_rclone copyto --no-update-modtime --no-update-dir-modtime --local-no-set-modtime --multi-thread-streams "$streams" --multi-thread-cutoff 16M ${bw_limit:+--bwlimit "$bw_limit"} \
       "seedboxhttp:$1" "$temp_file"; then
       copied=https
     else
@@ -329,7 +329,7 @@ pull_file() {
   if [ -z "$copied" ]; then
     transport=sftp
     streams=1
-    if ! run_rclone copyto --no-update-modtime --multi-thread-streams 1 --sftp-concurrency 1 ${bw_limit:+--bwlimit "$bw_limit"} \
+    if ! run_rclone copyto --no-update-modtime --no-update-dir-modtime --local-no-set-modtime --multi-thread-streams 1 --sftp-concurrency 1 ${bw_limit:+--bwlimit "$bw_limit"} \
       "$(remote_path "$1")" "$temp_file"; then
       rm -f "$temp_file"
       fail "Could not pull $1. It will be tried again."
