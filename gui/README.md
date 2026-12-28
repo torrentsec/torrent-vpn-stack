@@ -26,7 +26,8 @@ seedbox, without using a terminal.
 - Helps you choose one of six VPN providers or six seedbox providers and enter
   its details, then asks which apps you want and where to keep files.
 - Downloads and starts the apps, then checks what it can honestly check.
-- Gives you a dashboard to start, stop, update, back up and uninstall them.
+- Gives you a multi-page app — Home, Downloads, Apps, Connection, Settings,
+  Activity and Help — to start, stop, update, back up and uninstall them.
 
 In VPN mode, downloads can only reach the internet through the VPN. In seedbox
 mode, qBittorrent runs on the seedbox and finished files are copied here over an
@@ -35,7 +36,7 @@ apps use your normal connection.
 
 ![Choosing a VPN provider](docs/images/providers.png)
 
-![The dashboard](docs/images/dashboard.png)
+![The Home page](../docs/images/home.png)
 
 ### What you need
 
@@ -70,7 +71,7 @@ to open them. Only go past a warning if you trust where the file came from.
 2. **Check this computer.** You can continue once Docker is installed, running and
    up to date. Busy port numbers and low disk space are only pointed out.
 3. **Where downloads happen.** Choose this computer through a VPN, or a seedbox.
-   Neither is chosen for you, and the dashboard cannot switch between them later;
+   Neither is chosen for you, and the app cannot switch between them later;
    changing mode means setting up again, keeping your downloads and settings if
    you uninstall with that option first.
 4. **Choose and connect your provider.**
@@ -160,7 +161,7 @@ Watching Plex away from home needs a port forward to 32400 on your router and
 network access turned on during setup. It doesn't go through the VPN, and the VPN's
 forwarded port can't be used for it.
 
-### Dashboard
+### Pages
 
 A sidebar links the pages. They refresh every 5 seconds while open, except Activity.
 
@@ -345,7 +346,7 @@ full table, including which cheap plans cannot be used here at all.
   real VPN account, seedbox, Plex server or Usenet provider has been tested
   with it.
 - Installers are not signed or notarised.
-- The dashboard cannot switch between VPN mode and seedbox mode. Setting up
+- The app cannot switch between VPN mode and seedbox mode. Setting up
   again after uninstalling with **Keep my downloads and settings** is the route.
 - The seedbox identity is recorded trust-on-first-use during the connection
   test. Comparing the fingerprint with your provider's is up to you.
@@ -378,7 +379,7 @@ STACK_SETUP_DEMO=1 npm start     # always in demo mode; or: npm start -- --demo
 node scripts/make-icon.js        # redraw build/icon.png
 ```
 
-In the demo, any screen can be opened by its address, for example `#/dashboard`.
+In the demo, any screen can be opened by its address, for example `#/downloads`.
 
 To save pictures of the demo screens to `out/screenshots/`:
 

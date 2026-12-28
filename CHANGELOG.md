@@ -1,0 +1,60 @@
+# Changelog
+
+## v1.0.0 — 28 December 2026
+
+First stable release. Proven end to end on a real Windows home server in
+seedbox mode: search, seedbox download, parallel copy home, Sonarr import,
+Plex library.
+
+### Stack Setup app
+
+- Multi-page app replacing the single dashboard: **Home, Downloads, Apps,
+  Connection, Settings, Activity, Help**, with the setup wizard separate.
+  Sidebar navigation, keyboard focus, 44px targets, reduced-motion support.
+- Plain-English status: one unambiguous pill ("Not turned on yet" /
+  "On and protected" / "On — downloads on your seedbox"), plain card
+  headings (Downloads / Media library / Privacy tunnel or Seedbox
+  connection) with app names as subtitles, explicit buttons, and a
+  reassurance line that closing the app keeps downloads running.
+  Wireframes iterated with Gemini; UX research and implementation with
+  Claude Code.
+- Downloads page: live progress with expandable details — connection,
+  protocol, host, transport, measured speed and ETA, sizes, category,
+  quality, indexer, paths and hash.
+- Connect my apps wires download clients, categories, remote path mappings
+  and indexers; optional Remember password enables segmented HTTPS copies.
+  Errors now surface their cause instead of a generic failure.
+- Backup/restore, per-app Open/Restart/Stop, activity log with secrets
+  hidden, uninstall.
+
+### Seedbox mode
+
+- Six seedbox providers alongside six VPN providers, with a
+  VPN-vs-seedbox guide in the README.
+- Adaptive parallel copies: multiple files at once, small files first,
+  AIMD-tuned HTTPS streams (2–16) with SFTP fallback, ledger-based
+  delete-after-copy cleanup. Cleanup rule: ratio 1.5 or 3.5 days seeding,
+  whichever first, only once every file is copied home.
+- Fixes from the real install: Windows modtime (`--local-no-set-modtime`),
+  DNS pinning, known-hosts key types, qBittorrent URL paths and category
+  names, session-cookie handling.
+
+### Library and indexers
+
+- Plex/Jellyfin naming guidance: Movies and TV Shows drives,
+  `Title (Year)` folders, `Season 01`, Sonarr/Radarr format strings,
+  splitting collections into individual films.
+- Korean indexer guidance (Torrentsome/Torrenttip): domains rotate, check
+  current addresses, FlareSolverr tag, search by Korean title.
+
+### Releases
+
+- Decoupled release workflow: Windows, Linux and macOS build and attach
+  independently; none blocks another. Installers are unsigned.
+
+### Known limits
+
+- Live VPN per-provider, every seedbox HTTPS layout, Plex claim and Usenet
+  wiring are covered by simulated APIs, not live accounts.
+- The app does not switch VPN/seedbox mode after setup and does not update
+  itself.

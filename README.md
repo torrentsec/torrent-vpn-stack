@@ -153,7 +153,7 @@ limits:
   (install, launch, uninstall) and the app has been used end to end on a real
   Windows machine in seedbox mode: guided setup, Connect my apps, segmented
   HTTPS/SFTP copies home, Sonarr import and Plex playback. The test suite
-  (223 tests at v0.4.1) still simulates Docker and app APIs for most wiring,
+  (223 tests at v1.0.0) still simulates Docker and app APIs for most wiring,
   so live VPN sign-in for every provider, every seedbox provider's HTTPS
   layout, Plex claim, and Usenet wiring are **not** all proven against real
   accounts — wiring is tested against fake-HTTP APIs, and any HTTPS copy
@@ -425,7 +425,7 @@ because the password is sent over the internet.
   throughput, add 2 streams when speed rises more than 10%, drop 2 when it
   falls more than 10%, halve on error, always between 2 and the
   `SEEDBOX_HTTP_STREAMS` ceiling (max 16). State persists in
-  `config/seedbox-pull/adaptive.tsv`; the dashboard Details show parallel
+  `config/seedbox-pull/adaptive.tsv`; the Downloads page Details show parallel
   copies, current streams and adaptive state. A simple `SEEDBOX_BW_LIMIT`
   (such as `10M`) is split fairly across parallel copies; timetable limits
   pass through unchanged. Ledger lines are merged by the parent process
@@ -588,7 +588,7 @@ prowlarr  sonarr   radarr    lidarr    bazarr   jellyfin   seerr
 ## Wiring the apps together
 
 The desktop app does this for you: after installing, and whenever you choose
-**Connect my apps** on its dashboard, it sets download folders and categories,
+**Connect my apps** on its Apps page, it sets download folders and categories,
 adds download clients and library folders, shares Prowlarr search sources,
 connects Bazarr, and fills in Recyclarr's API keys. Each step is reported
 separately, existing entries are left alone, and anything that needs a person
@@ -772,7 +772,7 @@ This repository was previously called `qbittorrent-protonvpn-docker`, when
 ProtonVPN was the only provider and there was no desktop app. Old links
 redirect here. An existing ProtonVPN `.env` keeps working unchanged:
 `VPN_PROVIDER` defaults to `protonvpn`. To switch provider, see
-[VPN providers](#vpn-providers) or use the desktop app's dashboard, which backs
+[VPN providers](#vpn-providers) or use the desktop app, which backs
 up `.env` first.
 
 1. Stop the old stack from the old checkout: `docker compose down`, or
