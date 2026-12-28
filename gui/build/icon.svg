@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Stack Setup">
+  <!-- Calm Harbour mark: three stacked chevron layers forming a shield
+       point, amber signal dot. Exact palette hexes. -->
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="#0B5C56"/>
+  <path d="M116 132 L256 224 L396 132 L396 196 L256 288 L116 196 Z" fill="#F7F3EA"/>
+  <path d="M116 228 L256 320 L396 228 L396 292 L256 384 L116 292 Z" fill="#F7F3EA" opacity="0.72"/>
+  <path d="M164 324 L256 384 L348 324 L348 372 L256 432 L164 372 Z" fill="#F7F3EA" opacity="0.45"/>
+  <circle cx="388" cy="388" r="34" fill="#E8B34B"/>
+</svg>

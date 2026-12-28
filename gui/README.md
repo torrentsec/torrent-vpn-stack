@@ -1,5 +1,7 @@
 # Stack Setup
 
+![Stack Setup](docs/images/hero.svg)
+
 A desktop app that installs and looks after the qBittorrent and media stack in
 this repository, with downloads either behind a VPN on this computer or on a
 seedbox, without using a terminal.
