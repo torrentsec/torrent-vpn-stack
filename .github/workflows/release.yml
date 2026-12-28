@@ -73,6 +73,17 @@ jobs:
           if ($proc.HasExited) { throw "Stack Setup exited immediately with code $($proc.ExitCode)" }
           Stop-Process -Id $proc.Id -Force
           Write-Host "Stack Setup launched successfully"
+          # Uninstall must be as easy as install: an Apps & features entry
+          # and a working silent uninstaller that removes the app.
+          $entry = Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* |
+            Where-Object DisplayName -match 'Stack Setup' | Select-Object -First 1
+          if (-not $entry) { throw "No uninstall entry registered for Stack Setup" }
+          $uninstaller = "$env:LOCALAPPDATA\Programs\Stack Setup\Uninstall Stack Setup.exe"
+          if (-not (Test-Path $uninstaller)) { throw "Uninstaller not found at $uninstaller" }
+          Start-Process $uninstaller -ArgumentList '/S' -Wait
+          Start-Sleep 5
+          if (Test-Path $app) { throw "Stack Setup still present after uninstall" }
+          Write-Host "Stack Setup uninstalled cleanly"
 
       - uses: actions/upload-artifact@v4
         with:
