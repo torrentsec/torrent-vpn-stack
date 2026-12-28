@@ -348,6 +348,24 @@ async function isReachable(url, fetchImpl) {
   }
 }
 
+/** Direct evidence copying works: a partial file, or ledger entries. */
+async function pullEvidence(configDir, dataDir) {
+  const ledger = await unlessMissing(
+    fs.promises.readFile(path.join(configDir, 'seedbox-pull', 'ledger.tsv'), 'utf8'), '');
+  const walk = async (dir, depth) => {
+    if (depth > 4) return false;
+    let entries;
+    try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return false; }
+    for (const entry of entries) {
+      if (entry.isDirectory() && await walk(path.join(dir, entry.name), depth + 1)) return true;
+      if (entry.name.startsWith('.seedbox-pull.partial-')) return true;
+    }
+    return false;
+  };
+  if (await walk(path.join(dataDir, 'torrents'), 0)) return 'copying';
+  return ledger.trim() ? 'copied' : null;
+}
+
 /**
  * Check a seedbox install. The verdict is never "protected": downloads happen
  * on the seedbox, and files are copied here over an encrypted SSH connection.
@@ -355,7 +373,7 @@ async function isReachable(url, fetchImpl) {
 async function verifySeedboxInstall({ docker, installDir, sleepImpl, attempts }) {
   const env = parseEnv(await readEnvText(installDir));
   const expected = [...alwaysOnFor('seedbox'), ...parseProfiles(env.COMPOSE_PROFILES)];
-  const { configDir } = storageDirs(path.resolve(installDir), env);
+  const { configDir, dataDir } = storageDirs(path.resolve(installDir), env);
   let result;
   for (let attempt = 1; attempt <= Math.max(1, attempts); attempt += 1) {
     if (attempt > 1) await sleepImpl(5000);
@@ -369,7 +387,12 @@ async function verifySeedboxInstall({ docker, installDir, sleepImpl, attempts })
     const status = parsePullStatus(await unlessMissing(
       fs.promises.readFile(path.join(configDir, 'seedbox-pull', 'status'), 'utf8'), '',
     ));
-    const pullOk = running('seedbox-pull') && status?.result === 'ok';
+    // The status file is only written at the end of a copy cycle, so a
+    // long copy (or a cycle that hit a transient error) leaves it stale
+    // or 'error' while copying is plainly working. A partial file being
+    // written, or a ledger with copied files, is direct evidence.
+    const evidence = running('seedbox-pull') ? await pullEvidence(configDir, dataDir) : null;
+    const pullOk = running('seedbox-pull') && (status?.result === 'ok' || Boolean(evidence));
     const checks = [
       {
         id: 'services', label: 'Apps are running', ok: missing.length === 0,
@@ -378,7 +401,9 @@ async function verifySeedboxInstall({ docker, installDir, sleepImpl, attempts })
       {
         id: 'seedbox-pull', label: 'Copying from your seedbox works', ok: pullOk,
         detail: pullOk
-          ? `Last checked ${status.lastRun}. ${status.totalPulled} files copied so far.`
+          ? evidence === 'copying'
+            ? 'Copying home from your seedbox now.'
+            : `Last checked ${status.lastRun}. ${status.totalPulled} files copied so far.`
           : status?.lastError
             ? `The last check failed: ${status.lastError}`
             : 'No successful check yet. The first one can take a few minutes.',

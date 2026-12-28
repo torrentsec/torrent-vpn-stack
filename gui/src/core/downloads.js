@@ -34,10 +34,13 @@ function stateLabel(record, { mode, copied }) {
   if (status === 'warning' || status === 'error' || tracked === 'importfailed' || tracked === 'failed') {
     return { state: 'attention', label: 'Needs attention' };
   }
-  if (tracked === 'importing' || tracked === 'importpending' || status === 'importing') {
-    return { state: 'importing', label: 'Importing into your library' };
-  }
-  if (status === 'completed' || record.sizeleft === 0) {
+  // Sonarr/Radarr call a finished seedbox torrent importPending as soon as
+  // qBittorrent completes, long before seedbox-pull has copied it home.
+  // Until the ledger shows the copy landed, it is still copying, whatever
+  // the app calls it. Only a copied file can be importing.
+  const finished = status === 'completed' || status === 'importing'
+    || tracked === 'importing' || tracked === 'importpending' || record.sizeleft === 0;
+  if (finished) {
     if (mode === 'seedbox' && !copied) return { state: 'copying', label: 'Copying home from the seedbox' };
     return { state: 'importing', label: 'Importing into your library' };
   }
@@ -53,9 +56,11 @@ function queueItem(app, record, context) {
   const size = Number(record.size) || 0;
   const sizeleft = Number(record.sizeleft) || 0;
   const title = record.title || record.series?.title || record.movie?.title || 'Download';
+  const outputName = String(record.outputPath ?? '').split(/[\\/]/).filter(Boolean).pop() ?? '';
   const copied = context.copiedTitles.has(title)
-    || [...context.copiedPaths].some((p) => p.includes(title));
+    || [...context.copiedPaths].some((p) => p.includes(title) || (outputName && p.includes(outputName)));
   const { state, label } = stateLabel(record, { mode: context.mode, copied });
+  const partial = (context.partials ?? []).find((f) => f.path.includes(title) || (outputName && f.path.includes(outputName)));
   return {
     id: `${app}-${record.id ?? title}`,
     app,
@@ -63,7 +68,10 @@ function queueItem(app, record, context) {
     title,
     state,
     label,
-    percent: state === 'copying' || state === 'importing' ? 100 : percentOf(size, sizeleft),
+    percent: state === 'copying'
+      ? (partial && size > 0 ? Math.min(99, Math.floor((partial.size / size) * 100)) : null)
+      : state === 'importing' ? 100 : percentOf(size, sizeleft),
+    copiedBytes: state === 'copying' && partial ? partial.size : null,
     size,
     sizeleft,
     timeleft: record.timeleft || null,
@@ -82,11 +90,10 @@ async function copiedPaths(configDir, fsImpl) {
   }
 }
 
-/** Bytes in seedbox-pull partial files under data/torrents, or null. */
-async function copyingBytes(dataDir, fsImpl) {
-  if (!dataDir) return null;
-  let total = 0;
-  let found = false;
+/** seedbox-pull partial files under data/torrents: [{path, size}]. */
+async function partialFiles(dataDir, fsImpl) {
+  if (!dataDir) return [];
+  const found = [];
   const walk = async (dir, depth) => {
     if (depth > 4) return;
     let entries;
@@ -99,13 +106,12 @@ async function copyingBytes(dataDir, fsImpl) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) await walk(full, depth + 1);
       else if (entry.name.startsWith('.seedbox-pull.partial-')) {
-        found = true;
-        total += (await fsImpl.stat(full).catch(() => ({ size: 0 }))).size;
+        found.push({ path: full, size: (await fsImpl.stat(full).catch(() => ({ size: 0 }))).size });
       }
     }
   };
   await walk(path.join(dataDir, 'torrents'), 0);
-  return found ? total : null;
+  return found;
 }
 
 async function appDownloads(app, { configDir, http, context, fsImpl }) {
@@ -154,7 +160,8 @@ async function fetchDownloads({
 } = {}) {
   const http = httpClient(fetchImpl, 5000);
   const paths = mode === 'seedbox' ? await copiedPaths(configDir, fsImpl) : new Set();
-  const context = { mode, copiedPaths: paths, copiedTitles: new Set() };
+  const partials = mode === 'seedbox' ? await partialFiles(dataDir, fsImpl) : [];
+  const context = { mode, copiedPaths: paths, copiedTitles: new Set(), partials };
   const wanted = Object.keys(APPS).filter((app) => services.includes(app));
   const results = await Promise.all(wanted.map(async (app) => {
     try {
@@ -169,7 +176,7 @@ async function fetchDownloads({
     recent: [...new Map(results.flatMap((r) => r.recent)
       .filter((r) => !activeTitles.has(r.title)).map((r) => [r.title, r])).values()].slice(0, 3),
     errors: results.map((r) => r.error).filter(Boolean),
-    copyingBytes: mode === 'seedbox' ? await copyingBytes(dataDir, fsImpl) : null,
+    copyingBytes: partials.length ? partials.reduce((sum, f) => sum + f.size, 0) : null,
   };
 }
 

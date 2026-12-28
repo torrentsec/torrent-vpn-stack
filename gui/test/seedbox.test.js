@@ -193,6 +193,16 @@ test('seedbox install writes templates, key and identity, and never claims VPN p
   assert.equal(verification.verdict, 'seedbox-running');
   const protection = assessProtection(verification);
   assert.match(protection.headline, /downloads happen on your seedbox/);
+  // Status file stale/error mid-copy, but a partial file proves copying.
+  fs.writeFileSync(path.join(installDir, 'config/seedbox-pull/status'), [
+    'last_run=2026-12-27T18:00:00Z', 'result=error', 'files_pulled=0', 'total_pulled=0', 'last_error=EOF', '',
+  ].join('\n'));
+  const partialDir = path.join(installDir, 'data/torrents/tv/Show S01E01');
+  fs.mkdirSync(partialDir, { recursive: true });
+  fs.writeFileSync(path.join(partialDir, '.seedbox-pull.partial-1'), Buffer.alloc(1024));
+  verification = await install.verifyInstall({ docker, installDir, attempts: 1, sleepImpl: async () => {} });
+  assert.equal(verification.verdict, 'seedbox-running');
+  assert.match(verification.checks.find((c) => c.id === 'seedbox-pull').detail, /Copying home/);
   assert.doesNotMatch(`${protection.headline} ${protection.detail}`, /protected|VPN protection/i);
 });
 

@@ -1223,7 +1223,7 @@
     }
     const row = (item) => {
       const detail = [item.label,
-        item.size ? formatBytes(item.size) : '',
+        item.copiedBytes ? `${formatBytes(item.copiedBytes)} of ${formatBytes(item.size)}` : item.size ? formatBytes(item.size) : '',
         item.state === 'downloading' ? formatTimeleft(item.timeleft) : '',
         item.downloadClient ? `via ${item.downloadClient}` : '',
         item.error ?? '',

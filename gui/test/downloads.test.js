@@ -73,7 +73,7 @@ test('queue items aggregate Sonarr and Radarr with progress and recent imports',
   assert.equal(result.items[0].label, 'Downloading on the seedbox');
   assert.equal(result.items[0].timeleft, '00:03:00');
   assert.equal(result.items[1].label, 'Copying home from the seedbox');
-  assert.equal(result.items[1].percent, 100);
+  assert.equal(result.items[1].percent, null); // copying, no partial yet: no fake 100%
   assert.deepEqual(result.recent.map((r) => r.title), ['Other Show S01E01']);
   assert.deepEqual(result.errors, []);
   assert.ok(seen.every(([, key]) => key.endsWith('-key')));
@@ -108,4 +108,34 @@ test('partial copy bytes are reported in seedbox mode', async (t) => {
     fetchImpl: async () => jsonResponse({ records: [] }),
   });
   assert.equal(result.copyingBytes, 1234);
+});
+
+test('importPending while still copying home is copying, not importing', async (t) => {
+  const configDir = configWithKeys(t, ['sonarr']);
+  fs.mkdirSync(path.join(configDir, 'seedbox-pull'), { recursive: true });
+  fs.writeFileSync(path.join(configDir, 'seedbox-pull', 'ledger.tsv'), '');
+  const dataDir = tempDir(t);
+  const folder = path.join(dataDir, 'torrents', 'tv', 'Harry Potter S01E01 2160p WEB-DL');
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, '.seedbox-pull.partial-1'), Buffer.alloc(3600000));
+  const record = {
+    id: 1, title: 'Harry Potter S01E01 2160p WEB-DL', status: 'completed',
+    trackedDownloadState: 'importPending', outputPath: '/data/torrents/tv/Harry Potter S01E01 2160p WEB-DL',
+    size: 7200000, sizeleft: 0, downloadClient: 'qBittorrent',
+  };
+  const result = await fetchDownloads({
+    configDir, dataDir, services: ['sonarr'], mode: 'seedbox',
+    fetchImpl: async (url) => jsonResponse(url.includes('/queue') ? { records: [record] } : { records: [] }),
+  });
+  assert.equal(result.items[0].label, 'Copying home from the seedbox');
+  assert.equal(result.items[0].percent, 50);
+  assert.equal(result.items[0].copiedBytes, 3600000);
+  // Once the ledger shows it landed, importPending really is importing.
+  fs.writeFileSync(path.join(configDir, 'seedbox-pull', 'ledger.tsv'),
+    'tv/Harry Potter S01E01 2160p WEB-DL/episode.mkv\t7200000\t1\n');
+  const landed = await fetchDownloads({
+    configDir, dataDir, services: ['sonarr'], mode: 'seedbox',
+    fetchImpl: async (url) => jsonResponse(url.includes('/queue') ? { records: [record] } : { records: [] }),
+  });
+  assert.equal(landed.items[0].label, 'Importing into your library');
 });
