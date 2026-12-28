@@ -683,7 +683,7 @@ All settings live in `.env`. The full list with comments is in
 | `SEEDBOX_BW_LIMIT` | *(empty)* | Speed limit in bytes per second, such as `10M`. Empty means no limit. |
 | `SEEDBOX_REMOTE_CLEANUP_DAYS` | *(empty: off)* | Deletes pulled files from the seedbox once they are older than this many days. |
 | `SEEDBOX_QBT_URL` / `SEEDBOX_QBT_USERNAME` | *(empty)* | Your own note of the seedbox's qBittorrent sign-in. Not used by Compose. |
-| `SEEDBOX_HTTP_BASE` / `SEEDBOX_HTTP_USER` / `SEEDBOX_HTTP_PASSWORD` | *(empty)* | Optional segmented HTTPS copy home, e.g. `https://host/<user>/downloads`. All three or copies use SFTP; HTTPS failure falls back to SFTP. The user and password can differ from the qBittorrent ones. |
+| `SEEDBOX_HTTP_BASE` / `SEEDBOX_HTTP_USER` / `SEEDBOX_HTTP_PASSWORD` | *(empty)* | Optional segmented HTTPS copy home, e.g. `https://host/<user>/downloads`. All three or copies use SFTP; HTTPS failure falls back to SFTP. The user and password can differ from the qBittorrent ones. Passwords with `$`/`#` are single-quoted in `.env` by the app; quote them yourself if editing by hand. |
 | `SEEDBOX_HTTP_STREAMS` | `16` | Ceiling for adaptive HTTPS range streams, 1-16. Starts at 4. |
 | `SEEDBOX_PULL_PARALLEL` | `2` | Files copied home at once, 1-4. SFTP-only capped at 2. |
 | `PUID` / `PGID` / `UMASK` | `1000` / `1000` / `002` | Owner and permissions of files the containers create. |

@@ -82,8 +82,14 @@ function parseValue(raw) {
 
 function parseLine(line) {
   const match = LINE.exec(line);
-  return match ? { key: match[1], value: parseValue(match[2]) } : null;
+  return match ? { key: match[1], value: parseValue(match[2]), raw: match[2].trim() } : null;
 }
+
+// Sign-in values are always literal text, never a reference to another
+// variable, so an unsafe existing line is re-quoted even if unchanged.
+const SIGN_IN_KEYS = new Set([
+  ...SECRET_KEYS, 'OPENVPN_USER', 'QBT_USERNAME', 'SEEDBOX_USER', 'SEEDBOX_QBT_USERNAME', 'SEEDBOX_HTTP_USER',
+]);
 
 const splitLines = (text) => text.replace(/^\uFEFF/, '').split(/\r?\n/);
 
@@ -110,8 +116,9 @@ function formatValue(key, value) {
 }
 
 /**
- * Produce .env text. With `existingText`, only lines whose value changed are
- * rewritten; comments, unknown keys and ordering stay as they were.
+ * Produce .env text. With `existingText`, only lines whose value changed, or
+ * sign-in lines Compose would misread, are rewritten; comments, unknown keys
+ * and ordering stay as they were.
  */
 function serializeEnv(values, existingText = '') {
   const format = (key) => `${key}=${formatValue(key, values[key])}`;
@@ -131,16 +138,28 @@ function serializeEnv(values, existingText = '') {
   const lastIndex = new Map();
   lines.forEach((line, i) => {
     const entry = parseLine(line);
-    if (entry) lastIndex.set(entry.key, { i, value: entry.value });
+    if (entry) lastIndex.set(entry.key, { i, ...entry });
   });
   for (const key of Object.keys(values)) {
     if (values[key] === undefined) continue;
     const found = lastIndex.get(key);
     if (found) {
       if (found.value !== String(values[key] ?? '')) lines[found.i] = format(key);
+      // Same value, unsafe quoting: Compose would interpolate "$word" or cut
+      // at " #", so rewrite the line in safe quotes, keeping any comment.
+      else if (SIGN_IN_KEYS.has(key) && found.raw !== formatValue(key, found.value)) {
+        const comment = /\s+#.*$/.exec(lines[found.i].slice(lines[found.i].indexOf('=') + 1));
+        const keep = comment && !found.raw.startsWith("'") && !found.raw.startsWith('"') ? comment[0] : '';
+        lines[found.i] = `${format(key)}${keep}`;
+      }
     } else {
       lines.push(...block(ENV_KEYS.find((item) => item.key === key) || { key }));
     }
+  }
+  // Sign-in lines not being written are still made safe on any save.
+  for (const [key, found] of lastIndex) {
+    if (!SIGN_IN_KEYS.has(key) || values[key] !== undefined) continue;
+    if (found.raw !== formatValue(key, found.value)) lines[found.i] = `${key}=${formatValue(key, found.value)}`;
   }
   return `${lines.join('\n')}\n`;
 }

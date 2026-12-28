@@ -28,6 +28,36 @@ test('serializeEnv round-trips awkward values', () => {
   assert.match(env.serializeEnv({ QBT_PASSWORD: 'a$b' }), /^QBT_PASSWORD='a\$b'$/m);
 });
 
+test('every secret round-trips special characters', () => {
+  const awkward = [
+    'pa$word', 'pa#word', 'pa #word', '#start', '$start', 'end$', 'pa$word#x', 'a$$b', '$$',
+    'a${HOME}b', '${', "it's", "'", 'say "hi"', 'both \' and "', ' leading', 'trailing ',
+    'two words', 'a\\b', 'a\\$b', 'end\\', "a\\'b", 'a=b', '=start',
+  ];
+  for (const key of env.SECRET_KEYS) {
+    for (const value of awkward) {
+      const label = `${key}: ${value}`;
+      assert.equal(env.parseEnv(env.serializeEnv({ [key]: value }))[key], value, label);
+      const text = env.serializeEnv({ [key]: value }, `# mine\n${key}=old\nTZ=Etc/UTC\n`);
+      assert.deepEqual(env.parseEnv(text), { [key]: value, TZ: 'Etc/UTC' }, label);
+      assert.equal(env.serializeEnv({ [key]: value }, text), text, `${label}: saving again changes nothing`);
+    }
+  }
+});
+
+test('an unsafe secret line is quoted even when its value is unchanged', () => {
+  for (const key of env.SECRET_KEYS) {
+    const existing = `# mine\nCUSTOM=$HOME/x # note\n${key}=pa$word#x\n\nTZ=Etc/UTC\n`;
+    const expected = `# mine\nCUSTOM=$HOME/x # note\n${key}='pa$word#x'\n\nTZ=Etc/UTC\n`;
+    assert.equal(env.serializeEnv({ [key]: 'pa$word#x' }, existing), expected);
+    assert.equal(env.serializeEnv({ TZ: 'Etc/UTC' }, existing), expected, 'also when another setting is saved');
+  }
+  assert.equal(
+    env.serializeEnv({}, 'QBT_PASSWORD="a$b"\nDATA_DIR=${HOME}/data\n'),
+    "QBT_PASSWORD='a$b'\nDATA_DIR=${HOME}/data\n",
+  );
+});
+
 test('serializeEnv refuses values that would add lines', () => {
   assert.throws(() => env.serializeEnv({ TZ: 'UTC\nBIND_ADDRESS=0.0.0.0' }), /line break/);
 });

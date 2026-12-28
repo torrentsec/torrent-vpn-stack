@@ -263,11 +263,12 @@ test('seedbox: segmented HTTPS copy is preferred, with SFTP fallback', options, 
     SEEDBOX_HTTP_PASSWORD: 'secret',
   };
   s.remote('tv/a.mkv', 'aaa');
-  const out = s.sh('run_cycle; printf "pass=%s url=%s" "$RCLONE_CONFIG_SEEDBOXHTTP_PASS" "$RCLONE_CONFIG_SEEDBOXHTTP_URL"', http);
+  const out = s.sh('run_cycle; printf "headers=%s url=%s" "$RCLONE_CONFIG_SEEDBOXHTTP_HEADERS" "$RCLONE_CONFIG_SEEDBOXHTTP_URL"', http);
   assert.equal(s.pulled('tv/a.mkv'), 'aaa');
   assert.match(s.calls(), /copyto .*--multi-thread-streams 1 .*seedboxhttp:tv\/a\.mkv/, 'small files use one stream');
   assert.doesNotMatch(s.calls(), /copyto .*seedbox:done/);
-  assert.match(out, /pass=obscured-secret url=https:\/\/seedbox\.example\.com\/dummy\/downloads/);
+  // http backend has no user/pass options: Basic auth header, base64 dummy:secret.
+  assert.match(out, /headers=Authorization,Basic ZHVtbXk6c2VjcmV0 url=https:\/\/seedbox\.example\.com\/dummy\/downloads/);
 
   // HTTPS failure (wrong password, no ranges): SFTP takes over, file lands.
   s.remote('tv/b.mkv', 'bbb');

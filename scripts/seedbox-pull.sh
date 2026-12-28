@@ -396,11 +396,11 @@ configure_rclone() {
     http_base="${SEEDBOX_HTTP_BASE%/}"
     export RCLONE_CONFIG_SEEDBOXHTTP_TYPE=http
     export RCLONE_CONFIG_SEEDBOXHTTP_URL="$http_base"
-    export RCLONE_CONFIG_SEEDBOXHTTP_USER="$SEEDBOX_HTTP_USER"
-    # rclone config passwords are stored obscured; convert at start-up so
-    # .env can hold the plain password the provider issued.
-    obscured="$(rclone obscure "$SEEDBOX_HTTP_PASSWORD" 2>/dev/null)" || obscured=""
-    export RCLONE_CONFIG_SEEDBOXHTTP_PASS="${obscured:-$SEEDBOX_HTTP_PASSWORD}"
+    # The http backend has no user/pass options (they are silently ignored,
+    # which gave 401s); credentials go in an Authorization header instead.
+    # Base64 has no commas, so the CSV header list needs no quoting.
+    basic="$(printf '%s:%s' "$SEEDBOX_HTTP_USER" "$SEEDBOX_HTTP_PASSWORD" | base64 | tr -d '\n')"
+    export RCLONE_CONFIG_SEEDBOXHTTP_HEADERS="Authorization,Basic $basic"
   fi
 }
 

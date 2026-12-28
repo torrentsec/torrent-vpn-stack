@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.0.5 — 28 December 2026
+
+- Segmented HTTPS copies now actually sign in: the rclone http backend has no
+  user/password options, so credentials are sent as an Authorization header.
+  Before, seedboxes such as Seedhost answered 401 and copies fell back to SFTP.
+- Passwords containing `$`, `#`, quotes, spaces or backslashes are quoted in
+  `.env` so Docker Compose reads them exactly, including sign-in lines already
+  in the file without safe quotes, which are corrected on the next save.
+
 ## v1.0.4 — 28 December 2026
 
 - The Windows installer now does a clean install. It lists what it found, then

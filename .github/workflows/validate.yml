@@ -13,6 +13,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Compose reads back what the desktop app writes to .env
+        run: node gui/scripts/check-compose-env.js
+
       - name: Create a test .env
         run: |
           cp .env.example .env
