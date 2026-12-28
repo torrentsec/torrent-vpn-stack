@@ -328,7 +328,9 @@ full table, including which cheap plans cannot be used here at all.
 
 ## Limitations
 
-- The app has not been tested against a live stack. Its tests use a simulated
+- The Windows installer is tested (install, launch and uninstall in CI on
+  every release; 0.2.1 verified on a real Windows machine), but the app has
+  not been tested against a live stack. Its tests use a simulated
   Docker, a simulated `ssh`, simulated app APIs and sample seedbox data. No
   real VPN account, seedbox, Plex server or Usenet provider has been tested
   with it.

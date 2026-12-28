@@ -42,7 +42,10 @@ turned on there too (Linux only).
   from one of the six providers **or a seedbox** with SSH key sign-in and
   qBittorrent. No free privacy-first VPN offers the incoming connections that
   seeding needs, and a seedbox provider can see your torrent traffic and files.
-- **The app has not been tested against a live stack.** Its tests use a
+- **The Windows installer is tested** — install, launch and uninstall run
+  in CI on every release, and 0.2.1 was verified end to end on a real
+  Windows machine — **but the app has not been tested against a live
+  stack.** Its tests use a
   simulated Docker, a simulated `ssh` and simulated app APIs; no real VPN
   account, seedbox, Plex server or Usenet provider has been tested with it.
   The automatic app wiring reports each step from the app's own response, and
