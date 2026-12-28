@@ -26,8 +26,18 @@ services:
       SEEDBOX_BW_LIMIT: ${SEEDBOX_BW_LIMIT:-}
       # Files copied at once (default 2, cap 4; SFTP-only cap 2).
       SEEDBOX_PULL_PARALLEL: ${SEEDBOX_PULL_PARALLEL:-2}
-      # Empty means files are never deleted from the seedbox.
+      # Deletes pulled files by age, even if still seeding. Empty means off.
       SEEDBOX_REMOTE_CLEANUP_DAYS: ${SEEDBOX_REMOTE_CLEANUP_DAYS:-}
+      # A stopped torrent is deleted at this ratio or after this many days of
+      # seeding, whichever comes first, once every file is copied home. See
+      # docs/seedbox.md.
+      SEEDBOX_CLEANUP_RATIO: ${SEEDBOX_CLEANUP_RATIO:-1.5}
+      SEEDBOX_CLEANUP_SEED_DAYS: ${SEEDBOX_CLEANUP_SEED_DAYS:-3.5}
+      # Sign-in for torrent cleanup. The password is only present when it was
+      # remembered in Connect my apps; without it no torrent is deleted.
+      SEEDBOX_QBT_URL: ${SEEDBOX_QBT_URL:-}
+      SEEDBOX_QBT_USERNAME: ${SEEDBOX_QBT_USERNAME:-}
+      SEEDBOX_QBT_PASSWORD: ${SEEDBOX_QBT_PASSWORD:-}
       # Optional segmented HTTPS copy (basic auth, range requests). All three
       # must be set; otherwise copies use SFTP. See README "Seedbox mode".
       SEEDBOX_HTTP_BASE: ${SEEDBOX_HTTP_BASE:-}

@@ -105,7 +105,33 @@ function validateSeedbox(details = {}) {
   if (details.qbtUsername !== undefined && String(details.qbtUsername).trim() === '' && details.qbtUrl) {
     errors.push({ field: 'qbtUsername', message: 'qBittorrent username: enter the user name for qBittorrent on the seedbox.' });
   }
+  const given = (value) => value !== undefined && value !== null && value !== '';
+  if (given(details.cleanupRatio) && !(positiveNumber(details.cleanupRatio) <= 100)) {
+    errors.push({ field: 'cleanupRatio', message: 'Seeding ratio: use a number above 0, up to 100. The usual value is 1.5.' });
+  }
+  if (given(details.cleanupSeedDays) && !(positiveNumber(details.cleanupSeedDays) <= 3650)) {
+    errors.push({ field: 'cleanupSeedDays', message: 'Seeding days: use a number above 0, up to 3650. The usual value is 3.5.' });
+  }
   return errors;
+}
+
+/**
+ * A plain number above zero, like 2 or 1.5, otherwise NaN. The same spellings
+ * count as in cleanup_limit in scripts/seedbox-pull.sh, so qBittorrent stops a
+ * torrent at the same point where the cleanup looks for it.
+ */
+function positiveNumber(value) {
+  const text = String(value ?? '');
+  return /^\d*\.?\d*$/.test(text) && /[1-9]/.test(text) ? Number(text) : NaN;
+}
+
+/** When a seedbox torrent has seeded enough, from .env values. */
+function cleanupLimits(env = {}) {
+  const ratio = positiveNumber(env.SEEDBOX_CLEANUP_RATIO) || 1.5;
+  const seedDays = positiveNumber(env.SEEDBOX_CLEANUP_SEED_DAYS) || 3.5;
+  // Rounded up: a torrent stopped even a second early would stay just short of
+  // the limit for ever. toFixed hides floating-point noise.
+  return { ratio, seedDays, seedingMinutes: Math.ceil(Number((seedDays * 1440).toFixed(6))) };
 }
 
 /** Split a qBittorrent web address into the fields Sonarr and Radarr ask for. */
@@ -212,6 +238,7 @@ module.exports = {
   SEEDBOX_PROVIDERS,
   getSeedboxProvider,
   validateSeedbox,
+  cleanupLimits,
   parseQbtUrl,
   deriveHttpBase,
   generateSeedboxKey,

@@ -13,7 +13,7 @@ const {
   DEFAULT_PROVIDER, portCheck, portVerdict, providerFromEnv, validateProviderChoices, validateProviderEnv, warningsForChoices,
 } = require('./providers');
 const { parseComposePs } = require('./docker');
-const { parsePullStatus, validateSeedbox } = require('./seedbox');
+const { cleanupLimits, parsePullStatus, validateSeedbox } = require('./seedbox');
 
 // Same layout as scripts/setup.sh.
 const CONFIG_FOLDERS = Object.freeze(['qbittorrent', 'prowlarr', 'sonarr', 'radarr', 'lidarr', 'bazarr', 'jellyfin', 'plex', 'seerr', 'sabnzbd', 'recyclarr', 'seedbox-pull']);
@@ -184,6 +184,7 @@ async function writeInstall({
     seedboxHost: choices.seedbox.host, seedboxPort: choices.seedbox.port, seedboxUser: choices.seedbox.user,
     seedboxRemoteDir: choices.seedbox.remoteDir, seedboxQbtUrl: choices.seedbox.qbtUrl ?? '',
     seedboxQbtUsername: choices.seedbox.qbtUsername ?? '',
+    seedboxCleanupRatio: choices.seedbox.cleanupRatio, seedboxCleanupSeedDays: choices.seedbox.cleanupSeedDays,
   } : choices;
   const env = buildEnvValues(flat, parseEnv(envText), defaultsForPlatform(user));
   const [providerError] = choices.mode === 'seedbox' ? [] : validateProviderEnv(env);
@@ -310,6 +311,7 @@ async function readInstall(installDir) {
   const provider = providerFromEnv(env);
   const mode = env.DOWNLOAD_MODE === 'seedbox' || marker.mode === 'seedbox' ? 'seedbox' : 'vpn';
   const { configDir, dataDir } = storageDirs(dir, env);
+  const cleanup = cleanupLimits(env);
   let pullStatus = mode === 'seedbox'
     ? parsePullStatus(await unlessMissing(fs.promises.readFile(path.join(configDir, 'seedbox-pull', 'status'), 'utf8'), ''))
     : null;
@@ -339,6 +341,7 @@ async function readInstall(installDir) {
         httpBase: env.SEEDBOX_HTTP_BASE || '', httpUser: env.SEEDBOX_HTTP_USER || '',
         httpStreams: Math.min(16, Number(env.SEEDBOX_HTTP_STREAMS) || 16),
         pullParallel: Math.min(4, Math.max(1, Number(env.SEEDBOX_PULL_PARALLEL) || 2)),
+        cleanupRatio: cleanup.ratio, cleanupSeedDays: cleanup.seedDays,
         httpConfigured: Boolean(env.SEEDBOX_HTTP_BASE && env.SEEDBOX_HTTP_USER && env.SEEDBOX_HTTP_PASSWORD),
       },
       timeZone: env.TZ || 'Etc/UTC',

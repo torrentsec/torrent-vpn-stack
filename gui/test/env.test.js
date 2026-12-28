@@ -94,6 +94,14 @@ test('buildEnvValues handles services and optional fields', () => {
   assert.equal(env.buildEnvValues({ serverCountries: ['Spain', 'France'] }).SERVER_COUNTRIES, 'Spain,France');
 });
 
+test('seedbox cleanup limits have defaults and follow the choices', () => {
+  const limits = (values) => [values.SEEDBOX_CLEANUP_RATIO, values.SEEDBOX_CLEANUP_SEED_DAYS];
+  assert.deepEqual(limits(env.defaultsForPlatform()), ['1.5', '3.5']);
+  assert.deepEqual(limits(env.buildEnvValues()), ['1.5', '3.5']);
+  assert.deepEqual(limits(env.buildEnvValues({ seedboxCleanupRatio: 2, seedboxCleanupSeedDays: 7.5 })), ['2', '7.5']);
+  assert.deepEqual(limits(env.buildEnvValues({}, { SEEDBOX_CLEANUP_RATIO: '3', SEEDBOX_CLEANUP_SEED_DAYS: '10' })), ['3', '10']);
+});
+
 test('redactSecrets hides values and assignments', () => {
   const key = sampleKey();
   const text = [

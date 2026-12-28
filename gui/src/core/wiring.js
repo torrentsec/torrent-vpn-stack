@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { cleanupLimits } = require('./seedbox');
 
 /**
  * Connect the apps to each other through their own APIs, so nobody has to
@@ -94,8 +95,10 @@ function step(app, action, status, detail) {
  * qBittorrent preferences and categories. `base` is where its web page
  * answers; `saveRoot` is where finished downloads live from qBittorrent's
  * point of view (/data/torrents locally, the completed folder on a seedbox).
+ * `shareLimits` ({ratio, seedingMinutes}) is only given for a seedbox: torrents
+ * stop there, and seedbox-pull removes them once they are copied home.
  */
-async function wireQbittorrent({ http, base, username, password, saveRoot, setGlobalPaths }) {
+async function wireQbittorrent({ http, base, username, password, saveRoot, setGlobalPaths, shareLimits = null }) {
   const headers = { Referer: base };
   if (username) {
     const login = await http.request(`${base}/api/v2/auth/login`, {
@@ -113,22 +116,31 @@ async function wireQbittorrent({ http, base, username, password, saveRoot, setGl
   const prefs = await http.request(`${base}/api/v2/app/preferences`, { headers });
   if (!prefs.ok) throw new Error('qBittorrent did not answer. It may still be starting, or it needs a sign-in.');
   let changed = false;
-  if (setGlobalPaths) {
-    const wanted = {
+  const wanted = {
+    ...(setGlobalPaths ? {
       save_path: saveRoot,
       temp_path_enabled: true,
       temp_path: `${saveRoot}/incomplete`,
       // Lets the forwarded-port sync sign in without a stored password.
       bypass_local_auth: true,
-    };
-    const differs = Object.entries(wanted).some(([k, v]) => prefs.body?.[k] !== v);
-    if (differs) {
-      const set = await http.request(`${base}/api/v2/app/setPreferences`, {
-        method: 'POST', headers, form: { json: JSON.stringify(wanted) },
-      });
-      if (!set.ok) throw new Error('qBittorrent refused the download folder settings.');
-      changed = true;
-    }
+    } : {}),
+    ...(shareLimits ? {
+      max_ratio_enabled: true,
+      max_ratio: shareLimits.ratio,
+      max_seeding_time_enabled: true,
+      max_seeding_time: shareLimits.seedingMinutes,
+      // 0 = stop. Never let qBittorrent remove a torrent by itself: it does not
+      // know whether the files have been copied home.
+      max_ratio_act: 0,
+    } : {}),
+  };
+  const differs = Object.entries(wanted).some(([k, v]) => prefs.body?.[k] !== v);
+  if (differs) {
+    const set = await http.request(`${base}/api/v2/app/setPreferences`, {
+      method: 'POST', headers, form: { json: JSON.stringify(wanted) },
+    });
+    if (!set.ok) throw new Error(`qBittorrent refused the ${setGlobalPaths ? 'download folder' : 'seeding limit'} settings.`);
+    changed = true;
   }
   const existing = await http.request(`${base}/api/v2/torrents/categories`, { headers });
   const categories = existing.ok && existing.body ? existing.body : {};
@@ -371,6 +383,8 @@ async function wireApps({
       qbtUseSsl = parsed.protocol === 'https:';
       qbtUrlBase = parsed.pathname.replace(/\/$/, '');
       if (env.SEEDBOX_QBT_USERNAME && env.SEEDBOX_QBT_PASSWORD) {
+        const limits = cleanupLimits(env);
+        const stops = `torrents stop seeding at ratio ${limits.ratio} or after ${limits.seedDays} days, whichever comes first`;
         await attempt('qbittorrent', 'Categories on the seedbox', () => wireQbittorrent({
           http,
           base: qbtUrl.replace(/\/$/, ''),
@@ -378,11 +392,12 @@ async function wireApps({
           password: env.SEEDBOX_QBT_PASSWORD || '',
           saveRoot: (env.SEEDBOX_REMOTE_DIR || '').replace(/\/$/, ''),
           setGlobalPaths: false,
-        }), 'Seedbox categories point at the completed folder.',
-        'Seedbox categories were already set.');
+          shareLimits: limits,
+        }), `Seedbox categories point at the completed folder, and ${stops}.`,
+        `Seedbox categories were already set, and ${stops}.`);
       } else {
         report.push(step('qbittorrent', 'Categories on the seedbox', 'manual',
-          'No seedbox qBittorrent sign-in was saved, so categories there are yours to set. The apps below are still connected to it.'));
+          'No seedbox qBittorrent sign-in was saved, so categories and seeding limits there are yours to set. The apps below are still connected to it.'));
       }
     }
   }

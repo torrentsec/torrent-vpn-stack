@@ -6,8 +6,16 @@
 #
 # Files are copied, never moved, so the seedbox keeps seeding. Each pulled file
 # is written to a ledger and is not pulled again, even if the local copy has
-# been deleted since. Remote files are only ever deleted when
-# SEEDBOX_REMOTE_CLEANUP_DAYS is set.
+# been deleted since.
+#
+# Two kinds of cleanup can delete from the seedbox, and only after a complete
+# listing and after the copies of that cycle:
+# - Torrents: a stopped torrent is removed together with its files once it has
+#   reached SEEDBOX_CLEANUP_RATIO, or has seeded for SEEDBOX_CLEANUP_SEED_DAYS,
+#   whichever comes first, and only if every one of its files is in the ledger.
+#   This needs the qBittorrent sign-in (SEEDBOX_QBT_URL, _USERNAME, _PASSWORD).
+# - Files: when SEEDBOX_REMOTE_CLEANUP_DAYS is set, pulled files older than that
+#   are deleted, even if they are still seeding.
 #
 # Set SEEDBOX_PULL_LIB=1 to source the functions without starting the loop.
 
@@ -28,6 +36,8 @@ temp_file=""
 last_error=""
 files_pulled=0
 http_disabled=""
+qbt_base=""
+qbt_cookie=""
 
 log() {
   printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
@@ -82,6 +92,172 @@ is_positive() {
     *[1-9]*) return 0 ;;
     *) return 1 ;;
   esac
+}
+
+# ── Torrent cleanup rules ─────────────────────────────────────────────
+
+# cleanup_limit VALUE DEFAULT: VALUE if it is a plain number above zero, such as
+# 2 or 1.5, otherwise DEFAULT.
+cleanup_limit() {
+  case "$1" in
+    *[!0-9.]* | *.*.*) printf '%s' "$2" ;;
+    *[1-9]*) printf '%s' "$1" ;;
+    *) printf '%s' "$2" ;;
+  esac
+}
+
+# cleanup_reason STATE PROGRESS RATIO SEEDING_SECONDS RATIO_LIMIT DAYS_LIMIT:
+# why a torrent may be deleted, or nothing if it must stay. Only complete and
+# stopped torrents qualify (qBittorrent 4 says paused, 5 says stopped).
+cleanup_reason() {
+  LC_ALL=C awk -v state="$1" -v progress="$2" -v ratio="$3" -v seconds="$4" \
+    -v ratio_limit="$5" -v days_limit="$6" 'BEGIN {
+    if (state !~ /^(stopped|paused)(UP|DL)$/ || progress + 0 < 1) exit
+    if (ratio + 0 >= ratio_limit + 0)
+      printf "ratio %.2f reached the limit of %s", ratio, ratio_limit
+    # Half a second of slack absorbs rounding in limits such as 3.3 days.
+    else if (seconds + 0.5 >= days_limit * 86400)
+      printf "seeding time %.1f days reached the limit of %s", seconds / 86400, days_limit
+  }'
+}
+
+# ledger_prefix SAVE_PATH: what to put before a file name of a torrent saved
+# there to get its ledger path. Fails if it is not inside SEEDBOX_REMOTE_DIR.
+ledger_prefix() {
+  root="${SEEDBOX_REMOTE_DIR:-}"
+  save="$1"
+  # qBittorrent reports full paths, so a folder relative to home cannot match.
+  case "$root" in /*) ;; *) return 1 ;; esac
+  case "$save" in /*) ;; *) return 1 ;; esac
+  while [ "${root%/}" != "$root" ]; do root="${root%/}"; done
+  while [ "${save%/}" != "$save" ]; do save="${save%/}"; done
+  case "$save" in
+    "$root") ;;
+    "$root"/*) printf '%s/' "${save#"$root"/}" ;;
+    *) return 1 ;;
+  esac
+}
+
+# all_copied PREFIX NAMES LEDGER PENDING: true only if there is at least one
+# name, every name is in the ledger, and none is still waiting to be copied
+# (for example because it changed on the seedbox after it was pulled).
+all_copied() {
+  LEDGER_PREFIX="$1" LC_ALL=C awk -F '\t' '
+    source == "ledger" { copied[$1] = 1; next }
+    source == "pending" { pending[$1] = 1; next }
+    {
+      count++
+      path = ENVIRON["LEDGER_PREFIX"] $0
+      if (!(path in copied) || (path in pending)) missing = 1
+    }
+    END { exit (count > 0 && !missing) ? 0 : 1 }
+  ' source=ledger "$3" source=pending "$4" source=names "$2"
+}
+
+# json_rows KIND: read a qBittorrent list of objects from stdin.
+# KIND torrents prints hash, state, progress, ratio, seeding_time, save_path and
+# name, separated by tabs. Torrents with a missing value or an unsafe name
+# (tabs, line breaks) are left out.
+# KIND files prints one name per line, and fails if any name is unsafe.
+# Both fail if the text is not a complete list.
+#
+# The text is split at double quotes, so pieces are outside and inside a string
+# in turn. A piece that ends in an odd number of backslashes ends in an escaped
+# quote, so that string goes on.
+json_rows() {
+  LC_ALL=C awk -v kind="$1" '
+    function store() {
+      if (key != "") value[key] = word
+      key = ""
+      word = ""
+    }
+    function hex4(text,  i, digit, number) {
+      number = 0
+      for (i = 1; i <= 4; i++) {
+        digit = (length(text) < i) ? 0 : index("0123456789abcdef", tolower(substr(text, i, 1)))
+        if (digit == 0) { unsafe = 1; return 0 }
+        number = number * 16 + digit - 1
+      }
+      return number
+    }
+    function utf8(code) {
+      if (code < 1) { unsafe = 1; return "" }
+      if (code < 128) return sprintf("%c", code)
+      if (code < 2048) return sprintf("%c%c", 192 + int(code / 64), 128 + code % 64)
+      if (code < 65536) return sprintf("%c%c%c", 224 + int(code / 4096), 128 + int(code / 64) % 64, 128 + code % 64)
+      return sprintf("%c%c%c%c", 240 + int(code / 262144), 128 + int(code / 4096) % 64, 128 + int(code / 64) % 64, 128 + code % 64)
+    }
+    function decode(text,  out, i, c, code, low) {
+      out = ""
+      while ((i = index(text, "\\")) > 0) {
+        out = out substr(text, 1, i - 1)
+        c = substr(text, i + 1, 1)
+        text = substr(text, i + 2)
+        if (c == "u") {
+          code = hex4(text)
+          text = substr(text, 5)
+          if (code >= 55296 && code <= 56319 && substr(text, 1, 2) == "\\u") {
+            low = hex4(substr(text, 3))
+            text = substr(text, 7)
+            if (low < 56320 || low > 57343) { unsafe = 1; low = 56320 }
+            code = 65536 + (code - 55296) * 1024 + low - 56320
+          } else if (code >= 55296 && code <= 57343) unsafe = 1
+          out = out utf8(code)
+        } else if (c == "\"" || c == "\\" || c == "/") out = out c
+        else unsafe = 1 # line breaks, tabs and other control characters
+      }
+      out = out text
+      if (out ~ /[[:cntrl:]]/) unsafe = 1
+      return out
+    }
+    function row(  name, folder) {
+      unsafe = 0
+      name = decode(value["name"])
+      if (name == "") unsafe = 1
+      if (kind == "files") {
+        if (unsafe) broken = 1
+        else print name
+        return
+      }
+      folder = decode(value["save_path"])
+      if (unsafe || folder == "" || value["state"] == "" || value["progress"] == "" ||
+        value["ratio"] == "" || value["seeding_time"] == "") return
+      # The hash goes into a delete request, where "all" would mean everything.
+      if (value["hash"] !~ /^[0-9A-Fa-f]+$/ || length(value["hash"]) < 40) return
+      print value["hash"] "\t" value["state"] "\t" value["progress"] "\t" value["ratio"] "\t" value["seeding_time"] "\t" folder "\t" name
+    }
+    function outside(text,  i, c, size) {
+      size = length(text)
+      for (i = 1; i <= size; i++) {
+        c = substr(text, i, 1)
+        if (c ~ /[ \t\r\n]/) continue
+        if (first == "") first = c
+        if (c == "{" || c == "[") {
+          depth++
+          if (depth == 2) { split("", value); key = ""; word = "" }
+        } else if (c == "}" || c == "]") {
+          if (depth == 2) { store(); row() }
+          depth--
+          if (depth < 0) broken = 1
+        } else if (depth != 2) continue
+        else if (c == ":") { key = word; word = "" }
+        else if (c == ",") store()
+        else word = word c
+      }
+    }
+    BEGIN { RS = "\""; depth = 0; inside = 0 }
+    !inside { outside($0); inside = 1; string = ""; next }
+    {
+      string = string $0
+      slashes = 0
+      while (slashes < length(string) && substr(string, length(string) - slashes, 1) == "\\") slashes++
+      if (slashes % 2) { string = string "\""; next }
+      if (depth == 2) word = string
+      string = ""
+      inside = 0
+    }
+    END { exit (broken || depth != 0 || first != "[" || !inside || string != "") ? 1 : 0 }
+  '
 }
 
 # ── rclone ────────────────────────────────────────────────────────────
@@ -424,6 +600,110 @@ clean_remote() {
   done < "$STATE_DIR/cleanup"
 }
 
+# ── Seedbox qBittorrent ───────────────────────────────────────────────
+
+# Percent-encode text for a form.
+url_encode() {
+  FORM_TEXT="$1" LC_ALL=C awk 'BEGIN {
+    for (i = 1; i < 256; i++) code[sprintf("%c", i)] = i
+    text = ENVIRON["FORM_TEXT"]
+    size = length(text)
+    for (i = 1; i <= size; i++) {
+      c = substr(text, i, 1)
+      if (c ~ /[A-Za-z0-9._~-]/) out = out c
+      else out = out sprintf("%%%02X", code[c])
+    }
+    printf "%s", out
+  }'
+}
+
+# Sign in and keep the session cookie. The reply holds the cookie, so it is
+# never logged or written to disk.
+qbt_login() {
+  qbt_cookie=""
+  reply="$(wget -S -O - -T 30 --header "Referer: $qbt_base" \
+    --post-data "username=$(url_encode "$SEEDBOX_QBT_USERNAME")&password=$(url_encode "$SEEDBOX_QBT_PASSWORD")" \
+    "$qbt_base/api/v2/auth/login" 2>&1)" || return 1
+  # A wrong password can still be answered with success and the text "Fails."
+  case "$reply" in *Fails.*) return 1 ;; esac
+  # The cookie is SID, or QBT_SID_ and a port in newer versions. There is none
+  # when qBittorrent lets this address in without a sign-in.
+  qbt_cookie="$(printf '%s\n' "$reply" | LC_ALL=C awk '
+    tolower($1) == "set-cookie:" && $2 ~ /SID[^=]*=/ { cookie = $2; sub(/[;\r].*/, "", cookie) }
+    END { print cookie }
+  ')"
+}
+
+# qbt_request OUTPUT PATH [FORM]: GET, or POST when a form is given. Runs in the
+# background and waits, so that a stop signal is acted on at once.
+qbt_request() {
+  if [ $# -gt 2 ]; then
+    wget -q -O "$1" -T 30 --header "Referer: $qbt_base" ${qbt_cookie:+--header "Cookie: $qbt_cookie"} \
+      --post-data "$3" "$qbt_base$2" 2>/dev/null &
+  else
+    wget -q -O "$1" -T 30 --header "Referer: $qbt_base" ${qbt_cookie:+--header "Cookie: $qbt_cookie"} \
+      "$qbt_base$2" 2>/dev/null &
+  fi
+  child=$!
+  wait "$child"
+  request_result=$?
+  child=""
+  return "$request_result"
+}
+
+# Remove torrents that have seeded enough and are completely copied home. When
+# anything is unclear, the torrent stays.
+clean_torrents() {
+  if [ -z "${SEEDBOX_QBT_URL:-}" ] || [ -z "${SEEDBOX_QBT_USERNAME:-}" ] || [ -z "${SEEDBOX_QBT_PASSWORD:-}" ]; then
+    log "Torrent cleanup is off: it needs the seedbox qBittorrent sign-in. Tick remember in Connect my apps, or set SEEDBOX_QBT_URL, SEEDBOX_QBT_USERNAME and SEEDBOX_QBT_PASSWORD, then run: docker compose up -d"
+    return 0
+  fi
+  qbt_base="$SEEDBOX_QBT_URL"
+  while [ "${qbt_base%/}" != "$qbt_base" ]; do qbt_base="${qbt_base%/}"; done
+  ratio_limit="$(cleanup_limit "${SEEDBOX_CLEANUP_RATIO:-}" 1.5)"
+  days_limit="$(cleanup_limit "${SEEDBOX_CLEANUP_SEED_DAYS:-}" 3.5)"
+
+  if ! new_files "$LEDGER" "$STATE_DIR/listing" > "$STATE_DIR/pending"; then
+    problem "Torrent cleanup was skipped: the list of files could not be written. Check free disk space."
+    return 1
+  fi
+  if ! qbt_login; then
+    problem "Torrent cleanup was skipped: the seedbox qBittorrent could not be reached or did not accept the sign-in."
+    return 1
+  fi
+  if ! qbt_request "$STATE_DIR/torrents.json" /api/v2/torrents/info ||
+    ! json_rows torrents < "$STATE_DIR/torrents.json" > "$STATE_DIR/torrents"; then
+    problem "Torrent cleanup was skipped: the seedbox qBittorrent did not give a readable list of torrents."
+    return 1
+  fi
+
+  while IFS="$TAB" read -r hash state progress ratio seconds save_path name; do
+    reason="$(cleanup_reason "$state" "$progress" "$ratio" "$seconds" "$ratio_limit" "$days_limit")"
+    [ -n "$reason" ] || continue
+    if ! prefix="$(ledger_prefix "$save_path")"; then
+      log "Kept on the seedbox: $name. It is not saved inside SEEDBOX_REMOTE_DIR."
+      continue
+    fi
+    if ! qbt_request "$STATE_DIR/files.json" "/api/v2/torrents/files?hash=$hash"; then
+      problem "Kept on the seedbox: $name. Its list of files could not be read."
+      continue
+    fi
+    if ! json_rows files < "$STATE_DIR/files.json" > "$STATE_DIR/files"; then
+      log "Kept on the seedbox: $name. Its list of files is incomplete or has unsafe names."
+      continue
+    fi
+    if ! all_copied "$prefix" "$STATE_DIR/files" "$LEDGER" "$STATE_DIR/pending"; then
+      log "Kept on the seedbox: $name. Not every file has been copied home."
+      continue
+    fi
+    if qbt_request /dev/null /api/v2/torrents/delete "hashes=$hash&deleteFiles=true"; then
+      log "Deleted torrent and files from the seedbox: $name ($reason)"
+    else
+      problem "Could not delete the torrent from the seedbox: $name"
+    fi
+  done < "$STATE_DIR/torrents"
+}
+
 pull_all() {
   check_settings || return 1
   if ! touch "$LEDGER"; then
@@ -446,7 +726,10 @@ pull_all() {
   fi
   pull_queue
 
-  if [ "$listed" = yes ]; then clean_remote; fi
+  if [ "$listed" = yes ]; then
+    clean_remote
+    clean_torrents
+  fi
 }
 
 # Simple key=value lines, replaced in one step so a reader never sees half.
@@ -470,7 +753,8 @@ run_cycle() {
   files_pulled=0
   http_disabled=""
   pull_all
-  rm -f "$STATE_DIR/listing.raw" "$STATE_DIR/listing" "$STATE_DIR/new" "$STATE_DIR/queue" "$STATE_DIR/cleanup"
+  rm -f "$STATE_DIR/listing.raw" "$STATE_DIR/listing" "$STATE_DIR/new" "$STATE_DIR/queue" "$STATE_DIR/cleanup" \
+    "$STATE_DIR/pending" "$STATE_DIR/torrents.json" "$STATE_DIR/torrents" "$STATE_DIR/files.json" "$STATE_DIR/files"
   write_status || log "ERROR: The status file could not be written. Check who owns the seedbox-pull config folder."
   log "Cycle finished. Files pulled: $files_pulled"
 }

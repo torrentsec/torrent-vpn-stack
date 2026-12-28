@@ -162,6 +162,9 @@ test('wiring connects everything once, then reports already set', async (t) => {
   assert.equal(state.hostConfig['8989'].authenticationRequired, 'disabledForLocalAddresses');
   assert.equal(state.hostConfig['9696'].allowedHosts, '127.0.0.1,localhost');
 
+  // Seeding limits are for a seedbox, never for the local qBittorrent.
+  assert.deepEqual(Object.keys(state.qbtPrefs).filter((k) => k.startsWith('max_')), []);
+
   const requestsBefore = state.requests.filter((r) => r.method === 'POST').length;
   const second = await wireApps(options);
   assert.ok(second.every((r) => r.status !== 'failed'), JSON.stringify(second, null, 1));
@@ -221,6 +224,42 @@ test('seedbox wiring maps remote paths and needs the password for categories', a
   assert.deepEqual(state.mappings, [{
     host: 'seedbox.example.com', remotePath: '/downloads/completed/', localPath: '/data/torrents/',
   }]);
+});
+
+test('seedbox wiring makes torrents stop at the cleanup limits, once', async (t) => {
+  const { state, fetchImpl } = fakeApps();
+  // The fake serves qBittorrent at the root of its address.
+  const options = {
+    mode: 'seedbox',
+    services: ['seedbox-pull'],
+    configDir: tempConfig(t),
+    env: {
+      SEEDBOX_QBT_URL: 'https://seedbox.example.com/',
+      SEEDBOX_QBT_USERNAME: 'me',
+      SEEDBOX_QBT_PASSWORD: 'secret-pw',
+      SEEDBOX_REMOTE_DIR: '/downloads/completed',
+    },
+    fetchImpl,
+  };
+  const saves = () => state.requests.filter((r) => r.url.endsWith('/setPreferences')).length;
+  const run = async (more = {}) => (await wireApps({ ...options, env: { ...options.env, ...more } })).find((r) => r.app === 'qbittorrent');
+
+  const first = await run();
+  assert.equal(first.status, 'done', first.detail);
+  assert.match(first.detail, /stop seeding at ratio 1\.5 or after 3\.5 days/);
+  assert.deepEqual(state.qbtPrefs, {
+    // Folders and sign-in on the seedbox are not ours to change.
+    save_path: '/downloads', temp_path_enabled: false, temp_path: '', bypass_local_auth: false,
+    max_ratio_enabled: true, max_ratio: 1.5, max_seeding_time_enabled: true, max_seeding_time: 5040, max_ratio_act: 0,
+  });
+  assert.equal(state.qbtCategories.tv.savePath, '/downloads/completed/tv');
+
+  assert.equal((await run()).status, 'already');
+  assert.equal(saves(), 1);
+
+  state.qbtPrefs.max_ratio_act = 3; // remove with files: must be put back to stop
+  assert.equal((await run({ SEEDBOX_CLEANUP_RATIO: '2', SEEDBOX_CLEANUP_SEED_DAYS: '7' })).status, 'done');
+  assert.deepEqual([state.qbtPrefs.max_ratio, state.qbtPrefs.max_seeding_time, state.qbtPrefs.max_ratio_act], [2, 10080, 0]);
 });
 
 test('bazarr and recyclarr config edits are careful', () => {

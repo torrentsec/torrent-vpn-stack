@@ -8,7 +8,7 @@ const path = require('node:path');
 const env = require('../src/core/env');
 const install = require('../src/core/install');
 const {
-  SEEDBOX_PROVIDERS, deriveHttpBase, generateSeedboxKey, parsePullStatus, parseQbtUrl, validateSeedbox,
+  SEEDBOX_PROVIDERS, cleanupLimits, deriveHttpBase, generateSeedboxKey, parsePullStatus, parseQbtUrl, validateSeedbox,
 } = require('../src/core/seedbox');
 const { assessProtection } = require('../src/main/protection');
 const { REPO_ROOT, tempDir } = require('./helpers');
@@ -50,6 +50,45 @@ test('seedbox details and qBittorrent addresses are checked', () => {
     protocol: 'https:', host: 'seedbox.example.com', port: 8443, urlBase: '', ssl: true,
   });
   assert.equal(parseQbtUrl('seedbox.example.com'), null);
+});
+
+test('seedbox cleanup limits are optional, positive and bounded', () => {
+  const fields = (more) => validateSeedbox(details(more)).map((e) => e.field);
+  for (const value of [undefined, null, '', 1.5, '1.5', 100]) assert.deepEqual(fields({ cleanupRatio: value }), [], String(value));
+  for (const value of [0, -1, 100.1, 'abc', '1,5', NaN]) assert.deepEqual(fields({ cleanupRatio: value }), ['cleanupRatio'], String(value));
+  for (const value of [undefined, 0.5, '3.5', 3650]) assert.deepEqual(fields({ cleanupSeedDays: value }), [], String(value));
+  for (const value of [0, -2, 3651, 'soon', Infinity]) assert.deepEqual(fields({ cleanupSeedDays: value }), ['cleanupSeedDays'], String(value));
+});
+
+test('cleanupLimits reads .env values and falls back to the defaults', () => {
+  const limits = (ratio, days) => cleanupLimits({ SEEDBOX_CLEANUP_RATIO: ratio, SEEDBOX_CLEANUP_SEED_DAYS: days });
+  const defaults = { ratio: 1.5, seedDays: 3.5, seedingMinutes: 5040 };
+  assert.deepEqual(cleanupLimits(), defaults);
+  for (const bad of ['', '0', '0.0', '-1', 'abc', '1.2.3', '.', '1e3']) assert.deepEqual(limits(bad, bad), defaults, bad);
+  assert.deepEqual(limits('2', '10'), { ratio: 2, seedDays: 10, seedingMinutes: 14400 });
+  assert.equal(limits('2', '0.0001').seedingMinutes, 1, 'never zero minutes');
+  assert.equal(limits('2', '3.3').seedingMinutes, 4752, 'no floating-point noise');
+});
+
+test('seedbox cleanup limits are saved and read back', async (t) => {
+  const installDir = path.join(tempDir(t), 'stack');
+  const write = (more) => install.writeInstall({
+    installDir, templateDir: REPO_ROOT, choices: { mode: 'seedbox', seedbox: details(more), seedboxKeyPrivate: 'key' },
+  });
+  const read = async () => {
+    const { cleanupRatio, cleanupSeedDays } = (await install.readInstall(installDir)).settings.seedbox;
+    return [cleanupRatio, cleanupSeedDays];
+  };
+  await write();
+  assert.deepEqual(await read(), [1.5, 3.5]);
+  await write({ cleanupRatio: 2, cleanupSeedDays: 7 });
+  assert.deepEqual(await read(), [2, 7]);
+  await write();
+  assert.deepEqual(await read(), [2, 7], 'other changes keep the limits');
+  const envFile = path.join(installDir, '.env');
+  fs.writeFileSync(envFile, fs.readFileSync(envFile, 'utf8')
+    .replace(/^SEEDBOX_CLEANUP_RATIO=.*/m, 'SEEDBOX_CLEANUP_RATIO=lots').replace(/^SEEDBOX_CLEANUP_SEED_DAYS=.*\n/m, ''));
+  assert.deepEqual(await read(), [1.5, 3.5]);
 });
 
 test('generated seedbox keys are a matching ed25519 pair', () => {

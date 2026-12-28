@@ -27,7 +27,7 @@ case "$command" in
       seedboxhttp:*)
         if [ -n "\${FAKE_HTTP_EXIT:-}" ]; then printf x > "$last"; exit 1; fi
         from="$FAKE/remote/\${before#seedboxhttp:}" ;;
-      *) from="$FAKE/remote/\${before#seedbox:done/}" ;;
+      *) from="\${before#seedbox:}"; from="$FAKE/remote/\${from#*done/}" ;;
     esac
     case "$from" in *broken*) printf x > "$last"; exit 1 ;; esac
     if [ -n "\${FAKE_SLEEP:-}" ]; then
@@ -40,11 +40,41 @@ case "$command" in
 esac
 `;
 
+// Stands in for the seedbox's qBittorrent: answers from files and notes calls.
+const FAKE_WGET = `#!/bin/sh
+output=""; form=""; cookie=""
+while [ $# -gt 1 ]; do
+  case "$1" in
+    -O) output="$2"; shift ;;
+    -T) shift ;;
+    --header) case "$2" in Cookie:*) cookie="$2" ;; esac; shift ;;
+    --post-data) form="$2"; shift ;;
+  esac
+  shift
+done
+printf '%s %s\\n' "\${1#https://seedbox.example.com/qbt}" "$form" >> "$FAKE/api"
+[ "$output" = - ] || exec > "$output"
+case "$1" in
+  */auth/login)
+    [ -z "\${FAKE_LOGIN_FAILS:-}" ] || { printf 'Fails.'; exit 0; }
+    printf '  HTTP/1.1 200 OK\\r\\n  Set-Cookie: SID=session-cookie; HttpOnly; path=/\\r\\n' >&2
+    printf 'Ok.'; exit 0 ;;
+esac
+[ "$cookie" = 'Cookie: SID=session-cookie' ] || exit 1
+case "$1" in
+  */torrents/info) cat "$FAKE/torrents.json" ;;
+  */torrents/files*) cat "$FAKE/files-\${1#*hash=}.json" ;;
+  */torrents/delete) exit "\${FAKE_DELETE_EXIT:-0}" ;;
+  *) exit 1 ;;
+esac
+`;
+
 function setUp(t) {
   const root = tempDir(t);
   const at = (...parts) => path.join(root, ...parts);
   for (const dir of ['bin', 'state', 'data', 'remote']) fs.mkdirSync(at(dir));
   fs.writeFileSync(at('bin/rclone'), FAKE_RCLONE, { mode: 0o755 });
+  fs.writeFileSync(at('bin/wget'), FAKE_WGET, { mode: 0o755 });
   fs.writeFileSync(at('key'), 'PRIVATE-KEY-TEXT');
   fs.writeFileSync(at('state/known_hosts'), 'seedbox.example.com ssh-ed25519 dummy\n');
 
@@ -87,6 +117,21 @@ function setUp(t) {
     })),
     ledger: () => fs.readFileSync(at('state/ledger.tsv'), 'utf8'),
     calls: () => (fs.existsSync(at('calls')) ? fs.readFileSync(at('calls'), 'utf8') : ''),
+    /** Put torrents in the pretend qBittorrent, as {hash, files, ...}. */
+    torrents(list) {
+      fs.writeFileSync(at('torrents.json'), JSON.stringify(list.map(({ files: names, ...torrent }) => {
+        if (names) {
+          fs.writeFileSync(at(`files-${torrent.hash}.json`),
+            JSON.stringify(names.map((name, index) => ({ availability: 1, index, is_seed: true, name, piece_range: [0, 9], priority: 1, progress: 1, size: 3 }))));
+        }
+        return torrent;
+      })));
+    },
+    api: () => (fs.existsSync(at('api')) ? fs.readFileSync(at('api'), 'utf8') : ''),
+    /** Hashes qBittorrent was asked to delete, files included. */
+    deleted() {
+      return [...this.api().matchAll(/^\/api\/v2\/torrents\/delete hashes=(\w+)&deleteFiles=true$/gm)].map((m) => m[1]);
+    },
     pulled: (name) => fs.readFileSync(at('data', name), 'utf8'),
     has: (...parts) => fs.existsSync(at(...parts)),
   };
@@ -296,6 +341,156 @@ test('seedbox: parallel copies, ledger integrity, caps and bandwidth split', opt
   assert.equal(s.sh('bw_per_job 4', { SEEDBOX_BW_LIMIT: '512k' }).trim(), String(512 * 1024 / 4));
   assert.equal(s.sh('bw_per_job 2', { SEEDBOX_BW_LIMIT: '08:00,512k 23:00,off' }).trim(), '08:00,512k 23:00,off');
   assert.equal(s.sh('bw_per_job 2').trim(), '');
+});
+
+// ── Torrent cleanup ───────────────────────────────────────────────────
+
+const QBT = {
+  SEEDBOX_REMOTE_DIR: '/home/me/done',
+  SEEDBOX_QBT_URL: 'https://seedbox.example.com/qbt/',
+  SEEDBOX_QBT_USERNAME: 'me',
+  SEEDBOX_QBT_PASSWORD: 'p&ss w=rd%é',
+};
+const hash = (letter) => letter.repeat(40);
+/** A torrent that may be deleted, unless `more` says otherwise. */
+const torrent = (letter, more = {}) => ({
+  amount_left: 0, category: 'tv', hash: hash(letter), name: `Torrent ${letter}`, progress: 1, ratio: 2,
+  save_path: '/home/me/done/tv', seeding_time: 60, state: 'stoppedUP', tags: '', files: [`${letter}.mkv`], ...more,
+});
+
+test('seedbox: which torrents have seeded enough', options, (t) => {
+  const s = setUp(t);
+  const reason = ({ state = 'stoppedUP', progress = 1, ratio = 0, seconds = 0, limits = '1.5 3.5' }) =>
+    s.sh(`cleanup_reason ${state} ${progress} ${ratio} ${seconds} ${limits}`);
+  assert.match(reason({ ratio: 1.5 }), /^ratio 1\.50 reached the limit of 1\.5$/);
+  assert.match(reason({ seconds: 3.5 * DAY }), /^seeding time 3\.5 days reached the limit of 3\.5$/);
+  assert.equal(reason({ ratio: 1.4999, seconds: 3.5 * DAY - 1 }), '', 'below both');
+  assert.equal(reason({ ratio: -1 }), '');
+  for (const state of ['stoppedUP', 'pausedUP', 'stoppedDL', 'pausedDL']) assert.notEqual(reason({ state, ratio: 2 }), '', state);
+  for (const state of ['uploading', 'stalledUP', 'forcedUP', 'queuedUP', 'checkingUP', 'missingFiles', 'error', 'moving', 'downloading', 'xstoppedUP']) {
+    assert.equal(reason({ state, ratio: 9, seconds: 99 * DAY }), '', state);
+  }
+  assert.equal(reason({ progress: 0.9999, ratio: 9, seconds: 99 * DAY }), '', 'incomplete');
+  assert.notEqual(reason({ seconds: 285120, limits: '9 3.3' }), '', 'rounding does not keep a torrent for ever');
+});
+
+test('seedbox: unusable cleanup limits fall back to the defaults', options, (t) => {
+  const s = setUp(t);
+  for (const bad of ['', '0', '0.0', '-1', 'abc', '1.2.3', '.', '1e3', '1 2']) assert.equal(s.sh(`cleanup_limit '${bad}' 1.5`), '1.5', bad);
+  for (const good of ['2', '0.5', '.5', '10.25']) assert.equal(s.sh(`cleanup_limit '${good}' 1.5`), good);
+});
+
+test('seedbox: a torrent folder is matched to the ledger', options, (t) => {
+  const s = setUp(t);
+  const prefix = (dir, save) => s.sh(`if p="$(ledger_prefix '${save}')"; then printf 'in:%s' "$p"; else printf out; fi`, { SEEDBOX_REMOTE_DIR: dir });
+  assert.equal(prefix('/home/me/done/', '/home/me/done'), 'in:');
+  assert.equal(prefix('/home/me/done', '/home/me/done//'), 'in:');
+  assert.equal(prefix('/home/me/done', '/home/me/done/tv/hd/'), 'in:tv/hd/');
+  assert.equal(prefix('/home/me/d*', '/home/me/done/tv'), 'out', 'not a pattern');
+  assert.equal(prefix('/home/me/done', '/home/me/done-too/tv'), 'out');
+  assert.equal(prefix('/home/me/done', '/home/me'), 'out');
+  assert.equal(prefix('~/done', '/home/me/done'), 'out');
+});
+
+test('seedbox: qBittorrent lists are read exactly or not at all', options, (t) => {
+  const s = setUp(t);
+  const rows = (kind, text) => {
+    fs.writeFileSync(s.at('in'), text);
+    return s.sh(`json_rows ${kind} < "$FAKE/in" || printf failed`);
+  };
+  const names = ['Show/a "b" \\ c.mkv', 'x\\', '{"name":"trick"},[', 'Amélie 🎬.mkv', '  spaced  '];
+  const objects = names.map((name) => ({ index: 0, name, piece_range: [1, 2], extra: { name: 'inner' } }));
+  assert.equal(rows('files', JSON.stringify(objects)), `${names.join('\n')}\n`);
+  assert.equal(rows('files', JSON.stringify(objects, null, 2)), `${names.join('\n')}\n`, 'spacing does not matter');
+  assert.equal(rows('files', '[{"name":"\\u0041\\u00e9\\u20AC\\ud83c\\udfac\\/b"}]'), 'Aé€🎬/b\n');
+  assert.equal(rows('files', '[]'), '');
+  for (const bad of ['a\tb', 'a\nb', 'a\u0001b', '']) assert.match(rows('files', JSON.stringify([{ name: bad }])), /failed$/);
+  assert.match(rows('files', '[{"index":1}]'), /failed$/);
+  const whole = JSON.stringify(objects);
+  for (const bad of ['', 'Forbidden', '{}', '<html lang="en"></html>', whole.slice(0, -1), whole.slice(0, 30), '[{"name":"\\ud83c"}]', '[{"name":"\\u00zz"}]']) {
+    assert.match(rows('files', bad), /failed$/, bad);
+  }
+
+  const info = [torrent('a'), torrent('b', { name: 'tab\there' }), torrent('c', { save_path: '' }), { ...torrent('d'), hash: 'all' }, torrent('e', { ratio: 1e-7 })];
+  assert.equal(rows('torrents', JSON.stringify(info)), [
+    `${hash('a')}\tstoppedUP\t1\t2\t60\t/home/me/done/tv\tTorrent a\n`,
+    `${hash('e')}\tstoppedUP\t1\t1e-7\t60\t/home/me/done/tv\tTorrent e\n`,
+  ].join(''));
+});
+
+test('seedbox: a torrent is deleted only when it has seeded enough and is completely home', options, (t) => {
+  const s = setUp(t);
+  const odd = 'Show "S01"/ep \\1 é.mkv';
+  for (const name of ['tv/a.mkv', `tv/${odd}`, 'top.mkv', 'tv/c.mkv', 'tv/d.mkv', 'tv/f.mkv', 'tv/9.mkv']) s.remote(name, 'abc');
+  s.torrents([
+    torrent('a', { files: ['a.mkv', odd] }),
+    torrent('b', { save_path: '/home/me/done/', files: ['top.mkv'], ratio: 0.1, seeding_time: 3.5 * DAY, state: 'pausedUP' }),
+    torrent('c', { files: ['c.mkv', 'not-home.nfo'] }),
+    torrent('d', { state: 'uploading' }),
+    torrent('e', { save_path: '/home/me/elsewhere', files: ['a.mkv'] }),
+    torrent('f', { ratio: 1.49 }),
+    torrent('0', { files: [] }),
+    torrent('1', { files: undefined }), // its list of files cannot be read
+    torrent('2', { files: ['a.mk'] }), // part of a name is not a match
+  ]);
+  const out = s.sh('run_cycle', QBT);
+  assert.deepEqual(s.deleted(), [hash('a'), hash('b')], out);
+  assert.match(out, /Deleted torrent and files from the seedbox: Torrent a \(ratio 2\.00/);
+  assert.match(out, /Deleted torrent and files from the seedbox: Torrent b \(seeding time 3\.5 days/);
+  assert.match(out, /Kept on the seedbox: Torrent c\. Not every file/);
+  assert.match(out, /Kept on the seedbox: Torrent e\. It is not saved inside/);
+  assert.match(s.status().last_error, /Torrent 1/);
+  assert.doesNotMatch(s.api(), new RegExp(`files\\?hash=(${hash('d')}|${hash('f')})`), 'torrents still seeding are not looked into');
+  assert.match(s.api(), /^\/api\/v2\/auth\/login username=me&password=p%26ss%20w%3Drd%25%C3%A9$/m);
+  assert.doesNotMatch(out + fs.readFileSync(s.at('state/status'), 'utf8'), /session-cookie|p&ss|p%26ss/);
+  assert.deepEqual(fs.readdirSync(s.at('state')).sort(), ['known_hosts', 'ledger.tsv', 'status'], 'nothing is left behind');
+});
+
+test('seedbox: cleanup limits can be changed', options, (t) => {
+  const s = setUp(t);
+  s.remote('tv/a.mkv', 'abc');
+  s.torrents([torrent('a', { ratio: 2, seeding_time: 4 * DAY })]);
+  s.sh('run_cycle', { ...QBT, SEEDBOX_CLEANUP_RATIO: '3', SEEDBOX_CLEANUP_SEED_DAYS: '5' });
+  assert.deepEqual(s.deleted(), []);
+  s.sh('run_cycle', { ...QBT, SEEDBOX_CLEANUP_RATIO: '3', SEEDBOX_CLEANUP_SEED_DAYS: '4' });
+  assert.deepEqual(s.deleted(), [hash('a')]);
+});
+
+test('seedbox: a file that changed after it was copied keeps its torrent', options, (t) => {
+  const s = setUp(t);
+  s.remote('tv/a.mkv', 'abc');
+  s.torrents([torrent('a', { ratio: 0 })]);
+  s.sh('run_cycle', QBT);
+  s.torrents([torrent('a')]);
+  s.remote('tv/a.mkv', 'changed again', { size: 5 }); // still growing, so the new copy fails
+  s.sh('run_cycle', QBT);
+  assert.deepEqual(s.deleted(), []);
+});
+
+test('seedbox: no torrent cleanup without a sign-in or a complete listing', options, (t) => {
+  const s = setUp(t);
+  s.remote('tv/a.mkv', 'abc');
+  s.torrents([torrent('a')]);
+  for (const key of ['SEEDBOX_QBT_URL', 'SEEDBOX_QBT_USERNAME', 'SEEDBOX_QBT_PASSWORD']) {
+    assert.match(s.sh('run_cycle', { ...QBT, [key]: '' }), /Torrent cleanup is off: it needs the seedbox qBittorrent sign-in/);
+    assert.equal(s.status().result, 'ok');
+  }
+  s.sh('run_cycle', { ...QBT, FAKE_LSF_EXIT: '1' });
+  assert.equal(s.api(), '', 'qBittorrent is not contacted');
+
+  s.sh('run_cycle', { ...QBT, FAKE_LOGIN_FAILS: '1' });
+  assert.match(s.status().last_error, /did not accept the sign-in/);
+  assert.doesNotMatch(s.api(), /torrents/);
+
+  fs.writeFileSync(s.at('torrents.json'), fs.readFileSync(s.at('torrents.json'), 'utf8').slice(0, -1));
+  s.sh('run_cycle', QBT);
+  assert.match(s.status().last_error, /readable list of torrents/);
+  assert.deepEqual(s.deleted(), []);
+
+  s.torrents([torrent('a')]);
+  const out = s.sh('run_cycle', { ...QBT, FAKE_DELETE_EXIT: '1' });
+  assert.match(s.status().last_error, /Could not delete the torrent from the seedbox: Torrent a/);
+  assert.doesNotMatch(out, /Deleted torrent/);
 });
 
 test('seedbox: queue order is small first, then largest first', options, (t) => {
