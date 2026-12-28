@@ -17,9 +17,9 @@ const path = require('node:path');
 
 const CATEGORIES = Object.freeze(['tv', 'movies', 'music']);
 const ARR = Object.freeze({
-  sonarr: { port: 8989, api: 'v3', root: '/data/media/tv', category: 'tv' },
-  radarr: { port: 7878, api: 'v3', root: '/data/media/movies', category: 'movies' },
-  lidarr: { port: 8686, api: 'v1', root: '/data/media/music', category: 'music' },
+  sonarr: { port: 8989, api: 'v3', root: '/data/media/tv', category: 'tv', categoryField: 'tvCategory' },
+  radarr: { port: 7878, api: 'v3', root: '/data/media/movies', category: 'movies', categoryField: 'movieCategory' },
+  lidarr: { port: 8686, api: 'v1', root: '/data/media/music', category: 'music', categoryField: 'musicCategory' },
 });
 
 const fsp = fs.promises;
@@ -376,7 +376,7 @@ async function wireApps({
           urlBase: qbtUrlBase,
           username: seedbox ? (env.SEEDBOX_QBT_USERNAME || '') : (env.QBT_USERNAME || ''),
           password: seedbox ? (env.SEEDBOX_QBT_PASSWORD || '') : (env.QBT_PASSWORD || ''),
-          category: spec.category,
+          [spec.categoryField]: spec.category,
         },
       }), 'Connected to qBittorrent for downloads.', 'Already connected to qBittorrent.');
     }

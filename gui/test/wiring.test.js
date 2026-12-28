@@ -77,7 +77,7 @@ function fakeApps() {
     if (u.pathname.endsWith('/downloadclient/schema')) {
       return json(['QBittorrent', 'Sabnzbd'].map((implementation) => ({
         implementation,
-        fields: ['host', 'port', 'useSsl', 'urlBase', 'username', 'password', 'apiKey', 'category']
+        fields: ['host', 'port', 'useSsl', 'urlBase', 'username', 'password', 'apiKey', 'tvCategory', 'movieCategory', 'musicCategory']
           .map((name) => ({ name })),
       })));
     }
@@ -133,7 +133,7 @@ test('wiring connects everything once, then reports already set', async (t) => {
   assert.deepEqual(Object.keys(state.qbtCategories).sort(), ['movies', 'music', 'tv']);
   assert.equal(state.clients['8989'].length, 2); // qBittorrent + SABnzbd
   assert.equal(state.clients['8989'][0].fields.find((f) => f.name === 'host').value, 'gluetun');
-  assert.equal(state.clients['8989'][0].fields.find((f) => f.name === 'category').value, 'tv');
+  assert.equal(state.clients['8989'][0].fields.find((f) => f.name === 'tvCategory').value, 'tv');
   assert.equal(state.roots['7878'][0].path, '/data/media/movies');
   assert.equal(state.prowlarrApps.length, 2);
   assert.equal(state.sabConfig.misc.complete_dir, '/data/torrents');
