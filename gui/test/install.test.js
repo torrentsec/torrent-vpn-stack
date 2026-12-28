@@ -41,7 +41,7 @@ test('writeInstall creates the marker, templates, .env and folders', async (t) =
   const { installDir, key } = await setUp(t);
   const marker = JSON.parse(read(installDir, '.stack-setup.json'));
   assert.equal(marker.app, 'Stack Setup');
-  assert.equal(marker.version, '0.2.0');
+  assert.equal(marker.version, require('../package.json').version);
   assert.ok(Date.parse(marker.createdAt));
   assert.deepEqual(marker.services, ['qbittorrent', 'gluetun', 'sonarr']);
   assert.ok(!read(installDir, '.stack-setup.json').includes(key));
