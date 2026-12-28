@@ -1,8 +1,9 @@
 name: Release
 
 # Builds the desktop app installers on Windows, Linux and macOS.
-# Windows/Linux gate the release; macOS attaches afterwards if its
-# runner ever starts, so a queued/cancelled macOS job cannot block it.
+# No platform gates any other: the release is created first, then each
+# platform build attaches its own installer when it finishes. A queued,
+# cancelled or failed runner on one platform cannot block the others.
 # Pushing a version tag (for example v0.1.0) also publishes a GitHub Release
 # with the installers attached. Running it by hand only builds them, which is
 # a safe way to check the packaging still works.
@@ -18,7 +19,26 @@ permissions:
   contents: write
 
 jobs:
+  create-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the release (installers attach as each platform finishes)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp .github/release-notes.md /tmp/notes.md
+          echo '' >> /tmp/notes.md
+          echo 'Installers attach independently as each platform build finishes. If your platform is not listed yet, its build is still pending.' >> /tmp/notes.md
+          gh release create "$GITHUB_REF_NAME" \
+            --title "Stack Setup $GITHUB_REF_NAME" \
+            --notes-file /tmp/notes.md || \
+          gh release view "$GITHUB_REF_NAME" --json tagName -q .tagName
+
   build-windows:
+    needs: create-release
+    if: always() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -85,8 +105,16 @@ jobs:
           name: installer-windows
           path: gui/dist/*.exe
           if-no-files-found: error
+      - name: Attach installer to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: gh release upload "$GITHUB_REF_NAME" gui/dist/*.exe --clobber --repo "$GITHUB_REPOSITORY"
 
   build-linux:
+    needs: create-release
+    if: always() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -111,12 +139,19 @@ jobs:
           name: installer-linux
           path: gui/dist/*.AppImage
           if-no-files-found: error
+      - name: Attach installer to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: gh release upload "$GITHUB_REF_NAME" gui/dist/*.AppImage --clobber --repo "$GITHUB_REPOSITORY"
 
   build-macos:
+    needs: create-release
+    if: always() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
     runs-on: macos-latest
     # macOS runners queue for a long time and get cancelled; that must
     # never block the Windows/Linux release (v0.2.5, v0.3.0).
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -140,42 +175,10 @@ jobs:
           name: installer-macos
           path: gui/dist/*.dmg
           if-no-files-found: error
-
-  release:
-    # Only Windows and Linux gate the release.
-    needs: [build-windows, build-linux]
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: installer-{windows,linux}
-          path: installers
-          merge-multiple: true
-      - name: Publish the release
+      - name: Attach installer to the release
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          ls -la installers
-          cp .github/release-notes.md /tmp/notes.md
-          echo '' >> /tmp/notes.md
-          echo 'macOS: the .dmg build runs separately and is attached to this release when it finishes; if it is not listed yet, it is still pending.' >> /tmp/notes.md
-          gh release create "$GITHUB_REF_NAME" installers/* \
-            --title "Stack Setup $GITHUB_REF_NAME" \
-            --notes-file /tmp/notes.md
+        shell: bash
+        run: gh release upload "$GITHUB_REF_NAME" gui/dist/*.dmg --clobber --repo "$GITHUB_REPOSITORY"
 
-  attach-macos:
-    needs: [build-macos, release]
-    if: startsWith(github.ref, 'refs/tags/v') && needs.build-macos.result == 'success'
-    continue-on-error: true
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: installer-macos
-          path: installers
-      - name: Attach the macOS installer
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" installers/*.dmg --clobber --repo "$GITHUB_REPOSITORY"
