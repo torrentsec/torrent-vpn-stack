@@ -43,7 +43,7 @@ turned on there too (Linux only).
   qBittorrent. No free privacy-first VPN offers the incoming connections that
   seeding needs, and a seedbox provider can see your torrent traffic and files.
 - **The Windows installer is tested** — install, launch and uninstall run
-  in CI on every release, and 0.2.1 was verified end to end on a real
+  in CI on every release, and 0.2.2 was verified end to end on a real
   Windows machine — **but the app has not been tested against a live
   stack.** Its tests use a
   simulated Docker, a simulated `ssh` and simulated app APIs; no real VPN

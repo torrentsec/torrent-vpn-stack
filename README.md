@@ -99,7 +99,7 @@ limits:
   They are not signed or notarised, so your system may warn you before opening
   one; the [app README](gui/README.md#get-the-app) explains each warning.
 - **The Windows installer is tested** — install, launch and uninstall run
-  in CI on every release, and 0.2.1 was verified end to end on a real
+  in CI on every release, and 0.2.2 was verified end to end on a real
   Windows machine — **but the app has not been tested against a live
   stack.** Its tests use a
   simulated Docker and simulated app APIs; no real VPN account, seedbox or
