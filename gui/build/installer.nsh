@@ -6,6 +6,8 @@
 ;   - refuses to continue if the app folder holds someone's setup or media
 ;   - removes entries left by other copies, and entries whose files are gone
 ;   - moves older Stack-Setup-*.exe files into a dated folder (never deletes)
+; An in-place update (/STACKSETUPUPDATE, started by the app) does none of
+; that: it replaces the app where it is and leaves everything else alone.
 ;
 ; Rules: no folder is ever deleted recursively here, and only exact, known names
 ; are acted on. src/core/cleaninstall.js follows the same rules and shows the
@@ -52,6 +54,7 @@ Var csFile
 Var csRest
 Var csOld
 Var csMove       ; "1" to move old installers, "0" only to list them
+Var csUpdate     ; "1" for an in-place update started by the app itself
 Var csStamp      ; date folder, for example 2026-12-28
 Var csTarget
 Var csDay
@@ -399,6 +402,12 @@ FunctionEnd
   StrCpy $csLeft ""
   StrCpy $csBlocked ""
   StrCpy $csMove "0"
+  StrCpy $csUpdate "0"
+  ${GetOptions} $CMDLINE "/STACKSETUPUPDATE" $csText
+  ${IfNot} ${Errors}
+    StrCpy $csUpdate "1"
+  ${EndIf}
+  ClearErrors
 
   ; First only look. Replacing the app empties its folder, so a setup kept in
   ; there would be lost: stop instead.
@@ -412,18 +421,26 @@ FunctionEnd
     SetErrorLevel 2
     Quit
   ${EndIf}
-  Call csSearchFolders
+  ${If} $csUpdate != "1"
+    Call csSearchFolders
+  ${EndIf}
 
   ${If} $csList != ""
+  ${AndIf} $csUpdate != "1"
     MessageBox MB_OKCANCEL|MB_ICONINFORMATION "Stack Setup ${VERSION} will replace earlier copies:$\r$\n$\r$\n$csList$\r$\nOld installers go to a folder named $\"${CS_QUARANTINE}$\" beside where they are now.$\r$\n$\r$\n${CS_KEPT}$\r$\n$\r$\nChoose OK to continue, or Cancel to change nothing." /SD IDOK IDOK csContinue
     SetErrorLevel 1
     Quit
     csContinue:
   ${EndIf}
 
-  !insertmacro csScan csActUser HKCU "${CS_KEY}"
-  !insertmacro csScan csActMachine HKLM "${CS_KEY}"
-  !insertmacro csScan csActMachine HKLM "${CS_KEY_32}"
+  ; An in-place update replaces only this app, in its own folder, through
+  ; electron-builder's own upgrade path. Other copies and old installer
+  ; files are left exactly where they are: no archive, no quarantine.
+  ${If} $csUpdate != "1"
+    !insertmacro csScan csActUser HKCU "${CS_KEY}"
+    !insertmacro csScan csActMachine HKLM "${CS_KEY}"
+    !insertmacro csScan csActMachine HKLM "${CS_KEY_32}"
+  ${EndIf}
   ${If} $csLeft != ""
     MessageBox MB_OK|MB_ICONINFORMATION "$csLeft is still installed for everyone on this PC. You can remove it later in Windows Settings, under Apps.$\r$\n$\r$\n${CS_KEPT}" /SD IDOK
   ${EndIf}
@@ -431,8 +448,10 @@ FunctionEnd
 
 ; Runs once the new version is in place, so a failed install moves nothing.
 !macro customInstall
-  StrCpy $csMove "1"
-  Call csSearchFolders
+  ${If} $csUpdate != "1"
+    StrCpy $csMove "1"
+    Call csSearchFolders
+  ${EndIf}
 !macroend
 
 !endif

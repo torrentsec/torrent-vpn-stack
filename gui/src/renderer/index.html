@@ -28,7 +28,7 @@
     <nav class="app-nav" id="app-nav" aria-label="Pages" hidden>
       <ul>
         <li><button type="button" data-go="dashboard">Home</button></li>
-        <li><button type="button" data-go="downloads">Downloads</button></li>
+        <li><button type="button" data-go="downloads">Downloads <span class="nav-badge" id="downloads-badge" hidden></span></button></li>
         <li><button type="button" data-go="apps">Apps</button></li>
         <li><button type="button" data-go="connection">Connection</button></li>
         <li><button type="button" data-go="settings">Settings</button></li>
@@ -553,7 +553,7 @@
         <h1 tabindex="-1">Downloads</h1>
         <p class="lead">What is downloading now, and what reached your library recently.</p>
         <div id="downloads-section" data-live>
-          <h2>In progress and recent</h2>
+          <h2 class="visually-hidden">In progress and recent</h2>
           <div id="download-rows" aria-live="off"><p class="hint">Checking your downloads…</p></div>
         </div>
       </section>

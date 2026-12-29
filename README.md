@@ -120,10 +120,13 @@ Afterwards the app is a multi-page home for the stack (Calm Harbour theme):
 - **Home** — one plain-words status (“Not turned on yet”, “On and
   protected”, “On — downloads on your seedbox”), start/stop everything, and
   summary cards for Downloads, Media library and your connection.
-- **Downloads** — live list with progress bars, per-download and total speed
-  (the list is stabilised between checks, so a briefly unreachable app or
-  empty queue does not make downloads come and go)
-  (MB/s) and time left, including copies staging on a separate drive mounted
+- **Downloads** — live cards with a large percentage, stage, speed (MB/s),
+  time left and copied size for each download, a summary strip with total
+  speed, and a count badge in the navigation. Bars move every second at
+  their measured speed between checks (never past complete on an estimate),
+  and the list is stabilised between checks, so a briefly unreachable app
+  or empty queue does not make downloads come and go. Includes copies
+  staging on a separate drive mounted
   in `compose.override.yaml`; expandable
   details show connection, protocol, host, transport (HTTPS streams or SFTP),
   sizes, category, quality, indexer, paths and hash. Unknown values say
@@ -137,9 +140,10 @@ Afterwards the app is a multi-page home for the stack (Calm Harbour theme):
   different sign-in for downloads, enter that too.
 - **Connection** — VPN or seedbox status, provider details, forwarded-port
   expiry warnings.
-- **Settings** — app version with **Check for updates** (downloads and
-  installs a newer Stack Setup from GitHub Releases, so you don't fetch
-  installers by hand), back up, restore, hardware transcoding, uninstall
+- **Settings** — app version with **Check for updates** (installs a newer
+  Stack Setup from GitHub Releases in place, keeping your settings, setup,
+  downloads and media, with rollback if the update does not finish), back
+  up, restore, hardware transcoding, uninstall
   (kept apart at the bottom).
 - **Activity** — plain problems first, technical log collapsed, secrets hidden.
 - **Help** — checks, guidance links, and a rubbish-collection view listing
@@ -842,8 +846,10 @@ about what is untested. Never commit `.env`, keys or passwords.
 
 ## Upgrading from older versions
 
-**Desktop app:** Settings → **Check for updates** downloads and installs a
-newer Stack Setup for you; the Windows installer also leaves a desktop
+**Desktop app:** Settings → **Check for updates** installs a newer Stack
+Setup in place for you — no archived copies, no quarantine folder, settings
+kept, and the old version's settings restored if the update does not
+finish. The Windows installer also leaves a desktop
 shortcut (untick to opt out). Updating the app refreshes the supplied stack
 files (Compose files, `services/`, `scripts/seedbox-pull.sh`) in your
 existing setup folder on launch, backing up replaced files first — config,

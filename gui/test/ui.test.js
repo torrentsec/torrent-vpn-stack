@@ -62,8 +62,9 @@ const PAGES = { dashboard: 'Home', downloads: 'Downloads', apps: 'Apps', connect
 
 test('the navigation lists every page, and each page is titled to match', () => {
   const [, nav] = /<nav class="app-nav" id="app-nav" aria-label="[^"]+" hidden>([\s\S]*?)<\/nav>/.exec(html);
-  const links = [...nav.matchAll(/<button type="button" data-go="([^"]+)">([^<]+)<\/button>/g)].map((m) => [m[1], m[2]]);
+  const links = [...nav.matchAll(/<button type="button" data-go="([^"]+)">([A-Za-z]+)(?: <span class="nav-badge" id="downloads-badge" hidden><\/span>)?<\/button>/g)].map((m) => [m[1], m[2]]);
   assert.deepEqual(links, Object.entries(PAGES));
+  assert.match(nav, /id="downloads-badge"/); // live in-progress count
   for (const [name, label] of links) assert.equal(words(/<h1[^>]*>([\s\S]*?)<\/h1>/.exec(views.get(name))[1]), label);
   assert.doesNotMatch(html + scripts, /back-nav/);
   for (const [, target] of html.matchAll(/data-go="([^"]+)"/g)) {
@@ -114,6 +115,14 @@ test('Home summaries count downloads and apps', () => {
   const { UI } = loadVpn();
   assert.equal(UI.downloadsSummary(undefined), 'None in progress.');
   assert.equal(UI.downloadsSummary({ items: [{ state: 'downloading' }, { state: 'attention' }], errors: ['x'] }), '2 in progress, 1 needs attention, some could not be checked.');
+  const live = UI.liveProgress({ state: 'copying', percent: 15, copiedBytes: 1.1e9, size: 7.4e9, details: { speedBps: 8.5e6, etaSeconds: 741 } }, 5000);
+  assert.equal(live.estimated, true);
+  assert.ok(live.percent > 15 && live.percent < 16, `live percent ${live.percent}`);
+  assert.ok(live.etaSeconds < 741);
+  const capped = UI.liveProgress({ state: 'downloading', percent: 99, copiedBytes: 99, size: 100, details: { speedBps: 1e9 } }, 60000);
+  assert.equal(capped.percent, 99.9); // an estimate never says finished
+  assert.equal(UI.liveProgress({ state: 'waiting', percent: 15, size: 100, details: { speedBps: 10 } }, 5000).estimated, false);
+  assert.equal(UI.liveProgress({ state: 'copying', percent: 15, size: 100, details: {} }, 5000).estimated, false);
   assert.equal(UI.appsSummary([{ state: 'running' }, { state: 'starting' }, { state: 'stopped' }]), '1 of 3 running.');
 });
 
@@ -217,6 +226,14 @@ test('Home card words follow what is installed', () => {
   assert.equal(UI.homeCards({ services: [], mode: 'vpn', vpn: { id: null, name: 'Unknown VPN provider' } }).connection, 'Encrypted routing');
   assert.equal(UI.homeCards({ services: [], mode: 'seedbox', seedbox: null }).connection, 'Encrypted copies home');
   assert.equal(UI.homeCards({ services: [], mode: 'vpn' }).apps, 'No media apps added');
+  const live = UI.liveProgress({ state: 'copying', percent: 15, copiedBytes: 1.1e9, size: 7.4e9, details: { speedBps: 8.5e6, etaSeconds: 741 } }, 5000);
+  assert.equal(live.estimated, true);
+  assert.ok(live.percent > 15 && live.percent < 16, `live percent ${live.percent}`);
+  assert.ok(live.etaSeconds < 741);
+  const capped = UI.liveProgress({ state: 'downloading', percent: 99, copiedBytes: 99, size: 100, details: { speedBps: 1e9 } }, 60000);
+  assert.equal(capped.percent, 99.9); // an estimate never says finished
+  assert.equal(UI.liveProgress({ state: 'waiting', percent: 15, size: 100, details: { speedBps: 10 } }, 5000).estimated, false);
+  assert.equal(UI.liveProgress({ state: 'copying', percent: 15, size: 100, details: {} }, 5000).estimated, false);
   assert.equal(UI.appsSummary([]), 'None added yet.');
 });
 

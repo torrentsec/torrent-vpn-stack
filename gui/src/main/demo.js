@@ -272,17 +272,25 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
         mode,
         pullStatus: summary().pullStatus,
         downloads: {
-          items: mode === 'seedbox' ? [{
+          items: [{
             id: 'demo-1', app: 'sonarr', appLabel: 'TV shows', title: 'Sample Show S01E01 2160p WEB-DL',
-            state: 'copying', label: 'Copying home from the seedbox', percent: 15, copiedBytes: 1100000000,
-            size: 7400000000, sizeleft: 0, timeleft: null, downloadClient: 'qBittorrent', error: null,
-            details: { stage: 'Copying home from the seedbox', status: 'completed', trackedState: 'importPending', app: 'TV shows', downloadClient: 'qBittorrent', connection: 'Seedbox qBittorrent (sample)', transport: 'Copy home: SFTP, single stream (sample)', category: null, quality: 'WEBDL-2160p', indexer: null, protocol: 'torrent', size: 7400000000, downloadedBytes: 1100000000, copiedBytes: 1100000000, remainingBytes: 6300000000, percent: 15, speedBps: 8500000, speedSource: 'Measured from the copy home', etaSeconds: 741, timeleft: null, estimatedCompletionTime: null, added: null, outputPath: '/data/torrents/tv/Sample Show S01E01', remotePathMapping: '/downloads/completed/ \u2192 /data/torrents/', statusMessages: [], error: null, downloadId: null },
+            state: mode === 'seedbox' ? 'copying' : 'downloading', label: mode === 'seedbox' ? 'Copying home from the seedbox' : 'Downloading',
+            percent: 15, copiedBytes: 1100000000,
+            size: 7400000000, sizeleft: 6300000000, timeleft: null, downloadClient: 'qBittorrent', error: null,
+            details: { stage: mode === 'seedbox' ? 'Copying home from the seedbox' : 'Downloading', status: 'completed', trackedState: 'importPending', app: 'TV shows', downloadClient: 'qBittorrent', connection: mode === 'seedbox' ? 'Seedbox qBittorrent (sample)' : 'qBittorrent behind the VPN (sample)', transport: mode === 'seedbox' ? 'Copy home: segmented HTTPS (sample)' : null, parallelCopies: mode === 'seedbox' ? 2 : null, streams: mode === 'seedbox' ? 8 : null, category: 'tv', quality: 'WEBDL-2160p', indexer: 'Sample indexer', protocol: 'torrent', size: 7400000000, downloadedBytes: 1100000000, copiedBytes: 1100000000, remainingBytes: 6300000000, percent: 15, speedBps: 8500000, speedSource: 'Measured', etaSeconds: 741, timeleft: null, estimatedCompletionTime: null, added: null, outputPath: '/data/torrents/tv/Sample Show S01E01', remotePathMapping: mode === 'seedbox' ? '/downloads/completed/ \u2192 /data/torrents/' : null, statusMessages: [], error: null, downloadId: 'sample' },
           }, {
-            id: 'demo-2', app: 'sonarr', appLabel: 'TV shows', title: 'Sample Show S01E02 2160p WEB-DL',
-            state: 'downloading', label: 'Downloading on the seedbox', percent: 62,
+            id: 'demo-2', app: 'radarr', appLabel: 'Films', title: 'Sample Film (2026) 1080p BluRay',
+            state: 'downloading', label: mode === 'seedbox' ? 'Downloading on the seedbox' : 'Downloading',
+            percent: 62, copiedBytes: 4464000000,
             size: 7200000000, sizeleft: 2736000000, timeleft: '00:04:12', downloadClient: 'qBittorrent', error: null,
-          }] : [],
-          recent: [], errors: [], copyingBytes: mode === 'seedbox' ? 1100000000 : null,
+            details: { stage: 'Downloading', app: 'Films', downloadClient: 'qBittorrent', size: 7200000000, downloadedBytes: 4464000000, remainingBytes: 2736000000, percent: 62, speedBps: 12000000, etaSeconds: 228, statusMessages: [], error: null },
+          }],
+          recent: [{
+            id: 'demo-recent', app: 'radarr', appLabel: 'Films', title: 'Earlier Sample Film (2025)',
+            state: 'done', label: 'In your library', percent: 100, size: 5100000000, error: null,
+          }],
+          errors: [], copyingBytes: 1100000000,
+          totalSpeedBps: 20500000, totalEtaSeconds: 741, measuringSpeed: false,
         },
         seedbox: mode === 'seedbox' ? { ...seedbox, api: parseQbtUrl(seedbox.qbtUrl) } : null,
         vpn: mode === 'seedbox' ? null : describeVpn({ settings: summary().settings, checks: checked.verification.checks }),

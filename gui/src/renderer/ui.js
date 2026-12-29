@@ -178,12 +178,36 @@ const UI = (() => {
     return NAV_PARENTS[view] ?? ([...LIVE_PAGES, 'logs'].includes(view) ? view : null);
   }
 
-  function downloadsSummary({ items = [], errors = [] } = {}) {
+  function downloadsSummary({ items = [], errors = [], totalSpeedBps = null } = {}) {
     const attention = items.filter((i) => i.state === 'attention').length;
     const parts = [items.length ? `${items.length} in progress` : 'None in progress'];
+    if (totalSpeedBps) parts.push(`${(totalSpeedBps / 1e6).toFixed(1)} MB/s`);
     if (attention) parts.push(`${attention} ${attention === 1 ? 'needs' : 'need'} attention`);
     if (errors.length) parts.push('some could not be checked');
     return `${parts.join(', ')}.`;
+  }
+
+  /**
+   * Between the five-second checks, move an active download forward at its
+   * last measured speed so progress feels live. This is an estimate, capped
+   * below complete: only a real check may say a download finished, and a
+   * stale or speedless item does not move at all.
+   */
+  function liveProgress(item, elapsedMs) {
+    const speed = item?.details?.speedBps;
+    const size = item?.size ?? item?.details?.size;
+    const done = item?.copiedBytes ?? item?.details?.downloadedBytes
+      ?? (size && item?.percent != null ? (size * item.percent) / 100 : null);
+    if (!['copying', 'downloading'].includes(item?.state) || !speed || !size || done == null || !(elapsedMs > 0)) {
+      return { percent: item?.percent ?? null, doneBytes: done, etaSeconds: item?.details?.etaSeconds ?? null, estimated: false };
+    }
+    const moved = Math.min(done + (speed * elapsedMs) / 1000, size * 0.999);
+    return {
+      percent: Math.min(99.9, Math.floor((moved / size) * 1000) / 10),
+      doneBytes: moved,
+      etaSeconds: Math.max(0, Math.round((size - moved) / speed)),
+      estimated: moved > done,
+    };
   }
 
   const appsSummary = (services) => (services.length
@@ -244,13 +268,13 @@ const UI = (() => {
   }
 
   function appUpdateNextSteps({ version, file }, platform) {
-    if (platform === 'win32') return [`The installer for version ${version} is opening.`, 'Stack Setup closes now so it can be replaced. Your downloads and media apps keep running.'];
-    if (platform === 'darwin') return [`Version ${version} is open in a new window.`, 'Quit Stack Setup, drag the new one to Applications and choose Replace.'];
-    return [`Version ${version} was downloaded to ${file}`, 'Quit Stack Setup, move that file over the one you use now, then open it. It is ready to run.'];
+    if (platform === 'win32') return [`Version ${version} is installing in place.`, 'Stack Setup closes now and reopens as the new version. Your settings, setup, downloads and media are kept exactly as they are. If the update does not finish, the old version and its settings are put back.'];
+    if (platform === 'darwin') return [`Version ${version} is open in a new window.`, 'Quit Stack Setup, drag the new one to Applications and choose Replace. Your settings, setup, downloads and media are kept.'];
+    return [`Version ${version} replaced this app in place.`, 'Close Stack Setup and open it again to use the new version. Your settings, setup, downloads and media are kept exactly as they are.'];
   }
 
   return {
-    LIVE_PAGES, navPage, downloadsSummary, appsSummary, settled, protectionTitle, homeStatus, mediaApps, homeCards, appUpdateWords, appUpdateNextSteps,
+    LIVE_PAGES, navPage, downloadsSummary, liveProgress, appsSummary, settled, protectionTitle, homeStatus, mediaApps, homeCards, appUpdateWords, appUpdateNextSteps,
     $, h, icon, statusRow, replace, notice, announce, setFieldError, showFormErrors, clearFormErrors, problemBox, setBusy, listNames, gigabytes,
   };
 })();

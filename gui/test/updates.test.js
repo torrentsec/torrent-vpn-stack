@@ -6,8 +6,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { assetNames, compareVersions, isDownloadHop, isReleaseAssetUrl, parseRelease } = require('../src/core/updates');
-const { clearOldDownloads, downloadUpdate, fetchLatest } = require('../src/main/updates');
+const { assetNames, compareVersions, isDownloadHop, isReleaseAssetUrl, parseRelease, pendingUpdateState } = require('../src/core/updates');
+const { beginPendingUpdate, clearOldDownloads, downloadUpdate, fetchLatest, replaceAppImage, settlePendingUpdate } = require('../src/main/updates');
 
 const release = (version, names) => ({
   tag_name: `v${version}`,
@@ -86,4 +86,49 @@ test('installer creates desktop shortcut with opt-out and update UI exists', () 
   assert.match(html, /id="check-app-update"/);
   assert.match(html, /id="install-app-update"/);
   assert.match(html, /id="app-version"/);
+});
+
+test('in-place update settles clean, or rolls settings back', () => {
+  assert.equal(pendingUpdateState({ from: '1.0.10', to: '1.1.0' }, '1.1.0'), 'succeeded');
+  assert.equal(pendingUpdateState({ from: '1.0.10', to: '1.1.0' }, '1.0.10'), 'rolled-back');
+  assert.equal(pendingUpdateState(null, '1.1.0'), 'none');
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stack-pending-'));
+  const settingsFile = path.join(folder, 'settings.json');
+  const installer = path.join(folder, 'Stack-Setup-1.1.0-x64.exe');
+  fs.writeFileSync(installer, 'new');
+  fs.writeFileSync(settingsFile, '{"installDir":"/kept"}');
+  beginPendingUpdate({ folder, from: '1.0.10', to: '1.1.0', settings: { installDir: '/kept', demo: false, provider: 'mullvad' }, file: installer });
+  // Update did not take: old version starts, settings restored, no clutter.
+  fs.writeFileSync(settingsFile, '{"installDir":"/changed"}');
+  assert.equal(settlePendingUpdate({ folder, currentVersion: '1.0.10', settingsFile }).state, 'rolled-back');
+  assert.match(fs.readFileSync(settingsFile, 'utf8'), /\/kept/);
+  assert.deepEqual(fs.readdirSync(folder).sort(), ['Stack-Setup-1.1.0-x64.exe', 'settings.json']);
+  // Update took: record, snapshot and downloaded installer all cleared.
+  beginPendingUpdate({ folder, from: '1.0.10', to: '1.1.0', settings: { installDir: '/kept' }, file: installer });
+  assert.equal(settlePendingUpdate({ folder, currentVersion: '1.1.0', settingsFile }).state, 'succeeded');
+  assert.deepEqual(fs.readdirSync(folder), ['settings.json']);
+  fs.rmSync(folder, { recursive: true, force: true });
+});
+
+test('AppImage replaces in place and rolls back on failure', () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stack-appimage-'));
+  const running = path.join(folder, 'Stack-Setup.AppImage');
+  const downloaded = path.join(folder, 'Stack-Setup-1.1.0-x86_64.AppImage');
+  fs.writeFileSync(running, 'old');
+  fs.writeFileSync(downloaded, 'new');
+  const replaced = replaceAppImage({ downloaded, running });
+  assert.equal(fs.readFileSync(running, 'utf8'), 'new');
+  assert.equal(fs.readFileSync(replaced.previous, 'utf8'), 'old');
+  assert.throws(() => replaceAppImage({ downloaded: path.join(folder, 'missing.AppImage'), running }));
+  assert.equal(fs.readFileSync(running, 'utf8'), 'new'); // old app put back
+  fs.rmSync(folder, { recursive: true, force: true });
+});
+
+test('installer update mode skips quarantine and clean-install scans', () => {
+  const nsh = fs.readFileSync(path.join(__dirname, '../build/installer.nsh'), 'utf8');
+  assert.match(nsh, /\/STACKSETUPUPDATE/);
+  assert.match(nsh, /csUpdate != "1"[\s\S]*csSearchFolders/);
+  const main = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  assert.match(main, /STACKSETUPUPDATE/);
+  assert.match(main, /settlePendingUpdate/);
 });

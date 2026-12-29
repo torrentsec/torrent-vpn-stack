@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
-  LATEST_RELEASE_URL, compareVersions, downloadedVersion, isDownloadHop, isReleaseAssetUrl, parseRelease,
+  LATEST_RELEASE_URL, compareVersions, downloadedVersion, isDownloadHop, isReleaseAssetUrl, parseRelease, pendingUpdateState,
 } = require('../core/updates');
 const { problem } = require('./problems');
 
@@ -123,4 +123,76 @@ async function downloadUpdate({
   }
 }
 
-module.exports = { clearOldDownloads, downloadUpdate, fetchLatest };
+
+const PENDING_FILE = 'pending-update.json';
+const SETTINGS_SNAPSHOT = 'settings-before-update.json';
+
+/**
+ * Record an in-place update before it starts, with a copy of the app
+ * settings. The setup folder, .env, downloads and media are never part of
+ * an update, so they need no snapshot. One pending update only: a new one
+ * replaces the record, so nothing accumulates.
+ */
+function beginPendingUpdate({ folder, from, to, settings = null, file = null }) {
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+  if (settings) {
+    fs.writeFileSync(path.join(folder, SETTINGS_SNAPSHOT), `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
+  }
+  fs.writeFileSync(path.join(folder, PENDING_FILE),
+    `${JSON.stringify({ from, to, file, startedAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 });
+}
+
+/**
+ * Settle a pending update on start. New version running: clear the record,
+ * the settings snapshot and the downloaded installer. Old version running
+ * again: the update did not take, so put the settings back exactly as they
+ * were and clear the record. Either way nothing is left behind.
+ */
+function settlePendingUpdate({ folder, currentVersion, settingsFile = null }) {
+  let pending = null;
+  try { pending = JSON.parse(fs.readFileSync(path.join(folder, PENDING_FILE), 'utf8')); } catch { return { state: 'none' }; }
+  const state = pendingUpdateState(pending, currentVersion);
+  const snapshot = path.join(folder, SETTINGS_SNAPSHOT);
+  if (state === 'rolled-back' && settingsFile && fs.existsSync(snapshot)) {
+    try {
+      const restored = JSON.parse(fs.readFileSync(snapshot, 'utf8'));
+      fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+      fs.writeFileSync(`${settingsFile}.tmp`, `${JSON.stringify(restored, null, 2)}\n`);
+      fs.renameSync(`${settingsFile}.tmp`, settingsFile);
+    } catch { /* keep starting; the install itself is unaffected */ }
+  }
+  if (state !== 'none') {
+    for (const name of [PENDING_FILE, SETTINGS_SNAPSHOT]) {
+      try { fs.rmSync(path.join(folder, name), { force: true }); } catch { /* next start retries */ }
+    }
+    if (state === 'succeeded' && pending.file && path.dirname(pending.file) === folder) {
+      try { fs.rmSync(pending.file, { force: true }); } catch { /* clearOldDownloads retries */ }
+    }
+  }
+  return { state, from: pending.from ?? null, to: pending.to ?? null };
+}
+
+/**
+ * Replace a running AppImage with the downloaded one, in place. The old
+ * file is renamed aside first; if putting the new one there fails, the old
+ * one is renamed back, so there is always a working app at the same path.
+ * The aside copy is removed once the new version has started (see
+ * settlePendingUpdate callers) or by clearOldDownloads.
+ */
+function replaceAppImage({ downloaded, running }) {
+  if (!running || downloaded === running) throw downloadFailed('That version is the one already open.');
+  const previous = path.join(path.dirname(running), '.Stack-Setup-previous.AppImage');
+  try { fs.rmSync(previous, { force: true }); } catch { /* a stale copy must not block the update */ }
+  fs.renameSync(running, previous);
+  try {
+    fs.renameSync(downloaded, running);
+  } catch (error) {
+    try { fs.renameSync(previous, running); } catch { /* report the original failure */ }
+    throw downloadFailed('The new version could not be put in place, so the old one was kept.', error);
+  }
+  return { file: running, previous };
+}
+
+module.exports = {
+  beginPendingUpdate, clearOldDownloads, downloadUpdate, fetchLatest, replaceAppImage, settlePendingUpdate,
+};

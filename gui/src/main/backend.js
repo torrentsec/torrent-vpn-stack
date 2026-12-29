@@ -21,7 +21,7 @@ const { createDemoHandlers } = require('./demo');
 const { describeProblem, problem, technicalText } = require('./problems');
 const { assessProtection } = require('./protection');
 const { STAGES, stageLabel } = require('./stages');
-const { downloadUpdate, fetchLatest } = require('./updates');
+const { beginPendingUpdate, downloadUpdate, fetchLatest, replaceAppImage } = require('./updates');
 const { VALIDATORS } = require('./validate');
 const {
   describeVpn, incomingWords, needsEnteredPort, portAdvice, providersForWindow, secretsIn, vpnChoices, vpnProblems, vpnWarnings,
@@ -942,10 +942,18 @@ function createBackend({
           onProgress: (percent) => emit('app-update:progress', { percent }),
         });
         assertNotCancelled();
+        // In-place update: record it first, with the app settings, so a
+        // failed update rolls back cleanly on the next start. The setup
+        // folder, .env, downloads and media are never touched.
+        beginPendingUpdate({ folder: updatesDir, from: appVersion, to: latest.version, settings: settings.get(), file });
+        if (platform === 'linux' && runningFile) {
+          const replaced = replaceAppImage({ downloaded: file, running: runningFile });
+          return { version: latest.version, opened: true, closing: true, inPlace: true, file: replaced.file };
+        }
         if (!await ui.openUpdate(file)) {
           throw problem('UPDATE_NOT_OPENED', `The new version was downloaded, but it could not be opened. It is at ${file}`);
         }
-        return { version: latest.version, opened: true, closing: platform === 'win32', file };
+        return { version: latest.version, opened: true, closing: platform === 'win32', inPlace: platform === 'win32', file };
       });
       if (result.closing) ui.quitForUpdate();
       return result;

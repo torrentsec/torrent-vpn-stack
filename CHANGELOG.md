@@ -1,5 +1,28 @@
 # Changelog
 
+## v1.1.0 — 29 December 2026
+
+- Downloads page rebuilt around live progress: summary strip with counts by
+  stage, total speed and time left, and a live indicator showing when the
+  last check landed; each download is a card with a large percentage, stage
+  pill, and speed / time-left / copied chips. Between the five-second
+  checks, active bars move forward every second at their measured speed
+  (capped below complete — only a real check can say a download finished,
+  and stale data never moves). Recently imported items are listed apart,
+  the empty state explains what will appear, and the Downloads navigation
+  item carries a count badge. The demo now shows sample downloads in both
+  modes, so the page can be tried before anything is installed.
+- Updates are graceful and in place. On Windows the app starts the new
+  installer in update mode: it replaces the app where it is, keeps
+  settings and shortcuts, and does not archive old installers into a
+  quarantine folder or remove other copies. On Linux the AppImage is
+  swapped in place, with the old file put back if the swap fails. Before
+  an update starts, the app records it with a copy of its settings; on
+  the next start a successful update clears the record and the downloaded
+  installer, and a failed one restores the settings exactly as they were.
+  Setup folder, `.env`, downloads and media are never touched. A manual
+  installer run keeps the clean-install behaviour from v1.0.4.
+
 ## v1.0.10 — 29 December 2026
 
 - Downloads page no longer flickers: downloads that came and went between

@@ -10,7 +10,7 @@ const { APP_NAME, APP_VERSION } = require('../core/config');
 const { createBackend } = require('./backend');
 const { isAllowedExternal } = require('./links');
 const { createSettings } = require('./settings');
-const { clearOldDownloads } = require('./updates');
+const { clearOldDownloads, settlePendingUpdate } = require('./updates');
 const { VALIDATORS } = require('./validate');
 
 const INDEX = path.join(__dirname, '../renderer/index.html');
@@ -75,7 +75,18 @@ const ui = {
     clipboard.writeText(text);
   },
   async openUpdate(file) {
-    if (process.platform === 'win32' || process.platform === 'darwin') return (await shell.openPath(file)) === '';
+    if (process.platform === 'win32') {
+      // Update mode: replace this app in place, keep settings and shortcuts,
+      // and do not archive old installers into a quarantine folder.
+      const { spawn } = require('node:child_process');
+      try {
+        spawn(file, ['/STACKSETUPUPDATE'], { detached: true, stdio: 'ignore' }).unref();
+        return true;
+      } catch {
+        return (await shell.openPath(file)) === '';
+      }
+    }
+    if (process.platform === 'darwin') return (await shell.openPath(file)) === '';
     shell.showItemInFolder(file);
     return true;
   },
@@ -179,7 +190,15 @@ async function start() {
   buildMenu();
   const updatesDir = path.join(app.getPath('userData'), 'updates');
   const runningFile = process.env.APPIMAGE || null;
-  if (!forcedDemo) clearOldDownloads({ folder: updatesDir, version: APP_VERSION, running: runningFile });
+  if (!forcedDemo) {
+    // Finish or roll back an in-place update from last time, then tidy.
+    settlePendingUpdate({
+      folder: updatesDir,
+      currentVersion: APP_VERSION,
+      settingsFile: path.join(app.getPath('userData'), 'settings.json'),
+    });
+    clearOldDownloads({ folder: updatesDir, version: APP_VERSION, running: runningFile });
+  }
   backend = createBackend({
     updatesDir,
     runningFile,

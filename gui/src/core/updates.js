@@ -95,6 +95,18 @@ function downloadedVersion(name) {
   return version && parseVersion(version) ? version : null;
 }
 
+/**
+ * What a pending in-place update means for the version now starting:
+ * 'succeeded' (new version is running), 'rolled-back' (old version is
+ * running again, so the update did not take), or 'none'.
+ */
+function pendingUpdateState(pending, currentVersion) {
+  if (!pending || !parseVersion(pending.to) || !parseVersion(pending.from) || !parseVersion(currentVersion)) return 'none';
+  if (compareVersions(currentVersion, pending.to) >= 0) return 'succeeded';
+  if (compareVersions(currentVersion, pending.from) <= 0) return 'rolled-back';
+  return 'none';
+}
+
 module.exports = {
-  DOWNLOAD_PREFIX, LATEST_RELEASE_URL, assetNames, compareVersions, downloadedVersion, isDownloadHop, isReleaseAssetUrl, parseRelease, parseVersion,
+  DOWNLOAD_PREFIX, LATEST_RELEASE_URL, assetNames, compareVersions, downloadedVersion, isDownloadHop, isReleaseAssetUrl, parseRelease, parseVersion, pendingUpdateState,
 };

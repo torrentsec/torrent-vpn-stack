@@ -3,7 +3,7 @@
 (() => {
   const {
     $, h, icon, statusRow, replace, notice, announce, setFieldError, showFormErrors, clearFormErrors, problemBox, setBusy, listNames, gigabytes,
-    LIVE_PAGES, navPage, downloadsSummary, appsSummary, settled, protectionTitle, homeStatus, mediaApps, homeCards, appUpdateWords, appUpdateNextSteps,
+    LIVE_PAGES, navPage, downloadsSummary, liveProgress, appsSummary, settled, protectionTitle, homeStatus, mediaApps, homeCards, appUpdateWords, appUpdateNextSteps,
   } = UI;
   const { api } = window;
 
@@ -46,6 +46,8 @@
   let dashboard = null;
   let dashboardKey = '';
   const openDownloadDetails = new Set(); // expanded Details survive the 5s poll
+  let downloadsAt = 0; // when the last real download check landed
+  let downloadsStale = false;
 
   const service = (id) => state.services.find((s) => s.id === id);
   const plainNames = (ids) => ids.map((id) => service(id).plainName);
@@ -1268,17 +1270,21 @@
     return 'nearly done';
   };
 
-  /** Queue items from Sonarr/Radarr, with progress, plus recent imports. */
+  /** Queue items from Sonarr/Radarr, with live progress, plus recent imports. */
   function renderDownloads(downloads) {
     const box = $('download-rows');
     if (!box) return;
+    downloadsAt = Date.now();
+    downloadsStale = Boolean(downloads?.stale);
     const items = downloads?.items ?? [];
     const recent = downloads?.recent ?? [];
     const errors = downloads?.errors ?? [];
-    if (!items.length && !recent.length) {
-      replace(box, [h('p', { class: 'hint' }, 'No downloads in progress.'),
-        ...errors.map((e) => h('p', { class: 'hint' }, e))]);
-      return;
+    const badge = $('downloads-badge');
+    if (badge) {
+      badge.hidden = !items.length;
+      badge.textContent = items.length ? (items.length > 9 ? '9+' : String(items.length)) : '';
+      badge.closest('button')?.setAttribute('aria-label',
+        items.length ? `Downloads, ${items.length} in progress` : 'Downloads');
     }
     const formatSpeed = (bps) => (bps ? `${formatBytes(bps)}/s` : '');
     const formatEta = (seconds) => {
@@ -1287,6 +1293,21 @@
       if (seconds < 3600) return `about ${Math.round(seconds / 60)}m`;
       return `about ${Math.floor(seconds / 3600)}h ${Math.round((seconds % 3600) / 60)}m`;
     };
+    const liveLine = () => h('p', { class: 'live-line' },
+      h('span', { class: `live-dot${downloadsStale ? ' live-dot-stale' : ''}`, 'aria-hidden': 'true' }),
+      h('span', { dataset: { liveUpdated: '' } },
+        downloadsStale ? 'Showing the last known downloads while checking again' : 'Live — updated just now'));
+    if (!items.length && !recent.length) {
+      replace(box, [
+        h('div', { class: 'downloads-empty' },
+          h('p', { class: 'downloads-empty-title' }, 'Nothing downloading right now'),
+          h('p', { class: 'hint' }, 'When you add a film or episode in Sonarr or Radarr, it will appear here with its progress, speed and time left. Finished items move to your library by themselves.'),
+          h('div', { class: 'actions downloads-empty-actions' }, h('button', { type: 'button', class: 'button', dataset: { go: 'apps' } }, 'Open Apps')),
+          liveLine()),
+        ...errors.map((e) => h('p', { class: 'hint' }, e)),
+      ]);
+      return;
+    }
     const detailsList = (item) => {
       const d = item.details ?? {};
       const bytes = (value) => (value ? formatBytes(value) : 'Not reported');
@@ -1331,44 +1352,101 @@
       h('dl', { class: 'review download-detail-list' },
         rows.map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, h('span', {}, value))))));
     };
+    const chip = (label, value, datasetKey) => (value
+      ? h('span', { class: 'download-chip' }, h('span', { class: 'download-chip-label' }, label),
+        h('span', datasetKey ? { dataset: { [datasetKey]: '' } } : {}, value))
+      : null);
     const row = (item) => {
-      const speed = item.details?.speedBps ? formatSpeed(item.details.speedBps) : ['copying', 'downloading'].includes(item.state) ? 'measuring speed\u2026' : '';
+      const active = ['copying', 'downloading'].includes(item.state);
+      const speed = item.details?.speedBps ? formatSpeed(item.details.speedBps) : active ? 'measuring…' : '';
       const eta = formatEta(item.details?.etaSeconds);
-      const detail = [item.label,
-        item.copiedBytes ? `${formatBytes(item.copiedBytes)} of ${formatBytes(item.size)}` : item.size ? formatBytes(item.size) : '',
-        speed,
-        eta ? `${eta} left` : item.state === 'downloading' ? formatTimeleft(item.timeleft) : '',
-        item.downloadClient ? `via ${item.downloadClient}` : '',
-        item.error ?? '',
-      ].filter(Boolean).join(' \u00b7 ');
+      const sizeLine = item.copiedBytes && item.size
+        ? `${formatBytes(item.copiedBytes)} of ${formatBytes(item.size)}`
+        : item.size ? formatBytes(item.size) : '';
       const bar = item.percent === null || item.percent === undefined ? null
         : h('progress', {
-          class: 'download-bar', max: '100', value: String(item.percent),
+          class: `download-bar${active ? ' download-bar-active' : ''}`, max: '100', value: String(item.percent),
           'aria-label': `${item.title}: ${item.percent}% complete`,
+          dataset: { liveBar: item.id },
         });
-      return h('li', { class: 'download-row' },
-        h('div', { class: 'status-main' },
-          h('strong', {}, item.title),
-          h('p', {}, detail),
-          bar,
-          detailsList(item)),
-        h('span', { class: 'status-text' },
-          item.percent === null || item.percent === undefined ? '' : `${item.percent}%`));
+      return h('li', { class: `download-card${item.state === 'attention' ? ' download-card-attention' : ''}` },
+        h('div', { class: 'download-card-head' },
+          h('div', { class: 'status-main' },
+            h('strong', {}, item.title),
+            h('p', {}, [item.appLabel, item.downloadClient ? `via ${item.downloadClient}` : ''].filter(Boolean).join(' · '))),
+          h('span', { class: 'download-percent', dataset: { livePercent: item.id } },
+            item.percent === null || item.percent === undefined ? '' : `${item.percent}%`)),
+        h('div', { class: 'download-chips' },
+          h('span', { class: `stage-pill stage-${item.state ?? 'waiting'}` }, item.label ?? item.state ?? 'Waiting'),
+          chip('Speed', speed),
+          chip('Time left', eta || (item.state === 'downloading' ? formatTimeleft(item.timeleft).replace(/^about /, '').replace(/ left$/, '') : ''), 'liveEta'),
+          chip('Copied', sizeLine, 'liveSize')),
+        item.error ? h('p', { class: 'download-error' }, item.error) : null,
+        bar,
+        detailsList(item));
     };
+    const recentRow = (item) => h('li', { class: 'download-recent-row' },
+      icon('check-circle', 'ok'),
+      h('div', { class: 'status-main' }, h('strong', {}, item.title),
+        h('p', {}, [item.label ?? 'In your library', item.size ? formatBytes(item.size) : ''].filter(Boolean).join(' · '))));
     const totalEta = formatEta(downloads?.totalEtaSeconds);
-    const copying = downloads?.totalSpeedBps
-      ? h('p', { class: 'hint' }, `Total speed: ${formatSpeed(downloads.totalSpeedBps)}${totalEta ? ` \u00b7 about ${totalEta.replace(/^about /, '')} left in total` : ''}.`)
-      : downloads?.measuringSpeed
-        ? h('p', { class: 'hint' }, 'Measuring speed\u2026')
-        : downloads?.copyingBytes
-          ? h('p', { class: 'hint' }, `Copying home: ${formatBytes(downloads.copyingBytes)} copied so far in the current file.`)
-          : null;
+    const summary = h('div', { class: 'downloads-summary' },
+      h('div', { class: 'downloads-summary-main' },
+        h('strong', {}, items.length ? [
+          ['downloading', 'downloading'], ['copying', 'copying home'], ['attention', 'need attention'],
+        ].map(([state, words]) => {
+          const n = items.filter((i) => i.state === state).length;
+          return n ? `${n} ${words}` : '';
+        }).filter(Boolean).join(' \u00b7 ') || `${items.length} in progress` : 'Nothing in progress'),
+        h('p', { class: 'hint' }, downloads?.totalSpeedBps
+          ? `Total speed ${formatSpeed(downloads.totalSpeedBps)}${totalEta ? ` · about ${totalEta.replace(/^about /, '')} left in total` : ''}`
+          : downloads?.measuringSpeed ? 'Measuring speed…'
+            : downloads?.copyingBytes ? `Copying home: ${formatBytes(downloads.copyingBytes)} copied so far in the current file.`
+              : 'Progress updates by itself — no need to refresh.')),
+      liveLine());
     replace(box, [
-      h('ul', { class: 'status-list', 'aria-label': 'Downloads' }, [...items.map(row), ...recent.map(row)]),
-      copying,
-      downloads?.stale ? h('p', { class: 'hint' }, 'Showing the last known downloads while checking again.') : null,
+      summary,
+      items.length ? h('ul', { class: 'download-cards', 'aria-label': 'Downloads in progress' }, items.map(row)) : null,
+      recent.length ? h('h3', {}, 'Recently added to your library') : null,
+      recent.length ? h('ul', { class: 'status-list', 'aria-label': 'Recently added to your library' }, recent.map(recentRow)) : null,
       ...errors.map((e) => h('p', { class: 'hint' }, e)),
     ].filter(Boolean));
+    // Remember active items for the one-second live ticker.
+    box._liveItems = items;
+  }
+
+  /**
+   * Once a second, nudge active bars forward at their measured speed and
+   * age the "updated" line. Updates nodes in place: no re-render, so an
+   * open Details panel and keyboard focus are never disturbed.
+   */
+  function tickDownloads() {
+    const box = $('download-rows');
+    if (!box || !downloadsAt || document.hidden) return;
+    const elapsed = Date.now() - downloadsAt;
+    const seconds = Math.round(elapsed / 1000);
+    for (const node of box.querySelectorAll('[data-live-updated]')) {
+      node.textContent = downloadsStale
+        ? 'Showing the last known downloads while checking again'
+        : seconds < 2 ? 'Live — updated just now' : `Live — checked ${seconds}s ago, next check soon`;
+    }
+    if (downloadsStale) return; // never invent movement from stale data
+    for (const item of box._liveItems ?? []) {
+      const live = liveProgress(item, elapsed);
+      if (!live.estimated) continue;
+      const card = box.querySelector(`[data-live-bar="${CSS.escape(item.id)}"]`)?.closest('.download-card');
+      if (!card) continue;
+      card.querySelector('[data-live-bar]').value = live.percent;
+      card.querySelector('[data-live-percent]').textContent = `${live.percent.toFixed(1)}%`;
+      const size = card.querySelector('[data-live-size]');
+      if (size && item.size) size.textContent = `${formatBytes(live.doneBytes)} of ${formatBytes(item.size)}`;
+      const eta = card.querySelector('[data-live-eta]');
+      if (eta && live.etaSeconds !== null) {
+        eta.textContent = live.etaSeconds < 60 ? 'under a minute'
+          : live.etaSeconds < 3600 ? `about ${Math.round(live.etaSeconds / 60)}m`
+            : `about ${Math.floor(live.etaSeconds / 3600)}h ${Math.round((live.etaSeconds % 3600) / 60)}m`;
+      }
+    }
   }
 
   /** Draws the seedbox rows and returns one line about them for Home. */
@@ -1834,6 +1912,7 @@
     setInterval(() => {
       if (onLivePage() && !document.hidden && !acting && !running) refreshDashboard();
     }, REFRESH_MS);
+    setInterval(tickDownloads, 1000);
     window.addEventListener('hashchange', followHash);
   }
 
