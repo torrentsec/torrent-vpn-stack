@@ -22,8 +22,11 @@ jobs:
   create-release:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Create the release (installers attach as each platform finishes)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -40,16 +43,31 @@ jobs:
     needs: create-release
     if: always() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: gui/package-lock.json
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-${{ runner.os }}-${{ hashFiles('gui/package-lock.json') }}
+          restore-keys: electron-${{ runner.os }}-
       - name: Install dependencies
         working-directory: gui
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit --no-fund
       - name: Run the tests
         working-directory: gui
         run: npm test
@@ -132,11 +150,13 @@ jobs:
           if (Test-Path -LiteralPath $shortcut) { throw "Desktop shortcut left after uninstall" }
           Write-Host "Stack Setup uninstalled cleanly"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: installer-windows
           path: gui/dist/*.exe
           if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
       - name: Attach installer to the release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -148,16 +168,31 @@ jobs:
     needs: create-release
     if: always() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: gui/package-lock.json
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-${{ runner.os }}-${{ hashFiles('gui/package-lock.json') }}
+          restore-keys: electron-${{ runner.os }}-
       - name: Install dependencies
         working-directory: gui
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit --no-fund
       - name: Run the tests
         working-directory: gui
         run: npm test
@@ -166,11 +201,13 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run dist:linux
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: installer-linux
           path: gui/dist/*.AppImage
           if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
       - name: Attach installer to the release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -185,15 +222,29 @@ jobs:
     # macOS runners queue for a long time and get cancelled; that must
     # never block the Windows/Linux release (v0.2.5, v0.3.0).
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: gui/package-lock.json
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-${{ runner.os }}-${{ hashFiles('gui/package-lock.json') }}
+          restore-keys: electron-${{ runner.os }}-
       - name: Install dependencies
         working-directory: gui
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit --no-fund
       - name: Run the tests
         working-directory: gui
         run: npm test
@@ -202,11 +253,13 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npx electron-builder --mac dmg --arm64 --x64 --publish never
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: installer-macos
           path: gui/dist/*.dmg
           if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
       - name: Attach installer to the release
         if: startsWith(github.ref, 'refs/tags/v')
         env:

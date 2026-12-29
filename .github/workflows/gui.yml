@@ -2,6 +2,9 @@ name: Desktop app
 
 on:
   push:
+    # Branches only: a version tag would otherwise repeat the run that
+    # already happened for the same commit on main. Tags run Release.
+    branches: ['**']
     paths:
       - 'gui/**'
       - 'compose.yaml'
@@ -24,6 +27,11 @@ on:
 permissions:
   contents: read
 
+# A newer push supersedes a run still going for the same ref.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 defaults:
   run:
     working-directory: gui
@@ -31,22 +39,27 @@ defaults:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         node: [22, 24]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
 
       # The tests never open the app, so install scripts are not needed.
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
-            npm ci --ignore-scripts
+            npm ci --ignore-scripts --prefer-offline --no-audit --no-fund
           else
             npm install --ignore-scripts
           fi
@@ -56,17 +69,32 @@ jobs:
   package-linux:
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+
+      # Electron and electron-builder download large binaries on install;
+      # cache them between runs, keyed on the lockfile that pins them.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+          key: electron-${{ runner.os }}-${{ hashFiles('gui/package-lock.json') }}
+          restore-keys: electron-${{ runner.os }}-
 
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
-            npm ci
+            npm ci --prefer-offline --no-audit --no-fund
           else
             npm install
           fi
@@ -75,8 +103,12 @@ jobs:
       - name: Build the AppImage
         run: npm run dist:linux
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-appimage
           path: gui/dist/*.AppImage
           if-no-files-found: error
+          # Already compressed; skip re-compressing, and do not keep
+          # build artefacts for the default 90 days.
+          compression-level: 0
+          retention-days: 7

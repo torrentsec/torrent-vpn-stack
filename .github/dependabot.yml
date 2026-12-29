@@ -1,0 +1,9 @@
+# Keep the workflow actions themselves current, so a deprecated
+# action runtime is caught by a pull request instead of a warning
+# in the build log.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

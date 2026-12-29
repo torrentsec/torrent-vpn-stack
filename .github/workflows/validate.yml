@@ -2,16 +2,27 @@ name: Validate
 
 on:
   push:
+    # Branches only, so a version tag does not repeat the main run.
+    branches: ['**']
+    paths-ignore: ['**.md']
   pull_request:
+    paths-ignore: ['**.md']
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   compose:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Compose reads back what the desktop app writes to .env
         run: node gui/scripts/check-compose-env.js
@@ -75,6 +86,7 @@ jobs:
   # are made up, so this does not show that a VPN connection works.
   providers:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -92,7 +104,9 @@ jobs:
       ONLY: ${{ matrix.only }}
       FIELDS: ${{ matrix.fields }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Create a test .env
         run: |
@@ -150,8 +164,11 @@ jobs:
   # does not show that a transfer works.
   seedbox:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # GSP_GTN_API_KEY stays empty: seedbox mode must not need it.
       - name: Create a test .env
@@ -239,8 +256,11 @@ jobs:
   # An .env from before other providers were supported has none of the new keys.
   existing-env:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: An older ProtonVPN .env still gives the same settings
         run: |
           printf '%s\n' 'WIREGUARD_PRIVATE_KEY=dummy' 'SERVER_COUNTRIES=' 'SERVER_CITIES=' 'GSP_GTN_API_KEY=dummy' > .env
@@ -255,6 +275,9 @@ jobs:
 
   shell:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - run: shellcheck scripts/*.sh
