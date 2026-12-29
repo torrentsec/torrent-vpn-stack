@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.2.2 — 29 December 2026
+
+- Fixed the Windows release build failing its own tests: a check on the
+  FlareSolverr compose file assumed Unix line endings, so it failed on
+  a Windows checkout with CRLF endings. The check now accepts either,
+  and compose files are pinned to Unix line endings on checkout.
+
 ## v1.2.1 — 29 December 2026
 
 - Downloads now shows the import copy into your library. When staging and

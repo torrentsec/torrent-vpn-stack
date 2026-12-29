@@ -1,2 +1,4 @@
 # These run in Linux containers and shells, which reject Windows line endings.
 *.sh text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf

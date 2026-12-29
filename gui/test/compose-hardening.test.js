@@ -42,5 +42,5 @@ test('watchtower only reports updates, never recreates unattended', () => {
 test('flaresolverr config is a named volume', () => {
   const flaresolverr = read('services/flaresolverr.yaml');
   assert.ok(flaresolverr.includes('- flaresolverr-config:/config'));
-  assert.match(flaresolverr, /^volumes:\n  flaresolverr-config:/m);
+  assert.match(flaresolverr, /^volumes:\r?\n  flaresolverr-config:/m);
 });
