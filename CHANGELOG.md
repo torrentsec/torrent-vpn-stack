@@ -1,14 +1,22 @@
 # Changelog
 
+## v1.1.1 — 29 December 2026
+
+- Downloads bars now glide between confirmed values and stop, instead of
+  estimating ahead at the measured speed: the page never shows progress a
+  check has not confirmed, never moves during a stall, and says "Checked
+  … ago" rather than claiming to be live. Bars use copied bytes over size,
+  so they move on every check even when the whole percent does not change,
+  and a download held from a failed check is labelled "Last known".
+
 ## v1.1.0 — 29 December 2026
 
 - Downloads page rebuilt around live progress: summary strip with counts by
   stage, total speed and time left, and a live indicator showing when the
   last check landed; each download is a card with a large percentage, stage
   pill, and speed / time-left / copied chips. Between the five-second
-  checks, active bars move forward every second at their measured speed
-  (capped below complete — only a real check can say a download finished,
-  and stale data never moves). Recently imported items are listed apart,
+  checks, active bars glide to the newest confirmed value and stop
+  (never ahead of a check, never during a stall). Recently imported items are listed apart,
   the empty state explains what will appear, and the Downloads navigation
   item carries a count badge. The demo now shows sample downloads in both
   modes, so the page can be tried before anything is installed.

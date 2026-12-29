@@ -188,26 +188,20 @@ const UI = (() => {
   }
 
   /**
-   * Between the five-second checks, move an active download forward at its
-   * last measured speed so progress feels live. This is an estimate, capped
-   * below complete: only a real check may say a download finished, and a
-   * stale or speedless item does not move at all.
+   * Confirmed progress fraction for the bar: bytes over size when known
+   * (moves every check even when the integer percent does not), capped
+   * below complete while active. The bar glides to this value and stops;
+   * it never predicts ahead of the last check.
    */
-  function liveProgress(item, elapsedMs) {
-    const speed = item?.details?.speedBps;
+  function confirmedProgress(item) {
     const size = item?.size ?? item?.details?.size;
-    const done = item?.copiedBytes ?? item?.details?.downloadedBytes
-      ?? (size && item?.percent != null ? (size * item.percent) / 100 : null);
-    if (!['copying', 'downloading'].includes(item?.state) || !speed || !size || done == null || !(elapsedMs > 0)) {
-      return { percent: item?.percent ?? null, doneBytes: done, etaSeconds: item?.details?.etaSeconds ?? null, estimated: false };
-    }
-    const moved = Math.min(done + (speed * elapsedMs) / 1000, size * 0.999);
-    return {
-      percent: Math.min(99.9, Math.floor((moved / size) * 1000) / 10),
-      doneBytes: moved,
-      etaSeconds: Math.max(0, Math.round((size - moved) / speed)),
-      estimated: moved > done,
-    };
+    const done = item?.copiedBytes ?? item?.details?.downloadedBytes;
+    let fraction = size && done != null ? done / size
+      : item?.percent != null ? item.percent / 100 : null;
+    if (fraction === null) return null;
+    fraction = Math.max(0, Math.min(1, fraction));
+    if (['copying', 'downloading'].includes(item?.state)) fraction = Math.min(fraction, 0.99);
+    return fraction;
   }
 
   const appsSummary = (services) => (services.length
@@ -274,7 +268,7 @@ const UI = (() => {
   }
 
   return {
-    LIVE_PAGES, navPage, downloadsSummary, liveProgress, appsSummary, settled, protectionTitle, homeStatus, mediaApps, homeCards, appUpdateWords, appUpdateNextSteps,
+    LIVE_PAGES, navPage, downloadsSummary, confirmedProgress, appsSummary, settled, protectionTitle, homeStatus, mediaApps, homeCards, appUpdateWords, appUpdateNextSteps,
     $, h, icon, statusRow, replace, notice, announce, setFieldError, showFormErrors, clearFormErrors, problemBox, setBusy, listNames, gigabytes,
   };
 })();

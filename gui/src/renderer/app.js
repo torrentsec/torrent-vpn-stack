@@ -3,7 +3,7 @@
 (() => {
   const {
     $, h, icon, statusRow, replace, notice, announce, setFieldError, showFormErrors, clearFormErrors, problemBox, setBusy, listNames, gigabytes,
-    LIVE_PAGES, navPage, downloadsSummary, liveProgress, appsSummary, settled, protectionTitle, homeStatus, mediaApps, homeCards, appUpdateWords, appUpdateNextSteps,
+    LIVE_PAGES, navPage, downloadsSummary, confirmedProgress, appsSummary, settled, protectionTitle, homeStatus, mediaApps, homeCards, appUpdateWords, appUpdateNextSteps,
   } = UI;
   const { api } = window;
 
@@ -48,6 +48,7 @@
   const openDownloadDetails = new Set(); // expanded Details survive the 5s poll
   let downloadsAt = 0; // when the last real download check landed
   let downloadsStale = false;
+  const shownPercent = new Map(); // bar position last check, for the glide
 
   const service = (id) => state.services.find((s) => s.id === id);
   const plainNames = (ids) => ids.map((id) => service(id).plainName);
@@ -1296,7 +1297,7 @@
     const liveLine = () => h('p', { class: 'live-line' },
       h('span', { class: `live-dot${downloadsStale ? ' live-dot-stale' : ''}`, 'aria-hidden': 'true' }),
       h('span', { dataset: { liveUpdated: '' } },
-        downloadsStale ? 'Showing the last known downloads while checking again' : 'Live — updated just now'));
+        downloadsStale ? 'Showing the last known downloads while checking again' : 'Checked just now'));
     if (!items.length && !recent.length) {
       replace(box, [
         h('div', { class: 'downloads-empty' },
@@ -1363,11 +1364,16 @@
       const sizeLine = item.copiedBytes && item.size
         ? `${formatBytes(item.copiedBytes)} of ${formatBytes(item.size)}`
         : item.size ? formatBytes(item.size) : '';
-      const bar = item.percent === null || item.percent === undefined ? null
+      const fraction = confirmedProgress(item);
+      const target = fraction === null ? null : Math.round(fraction * 1000) / 10;
+      const from = shownPercent.get(item.id);
+      if (target !== null) shownPercent.set(item.id, target);
+      const bar = target === null ? null
         : h('progress', {
-          class: `download-bar${active ? ' download-bar-active' : ''}`, max: '100', value: String(item.percent),
-          'aria-label': `${item.title}: ${item.percent}% complete`,
-          dataset: { liveBar: item.id },
+          class: `download-bar${active ? ' download-bar-active' : ''}`, max: '100',
+          value: String(from !== undefined && from < target ? from : target),
+          'aria-label': `${item.title}: ${item.percent ?? Math.floor(target)}% complete`,
+          dataset: { liveBar: item.id, glideTo: String(target) },
         });
       return h('li', { class: `download-card${item.state === 'attention' ? ' download-card-attention' : ''}` },
         h('div', { class: 'download-card-head' },
@@ -1377,7 +1383,7 @@
           h('span', { class: 'download-percent', dataset: { livePercent: item.id } },
             item.percent === null || item.percent === undefined ? '' : `${item.percent}%`)),
         h('div', { class: 'download-chips' },
-          h('span', { class: `stage-pill stage-${item.state ?? 'waiting'}` }, item.label ?? item.state ?? 'Waiting'),
+          h('span', { class: `stage-pill stage-${item.state ?? 'waiting'}` }, item.stale ? 'Last known — checking again' : item.label ?? item.state ?? 'Waiting'),
           chip('Speed', speed),
           chip('Time left', eta || (item.state === 'downloading' ? formatTimeleft(item.timeleft).replace(/^about /, '').replace(/ left$/, '') : ''), 'liveEta'),
           chip('Copied', sizeLine, 'liveSize')),
@@ -1411,41 +1417,23 @@
       recent.length ? h('ul', { class: 'status-list', 'aria-label': 'Recently added to your library' }, recent.map(recentRow)) : null,
       ...errors.map((e) => h('p', { class: 'hint' }, e)),
     ].filter(Boolean));
-    // Remember active items for the one-second live ticker.
-    box._liveItems = items;
+    // Glide each bar from its last confirmed position to the newest one,
+    // then stop. Nothing moves ahead of a real check.
+    requestAnimationFrame(() => {
+      for (const bar of box.querySelectorAll('[data-glide-to]')) bar.value = bar.dataset.glideTo;
+    });
   }
 
-  /**
-   * Once a second, nudge active bars forward at their measured speed and
-   * age the "updated" line. Updates nodes in place: no re-render, so an
-   * open Details panel and keyboard focus are never disturbed.
-   */
+  /** Once a second, age the "checked" line. Bars glide between confirmed
+   * values on each check and then stop; nothing is predicted. */
   function tickDownloads() {
     const box = $('download-rows');
     if (!box || !downloadsAt || document.hidden) return;
-    const elapsed = Date.now() - downloadsAt;
-    const seconds = Math.round(elapsed / 1000);
+    const seconds = Math.round((Date.now() - downloadsAt) / 1000);
     for (const node of box.querySelectorAll('[data-live-updated]')) {
       node.textContent = downloadsStale
         ? 'Showing the last known downloads while checking again'
-        : seconds < 2 ? 'Live — updated just now' : `Live — checked ${seconds}s ago, next check soon`;
-    }
-    if (downloadsStale) return; // never invent movement from stale data
-    for (const item of box._liveItems ?? []) {
-      const live = liveProgress(item, elapsed);
-      if (!live.estimated) continue;
-      const card = box.querySelector(`[data-live-bar="${CSS.escape(item.id)}"]`)?.closest('.download-card');
-      if (!card) continue;
-      card.querySelector('[data-live-bar]').value = live.percent;
-      card.querySelector('[data-live-percent]').textContent = `${live.percent.toFixed(1)}%`;
-      const size = card.querySelector('[data-live-size]');
-      if (size && item.size) size.textContent = `${formatBytes(live.doneBytes)} of ${formatBytes(item.size)}`;
-      const eta = card.querySelector('[data-live-eta]');
-      if (eta && live.etaSeconds !== null) {
-        eta.textContent = live.etaSeconds < 60 ? 'under a minute'
-          : live.etaSeconds < 3600 ? `about ${Math.round(live.etaSeconds / 60)}m`
-            : `about ${Math.floor(live.etaSeconds / 3600)}h ${Math.round((live.etaSeconds % 3600) / 60)}m`;
-      }
+        : seconds < 2 ? 'Checked just now' : `Checked ${seconds} seconds ago`;
     }
   }
 

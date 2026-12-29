@@ -122,8 +122,8 @@ Afterwards the app is a multi-page home for the stack (Calm Harbour theme):
   summary cards for Downloads, Media library and your connection.
 - **Downloads** — live cards with a large percentage, stage, speed (MB/s),
   time left and copied size for each download, a summary strip with total
-  speed, and a count badge in the navigation. Bars move every second at
-  their measured speed between checks (never past complete on an estimate),
+  speed, and a count badge in the navigation. Bars glide between confirmed
+  values and stop (never ahead of a check, never during a stall),
   and the list is stabilised between checks, so a briefly unreachable app
   or empty queue does not make downloads come and go. Includes copies
   staging on a separate drive mounted
