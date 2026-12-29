@@ -600,6 +600,14 @@
       <section data-view="settings" hidden>
         <h1 tabindex="-1">Settings</h1>
         <p class="lead">Look after your setup: updates, backups and removal.</p>
+        <h2>This app</h2>
+        <p>You have Stack Setup version <strong id="app-version">unknown</strong>. It only looks for a new version when you ask.</p>
+        <div id="app-update-message" role="status"></div>
+        <ul class="tasks">
+          <li><button type="button" class="button" id="check-app-update">Check for updates</button><span>Asks GitHub for the newest version of Stack Setup.</span></li>
+          <li id="task-install-app-update" hidden><button type="button" class="button button-primary" id="install-app-update">Download and install</button><span>Your settings, downloads and media are not touched.</span></li>
+        </ul>
+        <h2>Your setup</h2>
         <ul class="tasks">
           <li><button type="button" class="button" data-go="update">Update your apps</button><span>Your settings are backed up first.</span></li>
           <li><button type="button" class="button" id="dash-backup">Back up settings</button><span>Saves a copy to a folder you choose.</span></li>
@@ -624,6 +632,7 @@
           <li><button type="button" class="button" data-go="connection">VPN or seedbox trouble</button><span>Connection shows its state and lets you change the details.</span></li>
           <li><button type="button" class="button" data-go="logs">View activity log</button><span>See problems in plain words first.</span></li>
           <li><button type="button" class="button" data-go="settings">Undo a settings change</button><span>Settings can restore an earlier backup.</span></li>
+          <li><button type="button" class="button" data-go="settings">Get a newer Stack Setup</button><span>Settings shows your version and can check for updates.</span></li>
         </ul>
         <details id="cleanup-details">
           <summary>What installing a new version cleans up</summary>

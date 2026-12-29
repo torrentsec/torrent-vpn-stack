@@ -16,10 +16,12 @@ const { getProvider } = require('../core/providers');
 const { SEEDBOX_PROVIDERS, generateSeedboxKey, parseQbtUrl, rememberedSignIn, validateSeedbox } = require('../core/seedbox');
 const { wireApps } = require('../core/wiring');
 const { fetchDownloads } = require('../core/downloads');
+const { compareVersions } = require('../core/updates');
 const { createDemoHandlers } = require('./demo');
 const { describeProblem, problem, technicalText } = require('./problems');
 const { assessProtection } = require('./protection');
 const { STAGES, stageLabel } = require('./stages');
+const { downloadUpdate, fetchLatest } = require('./updates');
 const { VALIDATORS } = require('./validate');
 const {
   describeVpn, incomingWords, needsEnteredPort, portAdvice, providersForWindow, secretsIn, vpnChoices, vpnProblems, vpnWarnings,
@@ -76,6 +78,10 @@ function createBackend({
   sshExec = null,
   clock = () => new Date(),
   findCleanup = findCleanInstall,
+  arch = process.arch,
+  appVersion = config.APP_VERSION,
+  updatesDir = path.join(os.tmpdir(), 'stack-setup-updates'),
+  runningFile = null,
 }) {
   const defaultInstallDir = path.join(homedir, 'stack-setup');
   let operation = null; // { name, controller, cancellable }
@@ -913,6 +919,34 @@ function createBackend({
       const found=await requireInstall();
       return exclusive('cleanAccumulation',async()=>install.cleanAccumulation({installDir:found.installDir,installerFolders:ui.installerFolders?.()??[],homedir}));
     },
+    async checkAppUpdate() {
+      const latest = await fetchLatest({ fetchImpl, platform, arch });
+      const available = latest !== null && compareVersions(latest.version, appVersion) > 0;
+      return { current: appVersion, latest: latest?.version ?? null, available, canInstall: available && latest.asset !== null };
+    },
+
+    async installAppUpdate() {
+      const result = await exclusive('installAppUpdate', async () => {
+        const latest = await fetchLatest({ fetchImpl, platform, arch });
+        if (!latest?.asset || compareVersions(latest.version, appVersion) <= 0) {
+          throw problem('UPDATE_CHECK_FAILED', 'There is no newer version for this computer right now.');
+        }
+        assertNotCancelled();
+        const file = await downloadUpdate({
+          asset: latest.asset, folder: updatesDir, fetchImpl, running: runningFile,
+          signal: operation.controller.signal,
+          onProgress: (percent) => emit('app-update:progress', { percent }),
+        });
+        assertNotCancelled();
+        if (!await ui.openUpdate(file)) {
+          throw problem('UPDATE_NOT_OPENED', `The new version was downloaded, but it could not be opened. It is at ${file}`);
+        }
+        return { version: latest.version, opened: true, closing: platform === 'win32', file };
+      });
+      if (result.closing) ui.quitForUpdate();
+      return result;
+    },
+
     async backup() {
       const { installDir } = await requireInstall();
       const destDir = await ui.pickFolder({ kind: 'backup', current: homedir });

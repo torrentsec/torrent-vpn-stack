@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.0.8 — 29 December 2026
+
+- Windows installer leaves a desktop shortcut (and Start Menu shortcut);
+  untick the shortcut box in the installer to opt out. Silent installs
+  create both by default.
+- Settings shows the app version with **Check for updates**: it asks GitHub
+  Releases for the newest Stack Setup, and **Download and install** downloads
+  the right file for this computer into the app's own updates folder (size and
+  SHA-256 checked when GitHub provides them), opens the installer and, on
+  Windows, closes the app so it can be replaced. Old downloaded installers are
+  cleared on the next start. Clean-install and accumulated-files cleanup are
+  unchanged.
+- Help accumulated-files list fixed: its requests were not wired through.
+
 ## v1.0.7 — 28 December 2026
 
 - Downloads page copy speed fixed when staging is mounted over

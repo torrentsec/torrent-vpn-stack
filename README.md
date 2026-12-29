@@ -150,6 +150,9 @@ limits:
   `.AppImage`), or [build the app yourself](gui/README.md#build-an-installer).
   They are not signed or notarised, so your system may warn you before opening
   one; the [app README](gui/README.md#get-the-app) explains each warning.
+  The Windows installer leaves a desktop shortcut (untick the box to opt
+  out), and Settings in the app can check GitHub Releases and download and
+  install a newer Stack Setup, so later updates need no manual download.
 - **What is proven, and what is not.** The Windows installer is tested in CI
   (install, launch, uninstall) and the app has been used end to end on a real
   Windows machine in seedbox mode: guided setup, Connect my apps, segmented

@@ -1,7 +1,7 @@
 {
   "name": "stack-setup",
   "productName": "Stack Setup",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "private": true,
   "description": "Desktop app that installs and looks after qBittorrent and media apps behind a VPN or on a seedbox.",
   "author": "torrentsec",
@@ -62,10 +62,13 @@
     },
     "nsis": {
       "include": "build/installer.nsh",
-      "oneClick": true,
+      "oneClick": false,
       "perMachine": false,
       "deleteAppDataOnUninstall": false,
-      "uninstallDisplayName": "${productName} ${version}"
+      "uninstallDisplayName": "${productName} ${version}",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "allowToChangeInstallationDirectory": false
     },
     "mac": {
       "target": "dmg",

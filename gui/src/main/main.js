@@ -6,10 +6,11 @@ const { pathToFileURL } = require('node:url');
 const {
   app, BrowserWindow, Menu, clipboard, dialog, ipcMain, session, shell,
 } = require('electron');
-const { APP_NAME } = require('../core/config');
+const { APP_NAME, APP_VERSION } = require('../core/config');
 const { createBackend } = require('./backend');
 const { isAllowedExternal } = require('./links');
 const { createSettings } = require('./settings');
+const { clearOldDownloads } = require('./updates');
 const { VALIDATORS } = require('./validate');
 
 const INDEX = path.join(__dirname, '../renderer/index.html');
@@ -72,6 +73,14 @@ const ui = {
   },
   async copyText(text) {
     clipboard.writeText(text);
+  },
+  async openUpdate(file) {
+    if (process.platform === 'win32' || process.platform === 'darwin') return (await shell.openPath(file)) === '';
+    shell.showItemInFolder(file);
+    return true;
+  },
+  quitForUpdate() {
+    setTimeout(() => app.quit(), 2000);
   },
   // The same folders as build/installer.nsh. Folders inside them are not searched.
   installerFolders() {
@@ -168,7 +177,12 @@ async function start() {
   await app.whenReady();
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, allow) => allow(false));
   buildMenu();
+  const updatesDir = path.join(app.getPath('userData'), 'updates');
+  const runningFile = process.env.APPIMAGE || null;
+  if (!forcedDemo) clearOldDownloads({ folder: updatesDir, version: APP_VERSION, running: runningFile });
   backend = createBackend({
+    updatesDir,
+    runningFile,
     templateDir: app.isPackaged ? path.join(process.resourcesPath, 'stack') : path.resolve(__dirname, '../../..'),
     settings: createSettings(forcedDemo ? null : path.join(app.getPath('userData'), 'settings.json')),
     forcedDemo,

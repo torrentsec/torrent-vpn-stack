@@ -2,7 +2,7 @@
 
 const path = require('node:path');
 const { KEPT } = require('../core/cleaninstall');
-const { ALWAYS_ON, alwaysOnFor, getPreset, getService, serviceUrl } = require('../core/config');
+const { ALWAYS_ON, APP_VERSION, alwaysOnFor, getPreset, getService, serviceUrl } = require('../core/config');
 const { generateSeedboxKey, parseQbtUrl, validateSeedbox } = require('../core/seedbox');
 const { translateLogLines } = require('../core/errors');
 const { summariseHealth } = require('../core/health');
@@ -366,6 +366,18 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
       return { lines: ['Sample result: nothing to clean up.'], kept: KEPT };
     },
 
+    async getAccumulation() {
+      return { items: [], totalBytes: 0, removableBytes: 0, lines: ['Sample result: nothing to remove.'] };
+    },
+    async cleanAccumulation() {
+      return { removed: [], freedBytes: 0, kept: [] };
+    },
+    async checkAppUpdate() {
+      return { current: APP_VERSION, latest: null, available: false, canInstall: false };
+    },
+    async installAppUpdate() {
+      return { version: null, opened: false, closing: false, file: null };
+    },
     wireApps: () => play('wireApps', async () => ({ wiring: demoWiring() })),
 
     restoreBackup: () => play('restoreBackup', async () => ({

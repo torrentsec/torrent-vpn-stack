@@ -9,6 +9,7 @@ const METHODS = [
   'getDashboard', 'serviceAction', 'update', 'changeServices', 'changeVpn', 'changePort', 'changeProvider', 'changeLogin', 'getTemporaryPassword',
   'getLogs', 'openApp', 'openDocker', 'getCleanup', 'backup', 'restoreBackup', 'setTranscoding', 'wireApps', 'uninstall', 'copyText',
   'checkSeedbox', 'generateSeedboxKey', 'pickKeyFile', 'testSeedbox', 'changeSeedbox',
+  'getAccumulation', 'cleanAccumulation', 'checkAppUpdate', 'installAppUpdate',
 ];
 
 const api = {};
@@ -21,5 +22,6 @@ const subscribe = (channel) => (callback) => {
 };
 api.onProgress = subscribe('install:progress');
 api.onLog = subscribe('install:log');
+api.onAppUpdateProgress = subscribe('app-update:progress');
 
 contextBridge.exposeInMainWorld('api', api);

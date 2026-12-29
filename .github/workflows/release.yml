@@ -94,6 +94,9 @@ jobs:
             if (Test-Path -LiteralPath "$downloads\$name") { throw "Old installer not moved: $name" }
             if (-not (Get-ChildItem -LiteralPath "$downloads\Old Stack Setup installers" -Recurse -File | Where-Object Name -eq $name)) { throw "Old installer lost: $name" }
           }
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Stack Setup.lnk'
+          if (-not (Test-Path -LiteralPath $shortcut)) { throw "Desktop shortcut was not created" }
+          Write-Host "Desktop shortcut created"
           Write-Host "Clean install left one entry and kept every other file"
           $entry = @(
             Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue
@@ -126,6 +129,7 @@ jobs:
           Start-Process $uninstaller -ArgumentList '/S' -Wait
           Start-Sleep 5
           if (Test-Path $app) { throw "Stack Setup still present after uninstall" }
+          if (Test-Path -LiteralPath $shortcut) { throw "Desktop shortcut left after uninstall" }
           Write-Host "Stack Setup uninstalled cleanly"
 
       - uses: actions/upload-artifact@v4

@@ -20,6 +20,9 @@ const OWN = Object.freeze({
   NOT_MANAGED: ['This folder was not set up by this app', 'Only folders this app created can be removed.', 'Go back', 'go-back'],
   NOT_INSTALLED: ['Nothing is set up yet', 'The install folder is missing or was moved.', 'Go to the start', 'go-start'],
   BUSY: ['Something else is still running', 'Only one change can run at a time.', 'Try again', 'retry'],
+  UPDATE_CHECK_FAILED: ['Could not check for a new version', 'This version keeps working. Nothing was changed.', 'Try again', 'retry'],
+  UPDATE_DOWNLOAD_FAILED: ['The new version was not downloaded', 'This version keeps working. Nothing was changed.', 'Try again', 'retry'],
+  UPDATE_NOT_OPENED: ['The installer did not open', 'This version keeps working. Your system may have blocked the installer.', 'Try again', 'retry'],
   CANCELLED: ['Cancelled', 'You can start again whenever you like.', 'Try again', 'retry'],
 });
 

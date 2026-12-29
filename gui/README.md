@@ -77,7 +77,20 @@ If it finds anything to clean up, it shows a list. **Cancel** changes nothing.
 | An entry in Windows Settings whose uninstaller is gone, with its dead shortcuts | The entry is removed. | Not needed: it pointed at nothing. |
 | Older `Stack-Setup-<version>-<arch>.exe` files in Downloads, Desktop and Public | Moved to `Old Stack Setup installers\<date>` in the same place, once the new version is installed. | Move them back. |
 
-Afterwards Windows Settings has one entry, with the new version number.
+Afterwards Windows Settings has one entry, with the new version number. The
+installer leaves a desktop shortcut and a Start Menu shortcut; untick the
+shortcut box in the installer if you do not want the desktop one.
+
+### Updating the app itself
+
+Settings shows your version. **Check for updates** asks GitHub Releases for
+the newest Stack Setup; if there is one, **Download and install** downloads
+the file for your computer into the app's own updates folder (not Downloads),
+checks its size and SHA-256 when GitHub provides them, then opens the
+installer. On Windows the app closes so the installer can replace it; the
+clean-install list still appears and Cancel still changes nothing. On macOS
+drag the new app to Applications; on Linux move the downloaded AppImage over
+the one you use. Old downloaded installers are cleared on the next start.
 
 **Never removed:** your install folder (`stack-setup` in your home folder unless
 you chose another), `config/`, `.env`, `backups/`, downloads, media, Docker, and

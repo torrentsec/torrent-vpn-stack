@@ -235,8 +235,22 @@ const UI = (() => {
     };
   }
 
+  function appUpdateWords({ current, latest, available, canInstall, isDemo }) {
+    if (isDemo) return ['muted', 'Demo: updates are not checked, and nothing is downloaded.'];
+    if (!latest) return ['muted', 'No version has been published yet.'];
+    if (!available) return ['ok', `You have the newest version, ${current}.`];
+    if (!canInstall) return ['warn', `Version ${latest} is out, but there is no file for this computer yet. Try again later.`];
+    return ['ok', `Version ${latest} is available. You have ${current}.`];
+  }
+
+  function appUpdateNextSteps({ version, file }, platform) {
+    if (platform === 'win32') return [`The installer for version ${version} is opening.`, 'Stack Setup closes now so it can be replaced. Your downloads and media apps keep running.'];
+    if (platform === 'darwin') return [`Version ${version} is open in a new window.`, 'Quit Stack Setup, drag the new one to Applications and choose Replace.'];
+    return [`Version ${version} was downloaded to ${file}`, 'Quit Stack Setup, move that file over the one you use now, then open it. It is ready to run.'];
+  }
+
   return {
-    LIVE_PAGES, navPage, downloadsSummary, appsSummary, settled, protectionTitle, homeStatus, mediaApps, homeCards,
+    LIVE_PAGES, navPage, downloadsSummary, appsSummary, settled, protectionTitle, homeStatus, mediaApps, homeCards, appUpdateWords, appUpdateNextSteps,
     $, h, icon, statusRow, replace, notice, announce, setFieldError, showFormErrors, clearFormErrors, problemBox, setBusy, listNames, gigabytes,
   };
 })();

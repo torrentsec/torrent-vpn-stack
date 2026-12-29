@@ -3,7 +3,7 @@
 (() => {
   const {
     $, h, icon, statusRow, replace, notice, announce, setFieldError, showFormErrors, clearFormErrors, problemBox, setBusy, listNames, gigabytes,
-    LIVE_PAGES, navPage, downloadsSummary, appsSummary, settled, protectionTitle, homeStatus, mediaApps, homeCards,
+    LIVE_PAGES, navPage, downloadsSummary, appsSummary, settled, protectionTitle, homeStatus, mediaApps, homeCards, appUpdateWords, appUpdateNextSteps,
   } = UI;
   const { api } = window;
 
@@ -223,6 +223,9 @@
     toReview = false;
     dashboard = null;
     dashboardKey = '';
+    $('app-version').textContent = state.version;
+    $('app-update-message').replaceChildren();
+    $('task-install-app-update').hidden = true;
     $('demo-banner').hidden = !state.demo;
     $('leave-demo').hidden = state.demoForced;
     switching = null;
@@ -1621,6 +1624,41 @@
     );
   }
 
+  // ------------------------------------------------ New version of this app
+  async function checkAppUpdate() {
+    $('task-install-app-update').hidden = true;
+    $('app-update-message').replaceChildren();
+    setBusy($('check-app-update'), true, 'Checking…');
+    const result = await ask('checkAppUpdate');
+    setBusy($('check-app-update'), false);
+    if (!result.ok) {
+      $('app-update-message').replaceChildren(problemBox(result.error, { onFix: checkAppUpdate, primary: false }));
+      return;
+    }
+    $('app-update-message').replaceChildren(notice(...appUpdateWords(result.data)));
+    $('task-install-app-update').hidden = !result.data.canInstall;
+  }
+
+  async function installAppUpdate() {
+    $('app-update-message').replaceChildren(notice('muted', 'Downloading the new version. This can take a few minutes.'));
+    setBusy($('check-app-update'), true);
+    setBusy($('install-app-update'), true, 'Downloading…');
+    const result = await ask('installAppUpdate');
+    setBusy($('install-app-update'), false);
+    setBusy($('check-app-update'), false);
+    if (!result.ok) {
+      $('app-update-message').replaceChildren(problemBox(result.error, { onFix: installAppUpdate, primary: false }));
+      return;
+    }
+    $('task-install-app-update').hidden = true;
+    $('app-update-message').replaceChildren(notice('ok', ...appUpdateNextSteps(result.data, state.platform)));
+  }
+
+  function onAppUpdateProgress({ percent }) {
+    const button = $('install-app-update');
+    if (button.getAttribute('aria-disabled')) button.textContent = `Downloading… ${percent}%`;
+  }
+
   // --------------------------------------------- What a new version cleans up
   async function showCleanup() {
     if (!$('cleanup-details').open) return;
@@ -1767,6 +1805,8 @@
     }
     click('dash-backup', backUp);
     click('clean-accumulation', async () => { const r=await ask('cleanAccumulation'); $('accumulation-result').textContent=r.ok?`Removed ${r.data.removed.length} item(s), freed ${r.data.freedBytes} bytes. Newest backup kept.`:'Cleanup failed.'; showCleanup(); });
+    click('check-app-update', checkAppUpdate);
+    click('install-app-update', installAppUpdate);
     click('start-wiring', startWiring);
     click('wiring-open-prowlarr', () => openApp('prowlarr', 'wiring-message'));
     click('start-restore', startRestore);
@@ -1789,6 +1829,7 @@
 
     api.onProgress(onProgress);
     api.onLog(onLog);
+    api.onAppUpdateProgress(onAppUpdateProgress);
     setInterval(() => {
       if (onLivePage() && !document.hidden && !acting && !running) refreshDashboard();
     }, REFRESH_MS);
