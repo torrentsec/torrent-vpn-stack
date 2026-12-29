@@ -18,9 +18,10 @@ because it needs full Docker access) join the optional apps. Backups can be
 restored from the dashboard, and Jellyfin/Plex hardware transcoding can be
 turned on there too (Linux only).
 
-> [!WARNING]
-> **This repository is no longer maintained.** The app is provided as-is and
-> will not receive updates, fixes or support. You're welcome to fork it.
+> [!NOTE]
+> **Maintained ad hoc, as and when I feel the need.** Updates land when I
+> need them; there is no schedule and no support promise. You're welcome
+> to fork it.
 
 ## Which file do I download?
 

@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.0.9 — 29 December 2026
+
+- Maintenance status: maintained ad hoc, as and when needed — the
+  unmaintained notices are gone from the READMEs, release notes and app
+  footer. No schedule or support promise.
+- README brought up to date with v1.0.5–v1.0.8: HTTPS Authorization-header
+  sign-in and separate downloads password, FAT32 4 GB staging warning
+  (exFAT for Mac + Windows), supplied-file refresh on update, rubbish
+  collection, Downloads speed/ETA, desktop shortcut and in-app updates.
+- All previously open GitHub issues closed with resolution notes; the
+  fixes they asked for (Gluetun API key, localhost bypass/credentials,
+  maintained Watchtower fork, temporary-password first login) were
+  already in the stack and are documented in the README.
+
 ## v1.0.8 — 29 December 2026
 
 - Windows installer leaves a desktop shortcut (and Start Menu shortcut);

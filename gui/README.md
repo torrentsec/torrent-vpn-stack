@@ -6,9 +6,9 @@ A desktop app that installs and looks after the qBittorrent and media stack in
 this repository, with downloads either behind a VPN on this computer or on a
 seedbox, without using a terminal.
 
-> **No longer maintained.** Like the rest of this repository, the app is provided
-> as-is and will not receive updates, fixes or support. You're welcome to fork it
-> and adapt it to your needs.
+> **Maintained ad hoc, as and when I feel the need.** Like the rest of this
+> repository, updates land when I need them; there is no schedule and no
+> support promise. You're welcome to fork it and adapt it to your needs.
 
 - [Using the app](#using-the-app)
 - [VPN providers](#vpn-providers)

@@ -38,10 +38,12 @@
 
 **[Download Stack Setup](https://github.com/torrentsec/torrent-vpn-stack/releases/latest)** — Windows `.exe`, macOS `.dmg` (Apple Silicon and Intel), Linux `.AppImage`. Installers are unsigned; see [Desktop app](#desktop-app-guided-setup).
 
-> [!WARNING]
-> **This repository is no longer maintained.** It is provided as-is and will not
-> receive updates, fixes or support. Issues and pull requests may not be
-> answered. You're welcome to fork it and adapt it to your needs.
+> [!NOTE]
+> **Maintained ad hoc, as and when I feel the need.** Updates and fixes land
+> when I need them or something breaks for me; there is no schedule and no
+> support promise. Issues and pull requests are welcome and may be answered
+> when I next pick this up. You're welcome to fork it and adapt it to your
+> needs.
 
 A modular Docker Compose stack with a desktop app to install and look after it:
 
@@ -118,7 +120,9 @@ Afterwards the app is a multi-page home for the stack (Calm Harbour theme):
 - **Home** — one plain-words status (“Not turned on yet”, “On and
   protected”, “On — downloads on your seedbox”), start/stop everything, and
   summary cards for Downloads, Media library and your connection.
-- **Downloads** — live list with progress, per-download and total speed and time left; expandable
+- **Downloads** — live list with progress bars, per-download and total speed
+  (MB/s) and time left, including copies staging on a separate drive mounted
+  in `compose.override.yaml`; expandable
   details show connection, protocol, host, transport (HTTPS streams or SFTP),
   sizes, category, quality, indexer, paths and hash. Unknown values say
   “Not reported”, never a guess.
@@ -131,10 +135,15 @@ Afterwards the app is a multi-page home for the stack (Calm Harbour theme):
   different sign-in for downloads, enter that too.
 - **Connection** — VPN or seedbox status, provider details, forwarded-port
   expiry warnings.
-- **Settings** — update, back up, restore, hardware transcoding, uninstall
+- **Settings** — app version with **Check for updates** (downloads and
+  installs a newer Stack Setup from GitHub Releases, so you don't fetch
+  installers by hand), back up, restore, hardware transcoding, uninstall
   (kept apart at the bottom).
 - **Activity** — plain problems first, technical log collapsed, secrets hidden.
-- **Help** — checks and guidance links.
+- **Help** — checks, guidance links, and a rubbish-collection view listing
+  accumulated old installers, quarantine folders, backups and logs with
+  sizes, for safe removal (newest backup kept; config, `.env` and media
+  never touched).
 
 ![Stack Setup Home page](docs/images/home.png)
 
@@ -157,7 +166,7 @@ limits:
   (install, launch, uninstall) and the app has been used end to end on a real
   Windows machine in seedbox mode: guided setup, Connect my apps, segmented
   HTTPS/SFTP copies home, Sonarr import and Plex playback. The test suite
-  (223 tests at v1.0.0) still simulates Docker and app APIs for most wiring,
+  still simulates Docker and app APIs for most wiring,
   so live VPN sign-in for every provider, every seedbox provider's HTTPS
   layout, Plex claim, and Usenet wiring are **not** all proven against real
   accounts — wiring is tested against fake-HTTP APIs, and any HTTPS copy
@@ -423,6 +432,12 @@ because the password is sent over the internet.
   that differs. Leaving the password blank later keeps the saved one; to go
   back to a single password, enter the qBittorrent password there. Then run
   `docker compose up -d` in the install folder so the copier picks it up.
+  Sign-in is sent as an HTTP `Authorization: Basic` header — rclone's http
+  backend has no user/password options and silently ignores them, which
+  caused 401s and SFTP fallback before v1.0.5; if you see that symptom on an
+  older install, update the app (it refreshes the copy script, below) rather
+  than re-entering passwords. Passwords containing `$`, `#`, quotes, spaces
+  or backslashes are quoted safely in `.env` by the app.
   Listing and remote cleanup always stay on SFTP. If an HTTPS copy fails —
   wrong password, no range support, different provider layout — that cycle
   falls back to SFTP automatically and the log says so; nothing is lost, the
@@ -617,7 +632,18 @@ TV_DATA_DIR=
 | Everything else, including libraries | `E:/stack-data` | `/data` |
 
 Paths inside the apps don't change, so categories and remote path mappings stay
-as they are. Before you set or change one:
+as they are.
+
+> [!WARNING]
+> **Check the drive's filesystem first.** FAT32 cannot hold a file over 4 GB,
+> so a film remux copying to FAT32 staging fails part-way with an
+> input/output error, however much free space there is. For a drive shared
+> between Mac and Windows use **exFAT** (both read and write it natively, no
+> 4 GB limit); NTFS is Windows-only in practice. Reformatting wipes the
+> drive, so move anything you need off it first, and restart Docker Desktop
+> afterwards if mounts complain.
+
+Before you set or change one:
 
 - **Imports become copies.** Docker mounts the separate folder on its own, and
   hardlinks don't work between two mounts, even on the same drive. For instant
@@ -779,6 +805,8 @@ show correctly.
 | Seedbox: `directory not found` | `SEEDBOX_REMOTE_DIR` is not the path SFTP shows. Some providers show a shorter one than qBittorrent does. |
 | Seedbox: files arrive but are not imported | Check the remote path mapping: its host must match the download client's exactly, and its remote path must be the one qBittorrent shows. |
 | Seedbox: Gluetun still starts, or Compose asks for `GSP_GTN_API_KEY` | `COMPOSE_FILE=compose.seedbox.yaml` is missing from `.env` or still commented out. |
+| Seedbox copy fails part-way with `input/output error` at about 4 GB | The staging drive is FAT32, which caps files at 4 GB. Reformat it exFAT (Mac + Windows) or NTFS (Windows only), or move staging to another drive. See [Downloads on separate drives](#downloads-on-separate-drives). |
+| Seedbox HTTPS copies always 401 and fall back to SFTP, even with the right password | Update Stack Setup: before v1.0.5 the copier passed credentials rclone's http backend ignores. Also check whether your seedbox uses a separate downloads password (Connect my apps → **Downloads password (if different)**). |
 | Seedbox copy fails at the very end with `chtimes: operation not permitted` | Windows-mounted folders reject setting modification times. Current `seedbox-pull` passes `--local-no-set-modtime`; update the script/container. Note `--no-update-modtime` alone does not fix new copies. |
 | Seedbox copies intermittently fail to resolve the host | Router/AdGuard DNS can fail intermittently from containers. `seedbox-pull` pins `dns: [1.1.1.1, 9.9.9.9]`; keep that override. |
 | Downloads land in the wrong folder / are not imported | Categories must match exactly: Sonarr/Radarr category names and save paths on the seedbox (`tv`/`movies` or your custom names), plus the remote path mapping host. Check all three. |
@@ -804,13 +832,23 @@ the right to access.
 
 ## Contributing
 
-Issues and pull requests are welcome, with the unmaintained notice above in
-mind. Run the GUI tests with `cd gui && npm test`, and validate Compose
+Issues and pull requests are welcome, with the ad hoc maintenance note above
+in mind: replies come when I next pick this up, not to a schedule. Run the GUI tests with `cd gui && npm test`, and validate Compose
 changes against `.github/workflows/validate.yml`. Keep changes modular (one
 service per file under `services/`), plain-English in the GUI, and honest
 about what is untested. Never commit `.env`, keys or passwords.
 
 ## Upgrading from older versions
+
+**Desktop app:** Settings → **Check for updates** downloads and installs a
+newer Stack Setup for you; the Windows installer also leaves a desktop
+shortcut (untick to opt out). Updating the app refreshes the supplied stack
+files (Compose files, `services/`, `scripts/seedbox-pull.sh`) in your
+existing setup folder on launch, backing up replaced files first — config,
+`.env`, your `compose.override.yaml`, downloads and media are never touched.
+Stop/Start everything afterwards so containers pick up refreshed files.
+Help's rubbish-collection view lists what installs have accumulated (old
+installers, quarantine folders, backups, logs) with sizes for safe removal.
 
 **Desktop app on Windows:** run the new installer. From v1.0.4 it lists earlier
 copies of the app and old installer files, then removes the copies and moves the
@@ -869,4 +907,3 @@ profile, and add one line to `include:` in `compose.yaml`, and in
 
 MIT. See [LICENSE](LICENSE).
 
-Updating the app refreshes supplied stack files in your existing setup (backups kept); Help shows accumulated installers/backups/logs for safe cleanup.

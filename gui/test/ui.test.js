@@ -302,7 +302,7 @@ test('main wording avoids technical terms', () => {
 });
 
 test('wording makes no promise of support', () => {
-  assert.match(words(html), /without support or guaranteed updates/i);
+  assert.match(words(html), /no support or update schedule promised/i);
   assert.doesNotMatch(words(html), /contact us|get support|we will (?:fix|update|help)|report (?:a|this) (?:bug|problem)/i);
 });
 
