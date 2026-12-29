@@ -15,7 +15,7 @@ const install = require('../core/install');
 const { getProvider } = require('../core/providers');
 const { SEEDBOX_PROVIDERS, generateSeedboxKey, parseQbtUrl, rememberedSignIn, validateSeedbox } = require('../core/seedbox');
 const { wireApps } = require('../core/wiring');
-const { fetchDownloads } = require('../core/downloads');
+const { fetchDownloads, createDownloadStabiliser } = require('../core/downloads');
 const { compareVersions } = require('../core/updates');
 const { createDemoHandlers } = require('./demo');
 const { describeProblem, problem, technicalText } = require('./problems');
@@ -92,6 +92,7 @@ function createBackend({
   let pendingKnownHostsFor = null; // {host, port} that host key belongs to
   let pendingSeedboxTest = null; // details of the last successful connection test
   const downloadSamples = new Map(); // progress samples for download speed, between polls
+  const stabiliseDownloads = createDownloadStabiliser(); // last-known list, anti-flicker
 
   const isDemo = () => forcedDemo || settings.get().demo;
   const secrets = () => [...knownSecrets];
@@ -690,11 +691,14 @@ function createBackend({
       if (!ps.ok) throw Object.assign(new Error('docker compose ps failed'), { stderr: ps.stderr });
       const health = summariseHealth(parseComposePs(ps.stdout), found.services);
       const checked = await verify(found.installDir, 1);
-      const downloads = await fetchDownloads({
+      const downloads = stabiliseDownloads(await fetchDownloads({
         configDir: found.settings.configDir, dataDir: found.settings.dataDir, stagingDirs: found.settings.stagingDirs,
         services: found.services, mode: found.mode, fetchImpl,
         seedbox: found.settings.seedbox, samples: downloadSamples,
-      }).catch(() => ({ items: [], recent: [], errors: [], copyingBytes: null }));
+      }).catch(() => ({
+        items: [], recent: [], errors: [], copyingBytes: null,
+        apps: { sonarr: { ok: false, error: null }, radarr: { ok: false, error: null } },
+      })));
       return {
         ...checked,
         mode: found.mode,

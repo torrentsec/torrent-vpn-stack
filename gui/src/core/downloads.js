@@ -286,14 +286,15 @@ async function fetchDownloads({
   const wanted = Object.keys(APPS).filter((app) => services.includes(app));
   const results = await Promise.all(wanted.map(async (app) => {
     try {
-      return await appDownloads(app, { configDir, http, context, fsImpl });
+      return { app, ...(await appDownloads(app, { configDir, http, context, fsImpl })) };
     } catch {
-      return { items: [], recent: [], error: `${APPS[app].label} could not be reached, so its downloads are not shown.` };
+      return { app, items: [], recent: [], error: `${APPS[app].label} could not be reached, so its downloads are not shown.` };
     }
   }));
   const activeTitles = new Set(results.flatMap((r) => r.items.map((i) => i.title)));
-  const activeIds = new Set(results.flatMap((r) => r.items.map((i) => i.id)));
-  for (const key of samples.keys()) if (!activeIds.has(key)) samples.delete(key);
+  // Keep speed samples through a flickering poll (an app erroring or a queue
+  // briefly returning empty); only forget samples that are plainly old.
+  for (const [key, sample] of samples) if (!(now - (sample?.at ?? 0) < 120000)) samples.delete(key);
   const items = results.flatMap((r) => r.items);
   const active = items.filter((i) => ['copying', 'downloading'].includes(i.state));
   const totalSpeedBps = active.reduce((sum, i) => sum + (i.details?.speedBps || 0), 0) || null;
@@ -307,8 +308,91 @@ async function fetchDownloads({
     recent: [...new Map(results.flatMap((r) => r.recent)
       .filter((r) => !activeTitles.has(r.title)).map((r) => [r.title, r])).values()].slice(0, 3),
     errors: results.map((r) => r.error).filter(Boolean),
+    apps: Object.fromEntries(results.map((r) => [r.app, { ok: !r.error, error: r.error ?? null }])),
     copyingBytes: partials.length ? partials.reduce((sum, f) => sum + f.size, 0) : null,
   };
 }
 
-module.exports = { fetchDownloads, percentOf, stateLabel, sampleSpeed, parseTimeleft, connectionWords };
+
+/**
+ * Stop the Downloads list flickering between polls. Live seedbox copies
+ * showed downloads coming and going: a queue request timing out, or an app
+ * briefly returning an empty queue, wiped the list for one 5-second poll.
+ *
+ * Rules: an error is not evidence a download finished, so that app's last
+ * known items stay (marked stale). An item missing from successful polls is
+ * removed only after `missesRequired` of them in a row; reappearing resets
+ * the count. An item that shows up in recent imports is removed at once.
+ * A first error with last-known items to show is not surfaced; a repeated
+ * one is. Order is preserved so rows do not jump around.
+ */
+function createDownloadStabiliser({ missesRequired = 3 } = {}) {
+  let lastItems = [];
+  let lastRecent = [];
+  let lastTotals = { totalSpeedBps: null, totalEtaSeconds: null, copyingBytes: null };
+  const misses = new Map();
+  const errorStreak = new Map();
+  return function stabilise(next = {}) {
+    const items = next.items ?? [];
+    const recent = next.recent ?? [];
+    const apps = next.apps ?? {};
+    const recentTitles = new Set(recent.map((r) => r.title));
+    const byId = new Map(items.map((i) => [i.id, i]));
+    const retained = [];
+    for (const previous of lastItems) {
+      if (byId.has(previous.id)) { misses.delete(previous.id); continue; }
+      if (recentTitles.has(previous.title)) { misses.delete(previous.id); continue; }
+      const appOk = apps[previous.app]?.ok;
+      if (appOk === false) {
+        retained.push({ ...previous, stale: true });
+      } else {
+        const count = (misses.get(previous.id) ?? 0) + 1;
+        if (count < missesRequired) { misses.set(previous.id, count); retained.push({ ...previous, stale: true }); }
+        else misses.delete(previous.id);
+      }
+    }
+    // Previous order first (updated values in place), then anything new.
+    const retainedById = new Map(retained.map((i) => [i.id, i]));
+    const ordered = [];
+    for (const previous of lastItems) {
+      const current = byId.get(previous.id) ?? retainedById.get(previous.id);
+      if (current) ordered.push(current);
+    }
+    for (const item of items) if (!lastItems.some((p) => p.id === item.id)) ordered.push(item);
+    lastItems = ordered;
+
+    const errors = [];
+    for (const [app, status] of Object.entries(apps)) {
+      if (status?.ok === false) {
+        const streak = (errorStreak.get(app) ?? 0) + 1;
+        errorStreak.set(app, streak);
+        const showingLastKnown = retained.some((i) => i.app === app);
+        if (status.error && (streak >= 2 || !showingLastKnown)) errors.push(status.error);
+      } else errorStreak.delete(app);
+    }
+    if (!Object.keys(apps).length) errors.push(...(next.errors ?? []));
+
+    const anyError = Object.values(apps).some((a) => a?.ok === false);
+    const shownRecent = recent.length || !anyError ? recent : lastRecent;
+    if (recent.length) lastRecent = recent;
+    else if (!anyError) lastRecent = [];
+
+    const totals = {
+      totalSpeedBps: next.totalSpeedBps ?? (retained.length ? lastTotals.totalSpeedBps : null),
+      totalEtaSeconds: next.totalEtaSeconds ?? (retained.length ? lastTotals.totalEtaSeconds : null),
+      copyingBytes: next.copyingBytes ?? (retained.length ? lastTotals.copyingBytes : null),
+    };
+    if (next.totalSpeedBps || next.copyingBytes) lastTotals = totals;
+    return {
+      ...next,
+      items: ordered,
+      recent: shownRecent,
+      errors,
+      ...totals,
+      measuringSpeed: Boolean(next.measuringSpeed) && !totals.totalSpeedBps,
+      stale: retained.length > 0,
+    };
+  };
+}
+
+module.exports = { fetchDownloads, createDownloadStabiliser, percentOf, stateLabel, sampleSpeed, parseTimeleft, connectionWords };

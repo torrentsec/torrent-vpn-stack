@@ -121,6 +121,8 @@ Afterwards the app is a multi-page home for the stack (Calm Harbour theme):
   protected”, “On — downloads on your seedbox”), start/stop everything, and
   summary cards for Downloads, Media library and your connection.
 - **Downloads** — live list with progress bars, per-download and total speed
+  (the list is stabilised between checks, so a briefly unreachable app or
+  empty queue does not make downloads come and go)
   (MB/s) and time left, including copies staging on a separate drive mounted
   in `compose.override.yaml`; expandable
   details show connection, protocol, host, transport (HTTPS streams or SFTP),

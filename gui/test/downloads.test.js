@@ -251,3 +251,58 @@ test('total copy speed and ETA sum the active downloads', async (t) => {
   assert.equal(second.totalEtaSeconds, 2);
   assert.equal(second.items[0].percent, 60);
 });
+
+test('stabiliser keeps last known downloads through errors and empty polls', () => {
+  const { createDownloadStabiliser } = require('../src/core/downloads');
+  const stabilise = createDownloadStabiliser();
+  const item = { id: 'radarr-1', app: 'radarr', title: 'Hope', state: 'copying', percent: 40 };
+  const ok = { sonarr: { ok: true }, radarr: { ok: true } };
+  let r = stabilise({ items: [item], recent: [], errors: [], apps: ok, totalSpeedBps: 1000, copyingBytes: 10 });
+  assert.deepEqual(r.items.map((i) => i.id), ['radarr-1']);
+  // App errors: item stays, first error not surfaced, totals kept.
+  r = stabilise({ items: [], recent: [], errors: ['Films could not be reached'], apps: { sonarr: { ok: true }, radarr: { ok: false, error: 'Films could not be reached' } } });
+  assert.deepEqual(r.items.map((i) => i.id), ['radarr-1']);
+  assert.equal(r.stale, true);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.totalSpeedBps, 1000);
+  // Repeated error is surfaced, item still shown.
+  r = stabilise({ items: [], recent: [], errors: ['Films could not be reached'], apps: { sonarr: { ok: true }, radarr: { ok: false, error: 'Films could not be reached' } } });
+  assert.deepEqual(r.items.map((i) => i.id), ['radarr-1']);
+  assert.deepEqual(r.errors, ['Films could not be reached']);
+  // Back again: fresh values, no stale flag.
+  r = stabilise({ items: [{ ...item, percent: 55 }], recent: [], errors: [], apps: ok });
+  assert.equal(r.items[0].percent, 55);
+  assert.equal(r.stale, false);
+});
+
+test('stabiliser debounces empty successful polls and removes after three', () => {
+  const { createDownloadStabiliser } = require('../src/core/downloads');
+  const stabilise = createDownloadStabiliser();
+  const item = { id: 'sonarr-1', app: 'sonarr', title: 'Show', state: 'downloading', percent: 10 };
+  const ok = { sonarr: { ok: true }, radarr: { ok: true } };
+  const empty = { items: [], recent: [], errors: [], apps: ok };
+  stabilise({ items: [item], recent: [], errors: [], apps: ok });
+  assert.equal(stabilise(empty).items.length, 1); // flicker
+  assert.equal(stabilise(empty).items.length, 1);
+  // Reappearing resets the count.
+  stabilise({ items: [item], recent: [], errors: [], apps: ok });
+  assert.equal(stabilise(empty).items.length, 1);
+  assert.equal(stabilise(empty).items.length, 1);
+  assert.equal(stabilise(empty).items.length, 0); // genuinely gone
+});
+
+test('stabiliser removes imported items at once and keeps order', () => {
+  const { createDownloadStabiliser } = require('../src/core/downloads');
+  const stabilise = createDownloadStabiliser();
+  const a = { id: 'radarr-1', app: 'radarr', title: 'Hope', state: 'copying' };
+  const b = { id: 'radarr-2', app: 'radarr', title: 'Gunche', state: 'copying' };
+  const ok = { radarr: { ok: true } };
+  stabilise({ items: [a, b], recent: [], errors: [], apps: ok });
+  // Queue returns reversed plus Hope imported: Gunche stays first, Hope goes now.
+  const r = stabilise({
+    items: [b], recent: [{ id: 'radarr-done-1', app: 'radarr', title: 'Hope', state: 'done' }],
+    errors: [], apps: ok,
+  });
+  assert.deepEqual(r.items.map((i) => i.id), ['radarr-2']);
+  assert.equal(r.stale, false);
+});

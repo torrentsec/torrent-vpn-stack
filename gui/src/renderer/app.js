@@ -1366,6 +1366,7 @@
     replace(box, [
       h('ul', { class: 'status-list', 'aria-label': 'Downloads' }, [...items.map(row), ...recent.map(row)]),
       copying,
+      downloads?.stale ? h('p', { class: 'hint' }, 'Showing the last known downloads while checking again.') : null,
       ...errors.map((e) => h('p', { class: 'hint' }, e)),
     ].filter(Boolean));
   }

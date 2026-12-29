@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.0.10 — 29 December 2026
+
+- Downloads page no longer flickers: downloads that came and went between
+  checks stay put. A failed check keeps that app's last known downloads
+  (with a "last known" note, and the error shown if it repeats), an item
+  missing from successful checks is removed only after three in a row, and
+  imported items still leave at once. Speed samples survive a flickering
+  check too.
+
 ## v1.0.9 — 29 December 2026
 
 - Maintenance status: maintained ad hoc, as and when needed — the
