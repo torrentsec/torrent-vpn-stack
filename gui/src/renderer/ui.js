@@ -200,7 +200,7 @@ const UI = (() => {
       : item?.percent != null ? item.percent / 100 : null;
     if (fraction === null) return null;
     fraction = Math.max(0, Math.min(1, fraction));
-    if (['copying', 'downloading'].includes(item?.state)) fraction = Math.min(fraction, 0.99);
+    if (['copying', 'downloading', 'importing'].includes(item?.state)) fraction = Math.min(fraction, 0.99);
     return fraction;
   }
 

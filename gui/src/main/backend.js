@@ -693,6 +693,7 @@ function createBackend({
       const checked = await verify(found.installDir, 1);
       const downloads = stabiliseDownloads(await fetchDownloads({
         configDir: found.settings.configDir, dataDir: found.settings.dataDir, stagingDirs: found.settings.stagingDirs,
+        mounts: found.settings.mounts ?? [],
         services: found.services, mode: found.mode, fetchImpl,
         seedbox: found.settings.seedbox, samples: downloadSamples,
       }).catch(() => ({

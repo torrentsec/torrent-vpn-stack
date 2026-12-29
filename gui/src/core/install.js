@@ -14,7 +14,7 @@ const {
 } = require('./providers');
 const { parseComposePs } = require('./docker');
 const { cleanupLimits, hasSeparateHttpPassword, parsePullStatus, validateSeedbox } = require('./seedbox');
-const { overrideStagingDirs } = require('./staging');
+const { overrideStagingDirs, overrideMounts } = require('./staging');
 
 // Same layout as scripts/setup.sh.
 const CONFIG_FOLDERS = Object.freeze(['qbittorrent', 'prowlarr', 'sonarr', 'radarr', 'lidarr', 'bazarr', 'jellyfin', 'plex', 'seerr', 'sabnzbd', 'recyclarr', 'seedbox-pull']);
@@ -122,9 +122,24 @@ function planInstall(choices = {}) {
 }
 
 function storageDirs(dir, env) {
+  const dataDir = path.resolve(dir, env.DATA_DIR || './data');
   return {
     configDir: path.resolve(dir, env.CONFIG_DIR || './config'),
-    dataDir: path.resolve(dir, env.DATA_DIR || './data'),
+    dataDir,
+    // Container path -> host folder, so Downloads can turn an app's root
+    // folder (/movies, /data/media/tv) and output path into folders it can
+    // watch while an import copies across drives. Override mounts come
+    // last: in compose they win over the base file for the same target.
+    mounts: [
+      { source: dataDir, target: '/data' },
+      ...[['MOVIES_DATA_DIR', 'movies'], ['TV_DATA_DIR', 'tv']]
+        .filter(([key]) => env[key])
+        .map(([key, name]) => ({
+          source: path.join(path.resolve(dir, env[key]), 'torrents', name),
+          target: `/data/torrents/${name}`,
+        })),
+      ...overrideMounts(dir, env),
+    ],
     // Download folders with a root of their own, if any.
     stagingDirs: [...new Set([
       ...[['MOVIES_DATA_DIR', 'movies'], ['TV_DATA_DIR', 'tv']]

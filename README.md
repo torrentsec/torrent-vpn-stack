@@ -127,7 +127,12 @@ Afterwards the app is a multi-page home for the stack (Calm Harbour theme):
   and the list is stabilised between checks, so a briefly unreachable app
   or empty queue does not make downloads come and go. Includes copies
   staging on a separate drive mounted
-  in `compose.override.yaml`; expandable
+  in `compose.override.yaml`, and the final import copy into your library
+  when staging and the library are on different drives (a hardlink is
+  impossible across drives, so Sonarr/Radarr copy; neither app reports
+  that copy, so Stack Setup measures the destination file growing in the
+  library folder — percentage, speed and time left, or no percentage at
+  all if the file cannot be seen); expandable
   details show connection, protocol, host, transport (HTTPS streams or SFTP),
   sizes, category, quality, indexer, paths and hash. Unknown values say
   “Not reported”, never a guess.

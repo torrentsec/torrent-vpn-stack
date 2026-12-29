@@ -306,3 +306,115 @@ test('stabiliser removes imported items at once and keeps order', () => {
   assert.deepEqual(r.items.map((i) => i.id), ['radarr-2']);
   assert.equal(r.stale, false);
 });
+
+test('import copy into the library shows real progress, speed and ETA', async (t) => {
+  const configDir = configWithKeys(t, ['radarr']);
+  const dataDir = tempDir(t);
+  const staging = tempDir(t);
+  const library = tempDir(t);
+  // Source on staging (another drive), destination growing in the library:
+  // the hardlink-fallback copy Radarr does not report.
+  const sourceFolder = path.join(staging, 'movies', 'Humint.2026.1080p');
+  fs.mkdirSync(sourceFolder, { recursive: true });
+  fs.writeFileSync(path.join(sourceFolder, 'Humint.2026.1080p.mkv'), Buffer.alloc(4000000));
+  const destFolder = path.join(library, 'Humint (2026)');
+  fs.mkdirSync(destFolder, { recursive: true });
+  const dest = path.join(destFolder, 'Humint (2026) [WEBDL-1080p].mkv');
+  fs.writeFileSync(dest, Buffer.alloc(1000000));
+  fs.mkdirSync(path.join(configDir, 'seedbox-pull'), { recursive: true });
+  fs.writeFileSync(path.join(configDir, 'seedbox-pull', 'ledger.tsv'),
+    'movies/Humint.2026.1080p/Humint.2026.1080p.mkv\t4000000\t1\n');
+  const record = {
+    id: 3, title: 'Humint.2026.1080p.WEB-DL', status: 'completed',
+    trackedDownloadState: 'importing', size: 4100000, sizeleft: 0,
+    outputPath: '/data/torrents/movies/Humint.2026.1080p',
+    movie: { title: 'Humint' }, downloadClient: 'qBittorrent',
+  };
+  const fetchImpl = async (url) => {
+    if (url.includes('/queue')) return jsonResponse({ records: [record] });
+    if (url.includes('/rootfolder')) return jsonResponse([{ path: '/movies' }]);
+    return jsonResponse({ records: [] });
+  };
+  const mounts = [
+    { source: dataDir, target: '/data' },
+    { source: staging, target: '/data/torrents' },
+    { source: library, target: '/movies' },
+  ];
+  const samples = new Map();
+  const first = await fetchDownloads({
+    configDir, dataDir, mounts, services: ['radarr'], mode: 'seedbox', fetchImpl, samples, now: Date.now(),
+  });
+  assert.equal(first.items[0].state, 'importing');
+  assert.equal(first.items[0].label, 'Copying into your library');
+  assert.equal(first.items[0].percent, 25); // 1MB of the 4MB source file, not the queue size
+  assert.equal(first.items[0].copiedBytes, 1000000);
+  assert.equal(first.items[0].size, 4000000);
+  assert.equal(first.items[0].details.importPath, dest);
+  assert.equal(first.items[0].details.speedBps, null); // first sample: measuring
+  assert.equal(first.measuringSpeed, true);
+
+  fs.writeFileSync(dest, Buffer.alloc(3000000));
+  const second = await fetchDownloads({
+    configDir, dataDir, mounts, services: ['radarr'], mode: 'seedbox', fetchImpl, samples,
+    now: Date.now() + 2000,
+  });
+  assert.equal(second.items[0].percent, 75);
+  assert.ok(second.items[0].details.speedBps > 0);
+  assert.match(second.items[0].details.speedSource, /copy into your library/);
+  assert.ok(second.items[0].details.etaSeconds >= 1);
+  assert.equal(second.totalSpeedBps, second.items[0].details.speedBps);
+});
+
+test('importing with no visible destination shows no invented percentage', async (t) => {
+  const configDir = configWithKeys(t, ['radarr']);
+  const library = tempDir(t);
+  // An old, complete copy from an earlier import must not read as copying.
+  const destFolder = path.join(library, 'Humint (2026)');
+  fs.mkdirSync(destFolder, { recursive: true });
+  const dest = path.join(destFolder, 'Humint (2026) [WEBDL-1080p].mkv');
+  fs.writeFileSync(dest, Buffer.alloc(2000000));
+  const old = new Date(Date.now() - 7 * 24 * 3600 * 1000);
+  fs.utimesSync(dest, old, old);
+  const record = {
+    id: 4, title: 'Humint.2026.1080p.WEB-DL', status: 'completed',
+    trackedDownloadState: 'importing', size: 4000000, sizeleft: 0,
+    movie: { title: 'Humint' },
+  };
+  const result = await fetchDownloads({
+    configDir, libraryDirs: { radarr: [library] }, services: ['radarr'], mode: 'vpn',
+    fetchImpl: async (url) => jsonResponse(url.includes('/queue') ? { records: [record] } : []),
+  });
+  assert.equal(result.items[0].label, 'Importing into your library');
+  assert.equal(result.items[0].percent, null); // was a flat, misleading 100%
+  assert.equal(result.items[0].copiedBytes, null);
+});
+
+test('container paths map through mounts, longest target wins', () => {
+  const { mapContainerPath, parseOverrideVolumeMounts } = (() => {
+    const downloads = require('../src/core/downloads');
+    const staging = require('../src/core/staging');
+    return { ...downloads, ...staging };
+  })();
+  const mounts = [
+    { source: '/data-host', target: '/data' },
+    { source: 'F:/stack-data/torrents', target: '/data/torrents' },
+    { source: 'D:/Movies', target: '/movies' },
+  ];
+  assert.equal(mapContainerPath('/movies/Humint (2026)', mounts),
+    path.join('D:/Movies', 'Humint (2026)'));
+  assert.equal(mapContainerPath('/data/torrents/movies/X', mounts),
+    path.join('F:/stack-data/torrents', 'movies', 'X'));
+  assert.equal(mapContainerPath('/data/media/movies', mounts),
+    path.join('/data-host', 'media', 'movies'));
+  assert.equal(mapContainerPath('/elsewhere', mounts), null);
+  const parsed = parseOverrideVolumeMounts([
+    'services:', '  radarr:', '    volumes:',
+    '      - D:/Movies:/movies',
+    '      - E:/TV Shows:/tv:ro',
+    '      - named-volume:/config',
+  ].join('\n'));
+  assert.deepEqual(parsed, [
+    { source: 'D:/Movies', target: '/movies' },
+    { source: 'E:/TV Shows', target: '/tv' },
+  ]);
+});

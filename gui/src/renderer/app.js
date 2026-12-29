@@ -1329,6 +1329,9 @@
         ['Protocol', text(d.protocol)],
         ['Total size', bytes(d.size ?? item.size)],
         ['Downloaded / copied', bytes(d.downloadedBytes)],
+        ['Import copy', d.importCopiedBytes
+          ? `${bytes(d.importCopiedBytes)} of ${bytes(d.importTotalBytes)} into your library` : 'Not reported'],
+        ['Import destination', text(d.importPath)],
         ['Remaining', bytes(d.remainingBytes)],
         ['Progress', d.percent === null || d.percent === undefined ? 'Not reported' : `${d.percent}%`],
         ['Speed', d.speedBps ? `${formatSpeed(d.speedBps)}${d.speedSource ? ` (${d.speedSource.toLowerCase()})` : ''}` : 'Not reported yet'],
@@ -1358,7 +1361,7 @@
         h('span', datasetKey ? { dataset: { [datasetKey]: '' } } : {}, value))
       : null);
     const row = (item) => {
-      const active = ['copying', 'downloading'].includes(item.state);
+      const active = ['copying', 'downloading', 'importing'].includes(item.state);
       const speed = item.details?.speedBps ? formatSpeed(item.details.speedBps) : active ? 'measuring…' : '';
       const eta = formatEta(item.details?.etaSeconds);
       const sizeLine = item.copiedBytes && item.size
@@ -1399,7 +1402,8 @@
     const summary = h('div', { class: 'downloads-summary' },
       h('div', { class: 'downloads-summary-main' },
         h('strong', {}, items.length ? [
-          ['downloading', 'downloading'], ['copying', 'copying home'], ['attention', 'need attention'],
+          ['downloading', 'downloading'], ['copying', 'copying home'],
+          ['importing', 'copying into your library'], ['attention', 'need attention'],
         ].map(([state, words]) => {
           const n = items.filter((i) => i.state === state).length;
           return n ? `${n} ${words}` : '';

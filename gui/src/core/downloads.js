@@ -63,6 +63,129 @@ const percentOf = (size, sizeleft) => {
   return Math.round(((size - left) / size) * 100);
 };
 
+const normName = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+/**
+ * Turn a path inside a container (/movies/Film (2026), /data/torrents/…)
+ * into the host folder mounted there, using the mount list from the
+ * install (base /data plus compose.override.yaml mounts). Longest target
+ * wins; a later mount wins a tie, matching compose override order.
+ */
+function mapContainerPath(containerPath, mounts = []) {
+  const target = String(containerPath ?? '').replace(/\\/g, '/');
+  if (!target.startsWith('/')) return null;
+  let best = null;
+  for (const mount of mounts) {
+    const t = String(mount.target ?? '').replace(/\/+$/, '') || '/';
+    if (target === t || target.startsWith(`${t}/`)) {
+      if (!best || t.length >= best.target.length) best = { source: mount.source, target: t };
+    }
+  }
+  if (!best) return null;
+  const rest = target.slice(best.target.length).split('/').filter(Boolean);
+  return rest.length ? path.join(best.source, ...rest) : best.source;
+}
+
+const VIDEO_FILE = /\.(mkv|mp4|m4v|avi|mov|webm|ts|m2ts|wmv)(\.partial)?$/i;
+
+/** Largest video file at a host path (a file, or a folder searched 2 deep). */
+async function largestVideoFile(hostPath, fsImpl) {
+  if (!hostPath) return null;
+  let best = null;
+  const consider = async (full) => {
+    const stat = await fsImpl.stat(full).catch(() => null);
+    if (stat?.isFile() && (!best || stat.size > best.size)) {
+      best = { path: full, size: stat.size, mtimeMs: stat.mtimeMs };
+    }
+  };
+  const walk = async (dir, depth) => {
+    let entries;
+    try { entries = await fsImpl.readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory() && depth < 2) await walk(full, depth + 1);
+      else if (entry.isFile() && VIDEO_FILE.test(entry.name)) await consider(full);
+    }
+  };
+  const stat = await fsImpl.stat(hostPath).catch(() => null);
+  if (!stat) return null;
+  if (stat.isFile()) { await consider(hostPath); return best; }
+  await walk(hostPath, 0);
+  return best;
+}
+
+/**
+ * The file an import is copying into the library right now, if it can be
+ * seen. When staging and the library are on different drives a hardlink
+ * is impossible, so Sonarr/Radarr copy instead — and neither app reports
+ * that copy's progress. The destination file growing in the library
+ * folder is the progress: its size against the source file's size.
+ * Only folders matching the film/show name are looked inside, and a
+ * file only counts if it was touched recently or has grown since the
+ * last check, so an old complete copy is never shown as copying.
+ */
+async function findImportCopy(app, record, libraryDirs, context) {
+  const names = [record.movie?.title, record.series?.title, record.title]
+    .filter(Boolean).map(normName).filter(Boolean);
+  if (!names.length || !libraryDirs.length) return null;
+  const episode = /s(\d{1,2})e(\d{1,3})/i.exec(record.title ?? '');
+  const episodeTag = episode
+    ? `s${episode[1].padStart(2, '0')}e${episode[2].padStart(2, '0')}` : null;
+  const source = await largestVideoFile(
+    mapContainerPath(record.outputPath, context.mounts), context.fsImpl);
+  const total = source?.size || Number(record.size) || null;
+  const id = `${app}-${record.id ?? record.title}`;
+  const candidates = [];
+  const consider = async (full) => {
+    const stat = await context.fsImpl.stat(full).catch(() => null);
+    if (!stat?.isFile() || stat.size <= 0) return;
+    if (total && stat.size > total * 1.05) return;
+    const previous = context.samples?.get(`${id}-import:${full}`);
+    const grown = previous && stat.size > previous.bytes;
+    const recent = context.now - stat.mtimeMs < 90 * 60 * 1000;
+    if (!grown && !recent) return;
+    candidates.push({ path: full, size: stat.size, mtimeMs: stat.mtimeMs, grown: Boolean(grown) });
+  };
+  const walk = async (dir, depth) => {
+    let entries;
+    try { entries = await context.fsImpl.readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory() && depth < 2) await walk(full, depth + 1);
+      else if (entry.isFile() && VIDEO_FILE.test(entry.name)) await consider(full);
+    }
+  };
+  for (const libraryDir of libraryDirs) {
+    let entries;
+    try { entries = await context.fsImpl.readdir(libraryDir, { withFileTypes: true }); } catch { continue; }
+    for (const entry of entries) {
+      const entryNorm = normName(entry.name);
+      // Library folders are "Title (Year)"; queue titles are release names
+      // ("Title.2026.1080p…", "Show S01E01…"). Match on a shared token
+      // prefix, allowing a trailing year on the folder side.
+      const matches = names.some((name) => {
+        if (entryNorm.startsWith(name) || name.startsWith(entryNorm)) return true;
+        const a = entryNorm.split(' '); const b = name.split(' ');
+        let common = 0;
+        while (common < a.length && common < b.length && a[common] === b[common]) common += 1;
+        return common >= 2 && a.slice(common).every((token) => /^\d{4}$/.test(token));
+      });
+      if (!matches) continue;
+      const full = path.join(libraryDir, entry.name);
+      if (entry.isDirectory()) await walk(full, 0);
+      else if (VIDEO_FILE.test(entry.name)) await consider(full);
+    }
+  }
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => {
+    const tag = (c) => (episodeTag && normName(path.basename(c.path)).replace(/ /g, '').includes(episodeTag) ? 1 : 0);
+    return tag(b) - tag(a) || Number(b.grown) - Number(a.grown)
+      || b.mtimeMs - a.mtimeMs || b.size - a.size;
+  });
+  const chosen = candidates[0];
+  return { path: chosen.path, size: chosen.size, total };
+}
+
 /** Plain-words state for one queue record. */
 function stateLabel(record, { mode, copied }) {
   const status = String(record.status ?? '').toLowerCase();
@@ -95,7 +218,9 @@ function queueItem(app, record, context) {
   const outputName = String(record.outputPath ?? '').split(/[\\/]/).filter(Boolean).pop() ?? '';
   const copied = context.copiedTitles.has(title)
     || [...context.copiedPaths].some((p) => p.includes(title) || (outputName && p.includes(outputName)));
-  const { state, label } = stateLabel(record, { mode: context.mode, copied });
+  const { state, label: baseLabel } = stateLabel(record, { mode: context.mode, copied });
+  const importCopy = state === 'importing' ? context.importCopies?.get(`${app}-${record.id ?? title}`) ?? null : null;
+  const label = importCopy ? 'Copying into your library' : baseLabel;
   const norm = (v) => String(v).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const partialsForItem = (context.partials ?? []).filter((f) => {
     const p = norm(f.path);
@@ -105,26 +230,34 @@ function queueItem(app, record, context) {
     ? { path: partialsForItem[0].path, size: partialsForItem.reduce((sum, f) => sum + f.size, 0) }
     : null;
   const id = `${app}-${record.id ?? title}`;
-  const copiedBytes = state === 'copying' && partial ? partial.size : null;
-  const downloadedBytes = state === 'copying' ? copiedBytes
+  const copiedBytes = state === 'copying' && partial ? partial.size
+    : importCopy ? importCopy.size : null;
+  const importTotal = importCopy?.total || size || null;
+  const downloadedBytes = state === 'copying' || importCopy ? copiedBytes
     : size > 0 ? Math.max(0, size - sizeleft) : null;
   const remainingBytes = state === 'copying'
     ? (partial && size > 0 ? Math.max(0, size - partial.size) : null)
-    : size > 0 ? sizeleft : null;
+    : importCopy
+      ? (importTotal ? Math.max(0, importTotal - importCopy.size) : null)
+      : size > 0 ? sizeleft : null;
   // Speed: an app-reported rate if there is one, else measured progress
   // between dashboard polls (partial growth while copying, sizeleft
   // shrinking while downloading). Samples live in the backend.
   let speedBps = Number(record.downloadSpeed ?? record.speed) || null;
   let speedSource = speedBps ? 'Reported by the app' : null;
   if (!speedBps && downloadedBytes !== null && context.samples) {
-    const measured = sampleSpeed(context.samples.get(id), { bytes: downloadedBytes, at: context.now });
-    context.samples.set(id, measured.sample);
+    const sampleKey = importCopy ? `${id}-import:${importCopy.path}` : id;
+    const measured = sampleSpeed(context.samples.get(sampleKey), { bytes: downloadedBytes, at: context.now });
+    context.samples.set(sampleKey, measured.sample);
     speedBps = measured.speedBps;
-    speedSource = speedBps ? (state === 'copying' ? 'Measured from the copy home' : 'Measured between checks') : null;
+    speedSource = speedBps
+      ? (importCopy ? 'Measured from the copy into your library'
+        : state === 'copying' ? 'Measured from the copy home' : 'Measured between checks')
+      : null;
   }
   const etaSeconds = speedBps && remainingBytes !== null
     ? Math.round(remainingBytes / speedBps)
-    : state === 'copying' ? null // app timeleft is for the seedbox download, already done
+    : state === 'copying' || state === 'importing' ? null // app timeleft is for the download, already done
     : parseTimeleft(record.timeleft)
       ?? (record.estimatedCompletionTime
         ? Math.max(0, Math.round((Date.parse(record.estimatedCompletionTime) - context.now) / 1000)) || null
@@ -132,9 +265,14 @@ function queueItem(app, record, context) {
   const { connection, transport } = connectionWords(context.mode, context.seedbox);
   const messages = (record.statusMessages ?? [])
     .flatMap((m) => [m.title, ...(m.messages ?? [])]).filter(Boolean);
+  // Importing used to show a flat 100% for the whole cross-drive copy.
+  // Now it shows the destination file's real progress when that file can
+  // be seen, and no percentage at all when it cannot — never a guess.
   const percent = state === 'copying'
     ? (partial && size > 0 ? Math.min(99, Math.floor((partial.size / size) * 100)) : null)
-    : state === 'importing' ? 100 : percentOf(size, sizeleft);
+    : state === 'importing'
+      ? (importCopy && importTotal ? Math.min(99, Math.floor((importCopy.size / importTotal) * 100)) : null)
+      : percentOf(size, sizeleft);
   return {
     id,
     app,
@@ -144,7 +282,7 @@ function queueItem(app, record, context) {
     label,
     percent,
     copiedBytes,
-    size,
+    size: importCopy && importTotal ? importTotal : size,
     sizeleft,
     timeleft: record.timeleft || null,
     downloadClient: record.downloadClient || null,
@@ -173,6 +311,9 @@ function queueItem(app, record, context) {
       size: size || null,
       downloadedBytes,
       copiedBytes,
+      importCopiedBytes: importCopy?.size ?? null,
+      importTotalBytes: importCopy ? importTotal : null,
+      importPath: importCopy?.path ?? null,
       remainingBytes,
       percent,
       speedBps,
@@ -232,9 +373,40 @@ async function appDownloads(app, { configDir, http, context, fsImpl }) {
   if (!key) return { items: [], recent: [], error: `${APPS[app].label} has not created its settings yet.` };
   const base = `http://127.0.0.1:${APPS[app].port}`;
   const headers = { 'X-Api-Key': key };
-  const queue = await http.request(`${base}/api/${APPS[app].api}/queue?pageSize=50`, { headers });
+  const include = app === 'radarr' ? 'includeMovie=true' : 'includeSeries=true&includeEpisode=true';
+  const queue = await http.request(`${base}/api/${APPS[app].api}/queue?pageSize=50&${include}`, { headers });
   if (!queue.ok) throw new Error(`${APPS[app].label} did not answer.`);
   const records = queue.body?.records ?? (Array.isArray(queue.body) ? queue.body : []);
+  // For anything importing, look for the destination file growing in the
+  // library (the cross-drive copy neither app reports). Library folders
+  // come from the app's own root folders mapped through the install's
+  // mounts, with the standard data/media folder as a fallback.
+  const importing = records.filter((record) => {
+    const title = record.title || record.series?.title || record.movie?.title || 'Download';
+    const outputName = String(record.outputPath ?? '').split(/[\\/]/).filter(Boolean).pop() ?? '';
+    const copied = [...context.copiedPaths].some((p) => p.includes(title) || (outputName && p.includes(outputName)));
+    return stateLabel(record, { mode: context.mode, copied }).state === 'importing';
+  });
+  if (importing.length) {
+    const libraryDirs = [...(context.libraryDirs?.[app] ?? [])];
+    try {
+      const roots = await http.request(`${base}/api/${APPS[app].api}/rootfolder`, { headers });
+      if (roots.ok && Array.isArray(roots.body)) {
+        for (const root of roots.body) {
+          const host = mapContainerPath(root.path, context.mounts);
+          if (host && !libraryDirs.includes(host)) libraryDirs.push(host);
+        }
+      }
+    } catch { /* root folders are a nicety; the fallback below may still work */ }
+    if (context.dataDir) {
+      const fallback = path.join(context.dataDir, 'media', app === 'radarr' ? 'movies' : 'tv');
+      if (!libraryDirs.includes(fallback)) libraryDirs.push(fallback);
+    }
+    for (const record of importing) {
+      const found = await findImportCopy(app, record, libraryDirs, context).catch(() => null);
+      if (found) context.importCopies.set(`${app}-${record.id ?? record.title}`, found);
+    }
+  }
   const items = records.map((record) => queueItem(app, record, context));
 
   let recent = [];
@@ -269,7 +441,8 @@ async function appDownloads(app, { configDir, http, context, fsImpl }) {
  *   copyingBytes: number|null}} Never throws.
  */
 async function fetchDownloads({
-  configDir, dataDir = null, stagingDirs = [], services = [], mode = 'vpn', fetchImpl = fetch, fsImpl = fs.promises,
+  configDir, dataDir = null, stagingDirs = [], mounts = [], libraryDirs = null,
+  services = [], mode = 'vpn', fetchImpl = fetch, fsImpl = fs.promises,
   seedbox = {}, samples = new Map(), now = Date.now(),
 } = {}) {
   const http = httpClient(fetchImpl, 5000);
@@ -282,7 +455,13 @@ async function fetchDownloads({
     } catch { /* no adaptive state yet: streams start at 4 */ }
   }
   const partials = mode === 'seedbox' ? await partialFiles(dataDir, stagingDirs, fsImpl) : [];
-  const context = { mode, copiedPaths: paths, copiedTitles: new Set(), partials, seedbox, samples, now };
+  const context = {
+    mode, copiedPaths: paths, copiedTitles: new Set(), partials, seedbox, samples, now,
+    mounts: mounts.length ? mounts : (dataDir ? [{ source: dataDir, target: '/data' }] : []),
+    libraryDirs: Array.isArray(libraryDirs)
+      ? { sonarr: libraryDirs, radarr: libraryDirs } : (libraryDirs ?? {}),
+    dataDir, fsImpl, importCopies: new Map(),
+  };
   const wanted = Object.keys(APPS).filter((app) => services.includes(app));
   const results = await Promise.all(wanted.map(async (app) => {
     try {
@@ -296,7 +475,7 @@ async function fetchDownloads({
   // briefly returning empty); only forget samples that are plainly old.
   for (const [key, sample] of samples) if (!(now - (sample?.at ?? 0) < 120000)) samples.delete(key);
   const items = results.flatMap((r) => r.items);
-  const active = items.filter((i) => ['copying', 'downloading'].includes(i.state));
+  const active = items.filter((i) => ['copying', 'downloading', 'importing'].includes(i.state));
   const totalSpeedBps = active.reduce((sum, i) => sum + (i.details?.speedBps || 0), 0) || null;
   const totalRemaining = active.every((i) => i.details?.remainingBytes !== null && i.details?.remainingBytes !== undefined)
     ? active.reduce((sum, i) => sum + i.details.remainingBytes, 0) : null;
@@ -395,4 +574,4 @@ function createDownloadStabiliser({ missesRequired = 3 } = {}) {
   };
 }
 
-module.exports = { fetchDownloads, createDownloadStabiliser, percentOf, stateLabel, sampleSpeed, parseTimeleft, connectionWords };
+module.exports = { fetchDownloads, createDownloadStabiliser, percentOf, stateLabel, sampleSpeed, parseTimeleft, connectionWords, mapContainerPath, findImportCopy };

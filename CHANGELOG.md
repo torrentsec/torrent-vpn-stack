@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.2.1 — 29 December 2026
+
+- Downloads now shows the import copy into your library. When staging and
+  the library are on different drives, Sonarr/Radarr cannot hardlink, so
+  they copy — and neither app reports that copy's progress, which used to
+  show as a flat 100% with "under a minute" for the whole copy. Stack
+  Setup now watches the destination file growing in the library folder
+  (found via each app's root folders and the mounts in
+  `compose.override.yaml`, so a library on its own drive works) and shows
+  real percentage, copied size, measured speed and time left, in the card,
+  the summary totals and Details. If the destination file cannot be seen,
+  no percentage is shown rather than a guessed one, and an old complete
+  copy is never shown as copying.
+
 ## v1.2.0 — 29 December 2026
 
 - Docker hardening from an audit against industry practice. Every image
