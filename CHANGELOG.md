@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.2.0 — 29 December 2026
+
+- Docker hardening from an audit against industry practice. Every image
+  is pinned by digest (pins move with Stack Setup releases, so an upstream
+  publish never lands unattended), Watchtower is report-only instead of
+  recreating containers nightly, and Bazarr, FlareSolverr, Recyclarr and
+  seedbox-pull gained healthchecks so Autoheal covers every service.
+- Containers drop all Linux capabilities (adding back only the few an
+  image needs to start and drop to your user), cannot gain new
+  privileges, get 60 seconds to shut down cleanly so databases are not
+  cut off, and run under generous memory/PID guardrails.
+- FlareSolverr's config is a named volume, so it survives recreation
+  instead of being orphaned in an anonymous volume.
+
 ## v1.1.1 — 29 December 2026
 
 - Downloads bars now glide between confirmed values and stop, instead of

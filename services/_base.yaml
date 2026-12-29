@@ -4,6 +4,18 @@ services:
   # Settings every container gets.
   base:
     restart: unless-stopped
+    # Hardening defaults: no privilege escalation, no Linux capabilities
+    # (services that need one add it back explicitly), a minute to shut
+    # down cleanly so databases are not cut off, and generous memory/PID
+    # guardrails so a wedged container cannot exhaust the host.
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    stop_grace_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          pids: 512
     environment:
       TZ: ${TZ:-Etc/UTC}
     logging:
@@ -21,6 +33,9 @@ services:
   # LinuxServer.io images: run as your user so files stay editable.
   lsio:
     extends: base
+    # LinuxServer images start as root, fix ownership, then drop to
+    # PUID/PGID: these are the capabilities that step needs.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     environment:
       PUID: ${PUID:-1000}
       PGID: ${PGID:-1000}

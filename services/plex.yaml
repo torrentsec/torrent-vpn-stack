@@ -5,11 +5,18 @@
 services:
   plex:
     extends: { file: services/_base.yaml, service: base }
-    # latest, like the other images here. The "public" and "beta" tags are
+    # Pinned by digest like the other images. The "public" and "beta" tags are
     # avoided because they download Plex again when the container starts.
-    image: plexinc/pms-docker:latest
+    image: plexinc/pms-docker:latest@sha256:78be67b5a53da4ca21c9c78614486b9e54a39715f2c4eb558b451c7ff49e02ff # pinned by digest; bumped with Stack Setup releases
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+          pids: 1024
     container_name: plex
     profiles: [plex]
+    # Starts as root, fixes ownership, then drops to PLEX_UID/PLEX_GID.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     environment:
       # This image's own names for PUID and PGID.
       PLEX_UID: ${PUID:-1000}

@@ -5,13 +5,11 @@
 services:
   seedbox-pull:
     extends: { file: services/_base.yaml, service: base }
-    image: rclone/rclone:1 # v1 line: fixes without breaking changes
+    image: rclone/rclone:1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134 # pinned by digest; bumped with Stack Setup releases
     container_name: seedbox-pull
     # Your user, so Sonarr and Radarr can hardlink the files. It must also be
     # able to read the SSH key.
     user: ${PUID:-1000}:${PGID:-1000}
-    security_opt: [no-new-privileges:true]
-    cap_drop: [ALL]
     # Router/AdGuard DNS intermittently fails external lookups; seedbox
     # hostname resolution must not depend on it.
     dns: [1.1.1.1, 9.9.9.9]
@@ -61,3 +59,10 @@ services:
         read_only: true
         bind:
           create_host_path: false
+    healthcheck:
+      # The pull loop is PID 1 and its state folder must stay writable.
+      # A long copy is healthy, so this does not check copy progress.
+      test: [CMD-SHELL, "grep -q seedbox-pull /proc/1/cmdline && test -w /state"]
+      interval: 60s
+      timeout: 5s
+      start_period: 30s

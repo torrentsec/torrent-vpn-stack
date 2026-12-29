@@ -6,12 +6,13 @@
 #
 # It reads config/recyclarr/recyclarr.yml. scripts/setup.sh and the desktop
 # app create that file from config-templates/recyclarr.yml if it is missing;
-# fill in your Sonarr/Radarr API keys there. No web UI, so no ports and no
-# healthcheck: it runs on a schedule inside the container and logs each sync.
+# fill in your Sonarr/Radarr API keys there. No web UI, so no ports. The
+# healthcheck only proves the binary runs and its config is readable; sync
+# results are in the logs.
 services:
   recyclarr:
     extends: { file: services/_base.yaml, service: base }
-    image: ghcr.io/recyclarr/recyclarr:8
+    image: ghcr.io/recyclarr/recyclarr:8@sha256:3e9c41b9ec29bbf65fe846864058730d321a21f7695d8c0d9437b73e34d50ad9 # pinned by digest; bumped with Stack Setup releases
     container_name: recyclarr
     profiles: [recyclarr]
     environment:
@@ -20,3 +21,8 @@ services:
       PGID: ${PGID:-1000}
     volumes:
       - ${CONFIG_DIR:-./config}/recyclarr:/config
+    healthcheck:
+      test: [CMD-SHELL, "test -r /config/recyclarr.yml && recyclarr --version >/dev/null"]
+      interval: 300s
+      timeout: 10s
+      start_period: 60s

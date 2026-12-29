@@ -3,7 +3,7 @@
 services:
   radarr:
     extends: { file: services/_base.yaml, service: lsio }
-    image: lscr.io/linuxserver/radarr:latest
+    image: lscr.io/linuxserver/radarr:latest@sha256:19c62708aa10459ab1a71261e0b3d4827f619a08a6b0d9b10deea854b587f25a # pinned by digest; bumped with Stack Setup releases
     container_name: radarr
     profiles: [radarr, all]
     ports:

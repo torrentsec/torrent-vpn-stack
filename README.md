@@ -510,6 +510,17 @@ both); SABnzbd does nothing without a paid Usenet provider; Recyclarr
 overwrites quality profiles; Autoheal and Watchtower mount the Docker socket.
 After changing the list, run `docker compose up -d --remove-orphans`.
 
+**Hardening defaults.** Every container image is pinned by digest, so the
+stack you run is the stack that was tested; pins move with Stack Setup
+releases rather than whenever an upstream publishes. Containers drop all
+Linux capabilities (adding back only the few an image needs to start),
+cannot gain new privileges, get 60 seconds to shut down cleanly, and run
+under generous memory/PID guardrails. Every service has a healthcheck, so
+Autoheal can restart a wedged one. Watchtower, if you enable it, only
+reports that a newer image exists — updating stays a deliberate Stack
+Setup update. Autoheal and Watchtower still mount the Docker socket, which
+is root-equivalent on the host; that is why both are opt-in.
+
 | Profile        | What it does                                       | Web UI |
 |----------------|----------------------------------------------------|--------|
 | *(always on)*  | **qBittorrent** behind **Gluetun**. In [seedbox mode](#seedbox-mode), **seedbox-pull** instead. | `:8080` (VPN mode) |
@@ -525,7 +536,7 @@ After changing the list, run `docker compose up -d --remove-orphans`.
 | `sabnzbd`      | Usenet downloads. Not part of `all`; needs a paid Usenet provider and an indexer. Does not use the VPN (Usenet is SSL-encrypted to the provider). | `:8085` |
 | `recyclarr`    | Syncs TRaSH Guides quality profiles into Sonarr/Radarr, **overwriting** those profiles. Not part of `all`. | none |
 | `autoheal`     | Restarts containers whose healthcheck fails. Mounts the Docker socket, so it is opt-in only. | none |
-| `watchtower`   | Nightly automatic image updates. Mounts the Docker socket, so it is opt-in only. | none |
+| `watchtower`   | Nightly update checks, report-only: it never recreates a container unattended. Mounts the Docker socket, so it is opt-in only. | none |
 
 **Usenet (SABnzbd).** An alternative to torrents: downloads come from a paid
 Usenet provider over SSL, so SABnzbd does not go through the VPN. You also need
@@ -728,7 +739,7 @@ All settings live in `.env`. The full list with comments is in
 | `DATA_DIR` | `./data` | Torrents and media. Must be one filesystem for hardlinks to work. |
 | `MOVIES_DATA_DIR` / `TV_DATA_DIR` | *(empty: use `DATA_DIR`)* | Optional roots for movie and TV [downloads on separate drives](#downloads-on-separate-drives). |
 | `PLEX_CLAIM` | *(empty)* | Optional. Links a new Plex server to your account on its first start. Stops working within minutes. See [Jellyfin or Plex](#jellyfin-or-plex). |
-| `WATCHTOWER_SCHEDULE` | `0 0 4 * * *` | When Watchtower checks for updates (6-field cron). |
+| `WATCHTOWER_SCHEDULE` | `0 0 4 * * *` | When Watchtower checks for updates (6-field cron). Report-only; it does not apply them. |
 
 In VPN mode, if `GSP_GTN_API_KEY` is empty, Compose stops with an error that names it. Compose
 doesn't check the VPN sign-in, because each provider needs different values.

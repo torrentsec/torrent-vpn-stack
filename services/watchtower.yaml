@@ -1,5 +1,7 @@
-# Watchtower: pulls new images nightly and recreates containers that carry the
-# watchtower label (every service in this stack). Uses the maintained
+# Watchtower: checks nightly for new images and reports them; monitor-only,
+# so it never recreates a container unattended. Images here are pinned by
+# digest and move with Stack Setup releases, so an update is a deliberate
+# app update, not a surprise at 04:00. Uses the maintained
 # nickfedor fork; the original containrrr image is no longer maintained.
 # It needs the Docker socket, which is root-equivalent on the host: only turn
 # it on if you accept that. Toggle: add "watchtower" to COMPOSE_PROFILES.
@@ -7,12 +9,12 @@
 services:
   watchtower:
     extends: { file: services/_base.yaml, service: base }
-    image: nickfedor/watchtower:latest
+    image: nickfedor/watchtower:latest@sha256:d73802645e00afd97d38318b2405879a1f6b44824f415bc72ffa03c06c8b1d05 # pinned by digest; bumped with Stack Setup releases
     container_name: watchtower
     profiles: [watchtower]
     environment:
       WATCHTOWER_LABEL_ENABLE: "true"
-      WATCHTOWER_CLEANUP: "true"
+      WATCHTOWER_MONITOR_ONLY: "true"
       WATCHTOWER_SCHEDULE: ${WATCHTOWER_SCHEDULE:-0 0 4 * * *}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

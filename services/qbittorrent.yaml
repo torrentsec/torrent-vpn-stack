@@ -3,7 +3,12 @@
 services:
   qbittorrent:
     extends: { file: services/_base.yaml, service: lsio }
-    image: lscr.io/linuxserver/qbittorrent:latest
+    image: lscr.io/linuxserver/qbittorrent:latest@sha256:5f60c84225b8798b5e5d80773b5f9788858062ae925984be76718bea912f32a7 # pinned by digest; bumped with Stack Setup releases
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+          pids: 1024
     container_name: qbittorrent
     network_mode: service:gluetun
     depends_on:

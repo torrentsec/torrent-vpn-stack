@@ -7,7 +7,7 @@
 services:
   sabnzbd:
     extends: { file: services/_base.yaml, service: lsio }
-    image: lscr.io/linuxserver/sabnzbd:latest
+    image: lscr.io/linuxserver/sabnzbd:latest@sha256:361b58afad0cd626c467b70ee96380e8d06b7770146d5013271245fa3cc9590a # pinned by digest; bumped with Stack Setup releases
     container_name: sabnzbd
     profiles: [sabnzbd]
     ports:

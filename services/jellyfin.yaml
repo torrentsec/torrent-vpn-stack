@@ -3,7 +3,12 @@
 services:
   jellyfin:
     extends: { file: services/_base.yaml, service: lsio }
-    image: lscr.io/linuxserver/jellyfin:latest
+    image: lscr.io/linuxserver/jellyfin:latest@sha256:fde80fd0b765cc26d60ae1d61ad33c486c04c76a2f1bce0eb9abacd1febf4448 # pinned by digest; bumped with Stack Setup releases
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+          pids: 1024
     container_name: jellyfin
     profiles: [jellyfin, all]
     ports:
