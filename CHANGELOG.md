@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v1.3.1 — 30 December 2026
+
+- Muse API errors now surface the plain-words problem instead of a
+  generic "status unavailable".
 
 - Muse integration: optional localhost-only, token-protected API in Stack
   Setup (`STACK_SETUP_MUSE_TOKEN`) serving sanitised stack status, a
