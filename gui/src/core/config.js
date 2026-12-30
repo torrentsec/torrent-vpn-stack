@@ -87,6 +87,15 @@ const SERVICES = Object.freeze([
     optional: true,
   },
   {
+    id: 'media-gateway',
+    appName: 'Media gateway',
+    plainName: 'Agent requests',
+    outcome: 'Lets your personal agent request films and shows and check the queue.',
+    port: null,
+    internal: true,
+    optional: true,
+  },
+  {
     id: 'jellyfin',
     appName: 'Jellyfin',
     plainName: 'Jellyfin player',
@@ -167,7 +176,7 @@ const OPTIONAL = Object.freeze(SERVICES.filter((s) => s.optional).map((s) => s.i
 // Docker-socket apps, not plex (jellyfin already does that job), not sabnzbd
 // (useless without a paid Usenet provider) and not recyclarr (it overwrites
 // quality profiles).
-const ALL_PROFILE = Object.freeze(OPTIONAL.filter((id) => !['plex', 'sabnzbd', 'recyclarr', 'autoheal', 'watchtower'].includes(id)));
+const ALL_PROFILE = Object.freeze(OPTIONAL.filter((id) => !['plex', 'sabnzbd', 'recyclarr', 'autoheal', 'watchtower', 'media-gateway'].includes(id)));
 
 const PRESETS = Object.freeze({
   'just-downloads': Object.freeze([]),

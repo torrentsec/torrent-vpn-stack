@@ -17,7 +17,7 @@ const { cleanupLimits, hasSeparateHttpPassword, parsePullStatus, validateSeedbox
 const { overrideStagingDirs, overrideMounts } = require('./staging');
 
 // Same layout as scripts/setup.sh.
-const CONFIG_FOLDERS = Object.freeze(['qbittorrent', 'prowlarr', 'sonarr', 'radarr', 'lidarr', 'bazarr', 'jellyfin', 'plex', 'seerr', 'sabnzbd', 'recyclarr', 'seedbox-pull']);
+const CONFIG_FOLDERS = Object.freeze(['qbittorrent', 'prowlarr', 'sonarr', 'radarr', 'lidarr', 'bazarr', 'jellyfin', 'plex', 'seerr', 'sabnzbd', 'recyclarr', 'seedbox-pull', 'media-gateway']);
 const DATA_FOLDERS = Object.freeze([
   'torrents/incomplete', 'torrents/tv', 'torrents/movies', 'torrents/music',
   'media/tv', 'media/movies', 'media/music',

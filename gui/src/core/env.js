@@ -60,6 +60,7 @@ const ENV_KEYS = Object.freeze([
   { key: 'TV_DATA_DIR' },
   { key: 'PLEX_CLAIM', comment: 'Optional: links a new Plex server to your account on its first start. Normally empty.' },
   { key: 'WATCHTOWER_SCHEDULE', comment: 'When automatic updates run, if enabled (6-field cron).' },
+  { key: 'MEDIA_GATEWAY_PORT', comment: 'Port for the agent media gateway, on this computer only.' },
   { key: 'HW_TRANSCODING', comment: 'on = Jellyfin/Plex may use the graphics chip (Linux /dev/dri). Off unless you turn it on.' },
 ]);
 
@@ -213,6 +214,7 @@ function defaultsForPlatform({ platform = process.platform, uid, gid, timeZone }
     TV_DATA_DIR: '',
     PLEX_CLAIM: '',
     WATCHTOWER_SCHEDULE: '0 0 4 * * *',
+    MEDIA_GATEWAY_PORT: '8770',
     HW_TRANSCODING: 'off',
   };
 }

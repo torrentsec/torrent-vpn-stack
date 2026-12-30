@@ -44,3 +44,42 @@ only after the user picks one. Mutating actions are flagged
 Poll `/muse/v1/health-feed` from your health collector and merge it with
 host metrics: `ok: false` plus `needsAttention` names is the whole
 alert. Poll no faster than every minute; each call runs a status check.
+
+## Media gateway (app-level requests)
+
+The GUI API above answers "is the stack OK?". For "get me this film" the
+agent talks to the **media gateway**: a small headless container
+(`media-gateway/`, profile `media-gateway`, 127.0.0.1:8770) that holds the
+Radarr/Sonarr/Prowlarr/Bazarr keys itself and exposes a narrow, sanitised
+API. It runs whether or not the GUI is open, and the GUI can still restart
+Docker when the gateway is down. App keys are full admin, so the limits are
+enforced in gateway code, not in agent prompts:
+
+- **No delete endpoint, no generic proxy, no upstream JSON passthrough.**
+  Deletions stay in the app UIs.
+- **Per-person tokens, hashes only** in `config/media-gateway/tokens.json`:
+  `{"daniel": {"hash": "<sha256>", "role": "admin"}, "guest": {"hash":
+  "<sha256>", "role": "requester"}}`. Requesters can search, request, and
+  see only their own requests; queue/indexers/now-playing/subtitles are
+  admin-only (403 otherwise).
+- Requests are idempotent (checked by TMDB/TVDB id before writing, never
+  blindly retried), disk-guarded, rate-limited, cached, and audited to
+  `config/media-gateway/data/requests.jsonl`. One app down returns a
+  partial result with `degraded: [...]`, not a failure.
+- qBittorrent is deliberately not exposed: Radarr/Sonarr queues already
+  report download progress. Plex now-playing/refresh need `PLEX_TOKEN`.
+
+| Method | Path | Role |
+|---|---|---|
+| GET | `/v1/health` | any |
+| GET | `/v1/search?type=movie\|tv&q=` | any |
+| POST | `/v1/requests` `{type, id, seasons?}` | any |
+| GET | `/v1/requests` | any (own only unless admin) |
+| GET | `/v1/queue`, `/v1/library/search?q=`, `/v1/now-playing` | admin |
+| GET | `/v1/subtitles/missing`, POST `/v1/subtitles/search` | admin |
+| GET | `/v1/indexers`, POST `/v1/library/refresh` | admin |
+
+Reach it from another machine over SSH/VPN only; never port-forward it.
+Hardware stays separate: SMART in the health collector, UPS shutdown local
+to the box, Wake-on-LAN from the router, AMT as break-glass for the owner
+only — none of it exposed to the agent.

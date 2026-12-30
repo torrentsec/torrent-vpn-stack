@@ -1,0 +1,34 @@
+# Media gateway: narrow, token-scoped API over Radarr/Sonarr/Prowlarr/
+# Bazarr/Plex for a personal agent (movie/TV requests, queue, subtitles,
+# library, now playing). No delete endpoint exists. See docs/muse.md.
+# Toggle: add "media-gateway" to COMPOSE_PROFILES in .env, and create
+# config/media-gateway/tokens.json (token hashes only) first.
+services:
+  media-gateway:
+    extends: { file: services/_base.yaml, service: base }
+    image: node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 # pinned by digest; bumped with Stack Setup releases
+    container_name: media-gateway
+    profiles: [media-gateway]
+    command: ["node", "/app/server.js"]
+    ports:
+      - 127.0.0.1:${MEDIA_GATEWAY_PORT:-8770}:8770
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      GATEWAY_TOKENS_FILE: /secrets/tokens.json
+      GATEWAY_AUDIT_FILE: /data/requests.jsonl
+    volumes:
+      - ./media-gateway:/app:ro
+      - ${CONFIG_DIR:-./config}/media-gateway:/secrets:ro
+      - ${CONFIG_DIR:-./config}/media-gateway/data:/data
+      # App config read-only, only to read each app's API key. Keys never
+      # leave this container; responses are sanitised in server.js.
+      - ${CONFIG_DIR:-./config}/radarr:/config/radarr:ro
+      - ${CONFIG_DIR:-./config}/sonarr:/config/sonarr:ro
+      - ${CONFIG_DIR:-./config}/prowlarr:/config/prowlarr:ro
+      - ${CONFIG_DIR:-./config}/bazarr:/config/bazarr:ro
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          pids: 128

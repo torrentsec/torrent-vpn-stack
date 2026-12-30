@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Media gateway: optional headless container (`media-gateway` profile,
+  127.0.0.1:8770) exposing a narrow, sanitised, per-person-token API over
+  Radarr/Sonarr/Prowlarr/Bazarr/Plex for a personal agent — search,
+  idempotent movie/TV requests, queue, library, now playing, subtitles,
+  indexer health. No delete endpoint; requester role sees only its own
+  requests. See `docs/muse.md`.
+
 ## v1.3.2 — 30 December 2026
 
 - Fixed the Muse API status call failing validation.

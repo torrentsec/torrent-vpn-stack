@@ -20,6 +20,7 @@ include:
   - { path: services/radarr.yaml, project_directory: . }
   - { path: services/lidarr.yaml, project_directory: . }
   - { path: services/bazarr.yaml, project_directory: . }
+  - { path: services/media-gateway.yaml, project_directory: . }
   # Media servers and requests
   - { path: services/jellyfin.yaml, project_directory: . }
   - { path: services/plex.yaml, project_directory: . }

@@ -914,7 +914,10 @@ up `.env` first.
 Stack Setup can expose a localhost-only, token-protected status API for a
 personal agent: stack verdict, a health-dashboard feed, and one-tap
 start/stop/restart actions for chat. Off by default; set
-`STACK_SETUP_MUSE_TOKEN` to enable. See [docs/muse.md](docs/muse.md).
+`STACK_SETUP_MUSE_TOKEN` to enable. A second, headless **media gateway**
+(profile `media-gateway`) gives the agent app-level movie/TV requests,
+queue, subtitles and library search through per-person scoped tokens —
+with no delete endpoint. See [docs/muse.md](docs/muse.md).
 
 ## Repository layout
 
@@ -928,6 +931,7 @@ scripts/setup.sh        one-time setup (.env, API key, folders)
 scripts/seedbox-pull.sh copies finished downloads from a seedbox
 .env.example            every setting, documented
 gui/                    Stack Setup desktop app (see gui/README.md)
+media-gateway/          agent API over the apps (requests, queue, subtitles)
 gui/docs/UX.md          design rules behind the app, and which are not fully met
 .github/workflows/      Validate (Compose, every VPN provider, seedbox) and
                         Desktop app (tests, Linux AppImage)
