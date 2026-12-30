@@ -27,6 +27,21 @@ test('base template hardens every container', () => {
   assert.ok(base.includes('cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]'));
 });
 
+test('lightweight services carry tighter memory/PID limits than the base', () => {
+  const limits = {
+    bazarr: ['memory: 1G', 'pids: 512'],
+    prowlarr: ['memory: 1G', 'pids: 512'],
+    flaresolverr: ['memory: 1536M', 'pids: 1024'],
+    watchtower: ['memory: 256M', 'pids: 256'],
+    recyclarr: ['memory: 256M', 'pids: 256'],
+    autoheal: ['memory: 256M', 'pids: 256'],
+  };
+  for (const [service, needles] of Object.entries(limits)) {
+    const yaml = read(`services/${service}.yaml`);
+    for (const needle of needles) assert.ok(yaml.includes(needle), `${service}: ${needle}`);
+  }
+});
+
 test('previously unchecked services have healthchecks', () => {
   for (const f of ['bazarr', 'flaresolverr', 'recyclarr', 'seedbox-pull']) {
     assert.ok(read(`services/${f}.yaml`).includes('healthcheck:'), f);

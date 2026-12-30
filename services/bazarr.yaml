@@ -11,6 +11,11 @@ services:
     volumes:
       - ${CONFIG_DIR:-./config}/bazarr:/config
       - ${DATA_DIR:-./data}/media:/data/media
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          pids: 512
     healthcheck:
       test: [CMD, curl, -fsS, -o, /dev/null, http://localhost:6767/]
       interval: 30s

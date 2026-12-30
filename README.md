@@ -520,7 +520,11 @@ stack you run is the stack that was tested; pins move with Stack Setup
 releases rather than whenever an upstream publishes. Containers drop all
 Linux capabilities (adding back only the few an image needs to start),
 cannot gain new privileges, get 60 seconds to shut down cleanly, and run
-under generous memory/PID guardrails. Every service has a healthcheck, so
+under memory/PID guardrails sized to the job: 2 GB by default, 4 GB for
+qBittorrent, Jellyfin and Plex, 1.5 GB for FlareSolverr's headless
+browser, 1 GB for Bazarr and Prowlarr, and 256 MB for the Watchtower,
+Recyclarr and Autoheal sidecars (with matching PID caps), so a wedged
+container cannot exhaust the host. Every service has a healthcheck, so
 Autoheal can restart a wedged one. Watchtower, if you enable it, only
 reports that a newer image exists — updating stays a deliberate Stack
 Setup update. Autoheal and Watchtower still mount the Docker socket, which

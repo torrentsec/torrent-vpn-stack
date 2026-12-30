@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Tightened container memory/PID limits to match each service's actual
+  footprint, as audited on a live install: Bazarr and Prowlarr 1 GB,
+  FlareSolverr 1.5 GB (its headless browser keeps the higher 1024 PID
+  cap), and the Watchtower, Recyclarr and Autoheal sidecars 256 MB with
+  a 256 PID cap, instead of every service inheriting the 2 GB / 512 PID
+  base guardrail.
+
 ## v1.2.2 — 29 December 2026
 
 - Fixed the Windows release build failing its own tests: a check on the

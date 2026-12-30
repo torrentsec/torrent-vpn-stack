@@ -10,6 +10,11 @@ services:
       - ${BIND_ADDRESS:-127.0.0.1}:9696:9696
     volumes:
       - ${CONFIG_DIR:-./config}/prowlarr:/config
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          pids: 512
     healthcheck:
       test: [CMD, curl, -fsS, -o, /dev/null, http://localhost:9696/ping]
       interval: 30s

@@ -21,6 +21,11 @@ services:
       PGID: ${PGID:-1000}
     volumes:
       - ${CONFIG_DIR:-./config}/recyclarr:/config
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          pids: 256
     healthcheck:
       test: [CMD-SHELL, "test -r /config/recyclarr.yml && recyclarr --version >/dev/null"]
       interval: 300s

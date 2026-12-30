@@ -17,7 +17,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 2G
+          memory: 1536M
           pids: 1024 # headless browser: many processes
     healthcheck:
       test: [CMD, python3, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8191/', timeout=4)"]

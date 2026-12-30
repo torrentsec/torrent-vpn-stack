@@ -18,3 +18,8 @@ services:
       AUTOHEAL_START_PERIOD: "120"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          pids: 256
