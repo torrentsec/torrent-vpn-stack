@@ -38,7 +38,7 @@ test('token checks', () => {
 
 test('api: off without token, 401 without auth, status with auth', async () => {
   assert.equal(createMuseApi({ backend: {}, token: 'short' }), null);
-  const backend = { call: async (name) => name === 'getDashboard'
+  const backend = { call: async (name, input) => name === 'getDashboard' && input === undefined
     ? { ok: true, data: dashboard } : { ok: true, data: {} } };
   const api = createMuseApi({ backend, token: 'abcdefghijklmnop', port: 0, version: '1.3.0' });
   await new Promise((r) => api.server.once('listening', r));
