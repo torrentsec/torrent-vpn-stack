@@ -10,6 +10,10 @@ const { DEFAULT_PORT, tokenOk, validToken, buildMuseStatus, buildHealthFeed } = 
 // licence to expose this on a network.
 function createMuseApi({ backend, token, port = DEFAULT_PORT, version = null }) {
   if (!validToken(token)) return null;
+  // Backend errors are described problems ({title, whatHappened, why}),
+  // not Error objects; surface the plain-words parts, never technical.
+  const errorText = (error, fallback) => [error?.title, error?.whatHappened, error?.why, error?.message]
+    .filter(Boolean).join(': ') || fallback;
   const send = (res, code, body) => {
     res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify(body));
@@ -20,7 +24,7 @@ function createMuseApi({ backend, token, port = DEFAULT_PORT, version = null }) 
     try {
       if (req.method === 'GET' && (url.pathname === '/muse/v1/status' || url.pathname === '/muse/v1/health-feed')) {
         const result = await backend.call('getDashboard', {});
-        if (!result.ok) return send(res, 503, { ok: false, error: result.error?.message ?? 'status unavailable' });
+        if (!result.ok) return send(res, 503, { ok: false, error: errorText(result.error, 'status unavailable') });
         const status = buildMuseStatus(result.data, { version });
         return send(res, 200, url.pathname.endsWith('health-feed') ? buildHealthFeed(status) : status);
       }
@@ -29,7 +33,7 @@ function createMuseApi({ backend, token, port = DEFAULT_PORT, version = null }) 
         const result = await backend.call('serviceAction', { action: action[1], service: 'all' });
         return send(res, result.ok ? 200 : 503, result.ok
           ? { ok: true, action: action[1], service: 'all' }
-          : { ok: false, error: result.error?.message ?? 'action failed' });
+          : { ok: false, error: errorText(result.error, 'action failed') });
       }
       return send(res, 404, { ok: false, error: 'not found' });
     } catch {
