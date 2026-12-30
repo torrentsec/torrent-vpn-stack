@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.3.2 — 30 December 2026
+
+- Fixed the Muse API status call failing validation.
+
 ## v1.3.1 — 30 December 2026
 
 - Muse API errors now surface the plain-words problem instead of a
