@@ -51,3 +51,15 @@ test('api: off without token, 401 without auth, status with auth', async () => {
   assert.equal(act.status, 200);
   api.close();
 });
+
+test('api: backend problem text is surfaced, not masked', async () => {
+  const backend = { call: async () => ({ ok: false, error: { title: 'Nothing is set up yet', whatHappened: 'The install folder is missing.', why: 'It was moved.', technical: 'secret path' } }) };
+  const api = createMuseApi({ backend, token: 'abcdefghijklmnop', port: 0 });
+  await new Promise((r) => api.server.once('listening', r));
+  const res = await fetch(`http://127.0.0.1:${api.server.address().port}/muse/v1/status`, { headers: { authorization: 'Bearer abcdefghijklmnop' } });
+  assert.equal(res.status, 503);
+  const body = await res.json();
+  assert.match(body.error, /Nothing is set up yet/);
+  assert.ok(!JSON.stringify(body).includes('secret path'));
+  api.close();
+});
