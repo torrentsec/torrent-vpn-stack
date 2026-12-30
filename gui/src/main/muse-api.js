@@ -23,7 +23,7 @@ function createMuseApi({ backend, token, port = DEFAULT_PORT, version = null }) 
     const url = new URL(req.url, 'http://127.0.0.1');
     try {
       if (req.method === 'GET' && (url.pathname === '/muse/v1/status' || url.pathname === '/muse/v1/health-feed')) {
-        const result = await backend.call('getDashboard', {});
+        const result = await backend.call('getDashboard');
         if (!result.ok) return send(res, 503, { ok: false, error: errorText(result.error, 'status unavailable') });
         const status = buildMuseStatus(result.data, { version });
         return send(res, 200, url.pathname.endsWith('health-feed') ? buildHealthFeed(status) : status);
