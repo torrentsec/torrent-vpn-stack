@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Muse integration: optional localhost-only, token-protected API in Stack
+  Setup (`STACK_SETUP_MUSE_TOKEN`) serving sanitised stack status, a
+  health-dashboard feed, and one-tap start/stop/restart actions for a
+  personal agent. Off by default. See `docs/muse.md`.
+
 - Tightened container memory/PID limits to match each service's actual
   footprint, as audited on a live install: Bazarr and Prowlarr 1 GB,
   FlareSolverr 1.5 GB (its headless browser keeps the higher 1024 PID

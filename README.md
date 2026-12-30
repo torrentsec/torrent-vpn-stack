@@ -909,6 +909,13 @@ up `.env` first.
 5. Watchtower is now opt-in. Add `watchtower` to `COMPOSE_PROFILES` if you
    want it.
 
+## Muse integration
+
+Stack Setup can expose a localhost-only, token-protected status API for a
+personal agent: stack verdict, a health-dashboard feed, and one-tap
+start/stop/restart actions for chat. Off by default; set
+`STACK_SETUP_MUSE_TOKEN` to enable. See [docs/muse.md](docs/muse.md).
+
 ## Repository layout
 
 ```text

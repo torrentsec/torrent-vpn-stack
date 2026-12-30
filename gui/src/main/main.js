@@ -8,6 +8,7 @@ const {
 } = require('electron');
 const { APP_NAME, APP_VERSION } = require('../core/config');
 const { createBackend } = require('./backend');
+const { createMuseApi } = require('./muse-api');
 const { isAllowedExternal } = require('./links');
 const { createSettings } = require('./settings');
 const { clearOldDownloads, settlePendingUpdate } = require('./updates');
@@ -212,6 +213,13 @@ async function start() {
     },
   });
   registerHandlers();
+  // Optional localhost API for a personal agent; off unless a token is set.
+  createMuseApi({
+    backend,
+    token: process.env.STACK_SETUP_MUSE_TOKEN,
+    port: Number(process.env.STACK_SETUP_MUSE_PORT) || undefined,
+    version: APP_VERSION,
+  });
   mainWindow = createWindow();
   await mainWindow.loadFile(INDEX);
   if (screenshotDir) await takeScreenshots();
