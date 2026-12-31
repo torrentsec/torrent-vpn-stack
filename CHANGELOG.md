@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased (1.4.0)
+## 1.4.1
+
+- **Recyclarr syncs again.** Version 9 no longer has the include templates that our
+  starter config consisted of. The new starter config spells out the
+  Remux + WEB 1080p profiles. The desktop app replaces an unchanged old
+  `recyclarr.yml`, keeps its addresses and API keys, and makes a backup.
+  **In the terminal, or if you changed that file,** follow the steps under "Quality
+  profiles" in the README; `scripts/setup.sh` and Connect my apps say if you need to.
+
+## 1.4.0
 
 Fixes from an independent audit of v1.3, and changes made since. The lines in bold
 may need something from you.

@@ -622,6 +622,17 @@ Recyclarr 9 is a server that syncs every day at midnight. It needs
 port is not published. It stops if `recyclarr.yml` is invalid; `docker logs recyclarr`
 says why. `CRON_SCHEDULE`, if you added it in an override, no longer does anything.
 
+Recyclarr 9 also no longer has the include templates (`- template: ...`) that the
+starter config used before v1.4.1, so it cannot sync with that file. The desktop app
+replaces an unchanged starter config by itself, keeps its addresses and API keys, and
+puts the old file in `backups/`. In the terminal, or if you changed the file:
+
+1. Move `config/recyclarr/recyclarr.yml` out of `config/recyclarr/`.
+2. Run `./scripts/setup.sh`, or copy `config-templates/recyclarr.yml` to
+   `config/recyclarr/recyclarr.yml`.
+3. Copy your API keys, and any changes of your own, into the new file.
+4. Run `docker compose restart recyclarr`.
+
 Readarr isn't included because the project has been retired.
 
 ### Jellyfin or Plex
@@ -1037,6 +1048,8 @@ shortcut (untick to opt out). Updating the app refreshes the supplied stack
 files (Compose files, `services/`, `media-gateway/` and two scripts) in your
 existing setup folder on launch, backing up replaced files first — config,
 your `compose.override.yaml`, downloads and media are never touched.
+The one exception in config is an unchanged Recyclarr starter file from before
+v1.4.1, which is replaced by one that Recyclarr 9 can read, with your API keys.
 It may change two lines in `.env`: `PORT_SYNC_MOD`, if that still names the
 add-on without a digest, and `RECYCLARR_API_KEY`, if that is missing or too short.
 Stop/Start everything afterwards so containers pick up refreshed files.

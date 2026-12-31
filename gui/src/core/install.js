@@ -18,6 +18,7 @@ const { cleanupLimits, describePull, hasSeparateHttpPassword, parsePullStatus, v
 const { VPN_RESERVED_PORTS } = require('./fields');
 const { compareVersions, downloadedVersion } = require('./updates');
 const { overrideStagingDirs, overrideMounts } = require('./staging');
+const { migrateStarterConfig } = require('./recyclarr');
 
 // Same layout as scripts/setup.sh.
 const CONFIG_FOLDERS = Object.freeze(['qbittorrent', 'prowlarr', 'sonarr', 'radarr', 'lidarr', 'bazarr', 'jellyfin', 'plex', 'seerr', 'sabnzbd', 'recyclarr', 'seedbox-pull', 'media-gateway']);
@@ -790,9 +791,39 @@ async function uninstall(options) {
 
 
 /**
- * Refresh bundled stack files; backup replaced, never config/media/override. In
- * .env only two lines can change: the add-on this app wrote before it was pinned,
- * and Recyclarr's key if there is none it accepts.
+ * Replace a Recyclarr starter config that version 9 cannot read, keeping its keys
+ * and a backup. A file with changes of its own is left alone; Connect my apps
+ * reports it. Returns what to tell the person, if anything.
+ */
+async function refreshRecyclarrConfig({ dir, env, templateDir, now, fsImpl }) {
+  const file = path.join(storageDirs(dir, env).configDir, 'recyclarr', 'recyclarr.yml');
+  const temporary = `${file}.stack-setup-tmp`;
+  try {
+    const stat = await lstat(file, fsImpl);
+    if (!stat?.isFile()) return [];
+    const template = await fsImpl.readFile(path.join(templateDir, 'config-templates', 'recyclarr.yml'), 'utf8');
+    const next = migrateStarterConfig(await fsImpl.readFile(file, 'utf8'), template);
+    if (next === null) return [];
+    const folder = path.join(dir, 'backups', `stack-files-${timestamp(now)}`);
+    const backup = path.join(folder, 'recyclarr.yml');
+    await fsImpl.mkdir(folder, { recursive: true });
+    await fsImpl.copyFile(file, backup);
+    await fsImpl.chmod(backup, 0o600).catch(() => {}); // holds API keys
+    await fsImpl.rm(temporary, { force: true });
+    await fsImpl.writeFile(temporary, next, { mode: stat.mode & 0o777, flag: 'wx' });
+    await fsImpl.rename(temporary, file);
+    return [`Updated the Recyclarr config for version 9 and kept its API keys. The earlier one is at ${backup}. If Recyclarr is on, restart it.`];
+  } catch {
+    await fsImpl.rm(temporary, { force: true }).catch(() => {});
+    return ['The Recyclarr config is for an older version and could not be updated.'];
+  }
+}
+
+/**
+ * Refresh bundled stack files; backup replaced, never media/override, and in
+ * config only an unchanged Recyclarr starter file. In .env only two lines can
+ * change: the add-on this app wrote before it was pinned, and Recyclarr's key if
+ * there is none it accepts.
  */
 async function refreshStackFiles({installDir,templateDir,homedir=os.homedir(),now=new Date(),fsImpl=fsp}) {
   const dir=await safeInstallDir(installDir,homedir,fsImpl);
@@ -819,7 +850,8 @@ async function refreshStackFiles({installDir,templateDir,homedir=os.homedir(),no
     envLines.push('Updated .env: added the key that Recyclarr needs from version 9.');
   }
   if(envLines.length) await writeEnvText(dir,serializeEnv(envChanges,envText),fsImpl);
-  if(!work.length) return {updated,restored,skipped,backupPath:null,lines:envLines};
+  const ownLines=[...envLines,...await refreshRecyclarrConfig({dir,env,templateDir,now,fsImpl})];
+  if(!work.length) return {updated,restored,skipped,backupPath:null,lines:ownLines};
   let backupPath=null;
   const stale=work.filter(w=>w.state==='stale');
   if(stale.length){
@@ -833,7 +865,7 @@ async function refreshStackFiles({installDir,templateDir,homedir=os.homedir(),no
     try{ await fsImpl.rename(tmp,w.target); }catch(e){ await fsImpl.copyFile(tmp,w.target); await fsImpl.rm(tmp,{force:true}); }
     (w.state==='stale'?updated:restored).push(w.file);
   }
-  const lines=[...envLines,...updated.map(f=>`Updated setup file: ${f}`),...restored.map(f=>`Restored missing setup file: ${f}`)];
+  const lines=[...ownLines,...updated.map(f=>`Updated setup file: ${f}`),...restored.map(f=>`Restored missing setup file: ${f}`)];
   if(backupPath) lines.push(`Earlier copies backed up to ${backupPath}. Stop everything, then Start everything to use new files.`);
   return {updated,restored,skipped,backupPath,lines};
 }

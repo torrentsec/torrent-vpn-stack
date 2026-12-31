@@ -68,6 +68,18 @@ test('setup.sh makes a Recyclarr key, and replaces only one that is too short', 
   assert.equal(s.env().RECYCLARR_API_KEY, own);
 });
 
+test('setup.sh points out a Recyclarr config with include templates, and leaves it alone', options, (t) => {
+  const s = setUp(t);
+  fs.mkdirSync(s.at('config/recyclarr'), { recursive: true });
+  const file = s.at('config/recyclarr/recyclarr.yml');
+  const old = 'sonarr:\n  tv:\n    include:\n      - template: sonarr-remux-web-1080p\n';
+  fs.writeFileSync(file, old);
+  assert.match(s.run(), /uses include templates/);
+  assert.equal(fs.readFileSync(file, 'utf8'), old);
+  fs.writeFileSync(file, 'sonarr:\n  tv:\n    # - template: x\n');
+  assert.doesNotMatch(s.run(), /include templates/);
+});
+
 const OLD_MOD ='PORT_SYNC_MOD=ghcr.io/t-anc/gsp-qbittorent-gluetun-sync-port-mod:main';
 
 test('setup.sh pins the add-on in an older .env, and leaves a choice alone', options, (t) => {

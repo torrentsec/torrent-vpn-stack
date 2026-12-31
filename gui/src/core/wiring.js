@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { FIRST_RUN_APPS, isLoopback } = require('./config');
 const { cleanupLimits } = require('./seedbox');
+const { usesIncludeTemplates } = require('./recyclarr');
 
 /**
  * Connect the apps to each other through their own APIs, so nobody has to
@@ -626,6 +627,11 @@ async function wireApps({
       }
     } else {
       report.push(step('recyclarr', 'Quality profile sync', 'already', 'API keys were already filled in.'));
+    }
+    if (usesIncludeTemplates(text)) {
+      report.push(step('recyclarr', 'Quality profile settings', 'manual',
+        'config/recyclarr/recyclarr.yml uses include templates, which Recyclarr 9 no longer has, so it cannot sync. '
+        + 'It could not be updated automatically. The README explains how to update it, under Quality profiles.'));
     }
   }
 

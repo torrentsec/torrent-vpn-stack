@@ -85,6 +85,9 @@ mkdir -p "${dirs[@]}"
 if [[ ! -f "$config_dir/recyclarr/recyclarr.yml" && -f config-templates/recyclarr.yml ]]; then
   cp config-templates/recyclarr.yml "$config_dir/recyclarr/recyclarr.yml"
   echo "Created $config_dir/recyclarr/recyclarr.yml from the template (add your API keys before enabling recyclarr)"
+elif grep -Eq '^[[:space:]]*-[[:space:]]*template:' "$config_dir/recyclarr/recyclarr.yml" 2>/dev/null; then
+  echo "Note: $config_dir/recyclarr/recyclarr.yml uses include templates, which Recyclarr 9 no longer has, so it cannot sync."
+  echo "      Move that file away, run this script again, and copy your API keys into the new file."
 fi
 
 # Docker would create missing folders as root; hand them to PUID:PGID.
