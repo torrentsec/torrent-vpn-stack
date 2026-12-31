@@ -1,6 +1,48 @@
 # Changelog
 
-## Unreleased
+## Unreleased (1.4.0)
+
+Fixes from an independent audit of v1.3, and changes made since. The lines in bold
+may need something from you.
+
+### Containers and VPN
+
+- **Apps are on separate networks.** Byparr and FlareSolverr only reach Prowlarr;
+  Jellyfin and Plex only reach Seerr; Seerr only reaches Sonarr, Radarr and the
+  players. If Sonarr or Radarr tell Plex or Jellyfin about new files, or you added a
+  service of your own, see "Changing a service" in the README.
+- **SABnzbd only sees `data/torrents`, no longer the library.** If you gave it folders
+  elsewhere under `/data`, move them there before updating.
+- The add-on that passes the VPN's port to qBittorrent is pinned by digest, like the
+  images. It used to be whatever was newest. `scripts/setup.sh` and the desktop app
+  update the line in an existing `.env`.
+- The kill switch, encrypted DNS and the lack of IPv6 beside the tunnel are set
+  explicitly instead of relying on Gluetun's defaults.
+- New `scripts/leak-test.sh` checks from inside qBittorrent's network that nothing
+  gets past the VPN. The desktop app runs part of it after an install or change, and
+  does not say "protected" if it finds a leak.
+- qBittorrent has a healthcheck that also notices when Gluetun restarted without it, so
+  Autoheal can restart it. The media gateway has one too.
+- Every start removes containers left from another mode or an older version, and
+  `scripts/setup.sh` names apps that are switched off but still running.
+- Ports that clash are refused: the forwarded port and the qBittorrent page cannot
+  share a number, or use Gluetun's 8000 and 9999. The app also warns if the VPN
+  provider hands out the page's port.
+- Heavy apps give way when the processor is busy. The media gateway, Autoheal and
+  `seedbox-pull` cannot change their own system files, and Autoheal has no network.
+- The media gateway runs on Node 24 instead of Node 20, which no longer gets
+  security fixes.
+
+### Releases
+
+- A release is published only when every platform has been built and tested, with all
+  installers at once. Each has a build attestation. Installers are still unsigned.
+- Build jobs can only read the repository, packages may not run install scripts, and
+  workflow actions are pinned by commit. Dependabot also covers npm packages and
+  container images.
+- The release notes and limitations describe the current version.
+
+### Seedbox, sign-in and the desktop app
 
 - **Seedbox: deleting torrents is now a choice of its own, off by default.**
   Until now, remembering the qBittorrent password also let finished torrents be

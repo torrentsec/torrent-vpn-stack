@@ -269,7 +269,7 @@ test('dashboard, single-app actions and logs', async (t) => {
 
   s.docker.calls.length = 0;
   for (const [action, service] of [['stop', 'sonarr'], ['start', 'sonarr'], ['stop', 'gluetun'], ['restart', 'all'], ['stop', 'all'], ['start', 'all']]) ok(await s.call('serviceAction', { action, service }));
-  assert.deepEqual(s.docker.commands(), ['down sonarr', 'up -d sonarr', 'down gluetun qbittorrent', 'restart', 'down', 'up -d']);
+  assert.deepEqual(s.docker.commands(), ['down sonarr', 'up -d --remove-orphans sonarr', 'down gluetun qbittorrent', 'restart', 'down', 'up -d --remove-orphans']);
   assert.equal((await s.call('serviceAction', { action: 'start', service: 'jellyfin' })).ok, false);
 
   for (const service of ['gluetun', 'qbittorrent']) {
@@ -294,7 +294,7 @@ test('later changes keep the key and run in a safe order', async (t) => {
 
   s.docker.calls.length = 0;
   ok(await s.call('changeVpn', { vpn: vpnOf('protonvpn', { wireguardPrivateKey: '', serverCountries: 'Iceland' }) }));
-  assert.equal(s.docker.commands()[0], 'up -d --force-recreate gluetun qbittorrent');
+  assert.equal(s.docker.commands()[0], 'up -d --remove-orphans --force-recreate gluetun qbittorrent');
   assert.equal(s.env().WIREGUARD_PRIVATE_KEY, s.key);
   assert.equal(s.env().SERVER_COUNTRIES, 'Iceland');
   assert.equal(s.env().COMPOSE_PROFILES, 'radarr,jellyfin');
@@ -473,7 +473,7 @@ test('switching provider backs up first and refusals change nothing', async (t) 
   assert.equal(path.dirname(data.backupPath), backups);
   assert.equal(fs.readFileSync(data.backupPath, 'utf8'), before);
   if (process.platform !== 'win32') assert.equal(fs.statSync(data.backupPath).mode & 0o777, 0o600);
-  assert.equal(s.docker.commands()[0], 'up -d --force-recreate gluetun qbittorrent');
+  assert.equal(s.docker.commands()[0], 'up -d --remove-orphans --force-recreate gluetun qbittorrent');
   assert.deepEqual([s.env().VPN_PROVIDER, s.env().SERVER_COUNTRIES, s.env().FORWARDED_PORT], ['airvpn', '', '51820']);
   assert.equal(s.env().COMPOSE_PROFILES, 'sonarr,radarr');
   assert.match(data.portAdvice.text, /51820/);
@@ -728,7 +728,7 @@ test('seedbox install, dashboard and changes stay in seedbox mode', async (t) =>
   // Only the qBittorrent username changes, so the existing key needs no new test.
   ok(await s.call('changeSeedbox', { seedbox: seedboxDetails({ keySource: 'keep', qbtUsername: 'other-user' }) }));
   assert.equal(s.env().SEEDBOX_QBT_USERNAME, 'other-user');
-  assert.ok(s.docker.commands().includes('up -d --force-recreate seedbox-pull'));
+  assert.ok(s.docker.commands().includes('up -d --remove-orphans --force-recreate seedbox-pull'));
 
   const moved = seedboxDetails({ keySource: 'keep', host: 'new-seedbox.example.com', qbtUsername: 'other-user' });
   assert.equal((await s.call('changeSeedbox', { seedbox: moved })).ok, false, 'a new host must be tested first');
@@ -904,7 +904,7 @@ test('torrents are deleted from the seedbox only after a choice of its own', asy
   assert.equal(cleanup(), 'off', 'remembering the password is not consent');
   if (process.platform !== 'win32') assert.equal(fs.statSync(envFile).mode & 0o777, 0o600, 'an older .env becomes private');
 
-  const ups = () => s.docker.commands().filter((c) => c === 'up -d seedbox-pull').length;
+  const ups = () => s.docker.commands().filter((c) => c === 'up -d --remove-orphans seedbox-pull').length;
   const on = await connect({ seedboxTorrentCleanup: true });
   assert.equal(cleanup(), 'on');
   assert.equal(on.seedbox.torrentCleanup, true);
@@ -926,4 +926,15 @@ test('torrent cleanup is refused without a saved password', async (t) => {
   }
   assert.equal(fs.readFileSync(path.join(s.installDir, '.env'), 'utf8'), before);
   assert.throws(() => VALIDATORS.wireApps({ seedboxTorrentCleanup: 'yes' }));
+});
+
+test('every start removes containers left from another mode', async (t) => {
+  assert.equal(fs.readFileSync(path.join(REPO_ROOT, 'gui/src/main/backend.js'), 'utf8').match(/'up'/g).length, 1, 'one place builds the command');
+  const s = setUp(t);
+  ok(await s.call('install', s.choices()));
+  ok(await s.call('changeLogin', { username: 'me', password: 'long enough' }));
+  ok(await s.call('serviceAction', { action: 'start', service: 'sonarr' }));
+  const ups = s.docker.commands().filter((c) => c.startsWith('up'));
+  assert.ok(ups.length >= 3);
+  for (const command of ups) assert.match(command, /^up -d --remove-orphans/);
 });

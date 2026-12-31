@@ -240,14 +240,14 @@ function createBackend({
     report('download', 'done');
   }
 
-  async function verify(dir, attempts = verifyAttempts) {
-    const verification = await install.verifyInstall({ docker, installDir: dir, fetchImpl, sleepImpl, attempts, now: clock() });
+  async function verify(dir, attempts = verifyAttempts, { leakTest = false } = {}) {
+    const verification = await install.verifyInstall({ docker, installDir: dir, fetchImpl, sleepImpl, attempts, now: clock(), leakTest });
     return { verification, protection: assessProtection(verification) };
   }
 
   async function verifyStage(dir, report) {
     report('verify', 'active', { detail: 'This can take up to two minutes.' });
-    const result = await verify(dir);
+    const result = await verify(dir, verifyAttempts, { leakTest: true });
     const { confirmed, limited, headline } = result.protection;
     let detail = `Finished. ${headline}.`;
     if (result.verification.pfType === 'seedbox') {
@@ -270,9 +270,12 @@ function createBackend({
     };
   }
 
+  // Every "up" also removes containers left from another mode or an older version.
+  const UP = ['up', '-d', '--remove-orphans'];
+
   async function startStage(dir, args, report, options = {}) {
     report('start', 'active', { detail: 'Waiting for the VPN to connect first.', ...options });
-    await compose(dir, ['up', '-d', ...args]);
+    await compose(dir, [...UP, ...args]);
     assertNotCancelled();
     report('start', 'done');
   }
@@ -378,7 +381,7 @@ function createBackend({
     }
     Object.assign(env, { QBT_USERNAME: username, QBT_PASSWORD: password });
     // The port sync inside the container gets its sign-in when that is created.
-    const restarted = await compose(found.installDir, ['up', '-d', 'qbittorrent']).then(() => true, () => false);
+    const restarted = await compose(found.installDir, [...UP, 'qbittorrent']).then(() => true, () => false);
     if (restarted) await qbittorrentAnswers(base);
     return { username, password, restarted };
   }
@@ -496,7 +499,7 @@ function createBackend({
       await install.writeEnvText(found.installDir, serializeEnv({ SEEDBOX_TORRENT_CLEANUP: on ? 'on' : 'off' }, existing));
       const ps = await docker.compose(found.installDir, ['ps', '--all', '--format', 'json']);
       const running = !ps.ok || parseComposePs(ps.stdout).some((e) => e.service === 'seedbox-pull' && e.state === 'running');
-      if (running) await compose(found.installDir, ['up', '-d', 'seedbox-pull']);
+      if (running) await compose(found.installDir, [...UP, 'seedbox-pull']);
       return row('done', on
         ? 'On. Stopped torrents that have seeded enough are deleted from the seedbox with their files, once they have been copied here and kept for the waiting time.'
         : 'Off. No torrent is deleted from the seedbox.');
@@ -805,7 +808,7 @@ function createBackend({
 
         await download(dir, plan.services.length, report);
         try {
-          await startStage(dir, ['--remove-orphans'], report, { cancellable: true });
+          await startStage(dir, [], report, { cancellable: true });
         } catch (error) {
           if (operation.controller.signal.aborted) {
             // Do not leave half of the apps running after a cancel.
@@ -877,7 +880,7 @@ function createBackend({
       // Downloads run inside the VPN's network, so they always go together.
       const targets = { all: [], gluetun: ['gluetun', 'qbittorrent'] }[service] ?? [service];
       const command = {
-        start: ['up', '-d', ...targets],
+        start: [...UP, ...targets],
         stop: ['down', ...targets],
         restart: ['restart', ...targets],
       }[action];
@@ -902,7 +905,7 @@ function createBackend({
         }
         report('backup', 'done', { detail: backup.path });
         await download(installDir, services.length, report);
-        await startStage(installDir, ['--remove-orphans'], report);
+        await startStage(installDir, [], report);
         return { ...(await verifyStage(installDir, report)), backupPath: backup.path };
       });
     },
@@ -923,7 +926,7 @@ function createBackend({
         await install.writeInstall({ installDir: found.installDir, templateDir, choices, homedir });
         report('settings', 'done');
         await download(found.installDir, plan.services.length, report);
-        await startStage(found.installDir, ['--remove-orphans'], report);
+        await startStage(found.installDir, [], report);
         const result = await verifyStage(found.installDir, report);
         report('connect', 'active');
         const updated = await install.readInstall(found.installDir);
@@ -1179,7 +1182,7 @@ function createBackend({
         const restored = await install.restoreBackup({ installDir: found.installDir, backupDir, homedir, now: clock() });
         await rememberSecretsIn(found.installDir);
         report('restore', 'done', { detail: restored.restoredFrom });
-        await startStage(found.installDir, ['--remove-orphans'], report);
+        await startStage(found.installDir, [], report);
         const result = await verifyStage(found.installDir, report);
         return { ...result, ...restored };
       });
@@ -1195,7 +1198,7 @@ function createBackend({
           choices: { mode: found.mode, hwTranscoding: on, ...(found.mode === 'seedbox' ? { seedbox: found.settings.seedbox } : {}) },
         });
         report('settings', 'done');
-        await startStage(found.installDir, ['--remove-orphans'], report);
+        await startStage(found.installDir, [], report);
         const result = await verifyStage(found.installDir, report);
         return { ...result, hwTranscoding: on };
       });

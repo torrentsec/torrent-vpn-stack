@@ -34,7 +34,7 @@ is treated the same way: once it meets the rule, it is deleted.
 
 ## Settings
 
-Set these in `.env`, then run `docker compose up -d`.
+Set these in `.env`, then run `docker compose up -d --remove-orphans`.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -63,7 +63,7 @@ by this rule, and the log says so.
 
 The checkbox in **Connect my apps** restarts `seedbox-pull` with the new setting.
 After editing `.env` yourself, or remembering a new password, run
-`docker compose up -d` in the install folder once to pass it on.
+`docker compose up -d --remove-orphans` in the install folder once to pass it on.
 
 ## What Connect my apps sets in qBittorrent
 

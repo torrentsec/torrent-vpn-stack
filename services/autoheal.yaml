@@ -5,17 +5,22 @@
 # It needs the Docker socket, which is root-equivalent on the host: only turn
 # it on if you accept that (the same trade-off as Watchtower). It only touches
 # containers carrying the autoheal label, which services/_base.yaml puts on
-# every service in this stack.
+# every service in this stack. If Gluetun restarts, qBittorrent turns unhealthy
+# within two minutes and is restarted too.
 services:
   autoheal:
     extends: { file: services/_base.yaml, service: base }
     image: willfarrell/autoheal:latest@sha256:beb2e87f3868e2fb694bf89e18ca0cda8d7a03c7f6e5a70e21e4ed49357bf5f5 # pinned by digest; bumped with Stack Setup releases
     container_name: autoheal
+    cpu_shares: 256 # gives way to the rest when the processor is busy
     profiles: [autoheal]
     environment:
       AUTOHEAL_CONTAINER_LABEL: autoheal
       AUTOHEAL_INTERVAL: "30"
       AUTOHEAL_START_PERIOD: "120"
+    # Only needs the Docker socket: no network, and nothing to write.
+    network_mode: none
+    read_only: true
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     deploy:

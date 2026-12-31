@@ -1113,7 +1113,7 @@
       $('done-lead').textContent = `${protection.detail} Home repeats these checks whenever you open it.`;
     } else if (protection.confirmed) {
       $('done-title').textContent = 'Your downloads are running and protected';
-      $('done-lead').textContent = `${protection.detail} Home repeats these checks whenever you open it.`;
+      $('done-lead').textContent = `${protection.detail} Home repeats these checks, except the one for leaks, whenever you open it.`;
     } else if (protection.limited) {
       $('done-title').textContent = protection.headline;
       $('done-lead').textContent = protection.detail;

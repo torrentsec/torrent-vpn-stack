@@ -112,9 +112,11 @@ enforced in gateway code, not in agent prompts:
   could read the rest. Mounting single files would be narrower, but Docker makes
   a folder in place of a file that does not exist yet, which stops that app from
   starting.
-- **Its image is Node 20, which has had no security fixes since April 2026.** It is
-  pinned by digest like every other image, and moving to a supported version needs
-  a digest checked against the registry first.
+- Its image is Node 24, a supported long-term version, pinned by digest like every
+  other image. The container cannot change its own files, only
+  `config/media-gateway/data`.
+- `GET /healthz` answers `{"ok": true}` without a token, for the container's
+  healthcheck. It says nothing about your apps.
 
 Hardware stays separate: SMART in the health collector, UPS shutdown local
 to the box, Wake-on-LAN from the router, AMT as break-glass for the owner

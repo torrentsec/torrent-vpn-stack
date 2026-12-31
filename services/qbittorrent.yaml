@@ -19,8 +19,9 @@ services:
       WEBUI_PORT: ${QBT_WEBUI_PORT:-8080}
       # Keeps qBittorrent's listening port equal to the forwarded VPN port.
       # Only for providers where Gluetun gets the port. "-" rather than ":-" is
-      # deliberate: PORT_SYNC_MOD= (empty) turns the mod off.
-      DOCKER_MODS: ${PORT_SYNC_MOD-ghcr.io/t-anc/gsp-qbittorent-gluetun-sync-port-mod:main}
+      # deliberate: PORT_SYNC_MOD= (empty) turns the mod off. Pinned by digest like
+      # the images, because it runs in here with the sign-ins below.
+      DOCKER_MODS: ${PORT_SYNC_MOD-ghcr.io/t-anc/gsp-qbittorent-gluetun-sync-port-mod:main@sha256:d2d281ee7bbd86e298955f19241fc65625e86b56b603210a3eeb518763996a1b}
       GSP_GTN_API_KEY: ${GSP_GTN_API_KEY:?set GSP_GTN_API_KEY in .env}
       # Optional. Leave empty to use "Bypass authentication for clients on
       # localhost" in qBittorrent instead.
@@ -33,5 +34,21 @@ services:
       # on unused paths outside /data. See services/radarr.yaml.
       - ${MOVIES_DATA_DIR:-${DATA_DIR:-./data}}/torrents/movies:/${MOVIES_DATA_DIR:+data/}torrents/movies
       - ${TV_DATA_DIR:-${DATA_DIR:-./data}}/torrents/tv:/${TV_DATA_DIR:+data/}torrents/tv
+      # What scripts/leak-test.sh and the desktop app run in here.
+      - ./scripts/leak-probe.sh:/usr/local/bin/leak-probe.sh:ro
+    healthcheck:
+      # The Web UI answers, and so does Gluetun's control server. The second fails
+      # when Gluetun was restarted on its own: qBittorrent then still has the old,
+      # dead network until it is restarted too, which Autoheal does if enabled.
+      test:
+        - CMD-SHELL
+        - >-
+          { curl -s -o /dev/null --max-time 4 "http://127.0.0.1:$$WEBUI_PORT/" ||
+          curl -sk -o /dev/null --max-time 4 "https://127.0.0.1:$$WEBUI_PORT/"; } &&
+          timeout 4 bash -c 'exec 3<>/dev/tcp/127.0.0.1/8000'
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 90s
     ulimits:
       nofile: { soft: 32768, hard: 65536 }

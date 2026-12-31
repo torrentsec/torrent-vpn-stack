@@ -32,6 +32,7 @@ test('planInstall is pure and reports problems', () => {
   assert.equal(install.planInstall({ wireguardPrivateKey: 'nope' }).errors[0].field, 'wireguardPrivateKey');
   assert.equal(install.planInstall({ qbtPort: 8989, services: ['sonarr'] }).valid, false);
   assert.equal(install.planInstall({ qbtPort: 'abc' }).valid, false);
+  for (const qbtPort of [8000, 9999]) assert.equal(install.planInstall({ qbtPort }).valid, false, 'used by the VPN itself');
   assert.deepEqual(install.planInstall({ services: ['plex', 'jellyfin'] }).ports, [8080, 8096, 32400]);
   assert.equal(install.planInstall({ qbtPort: 32400, services: ['plex'] }).valid, false);
   assert.equal(install.planInstall({ qbtPort: 32400, services: ['jellyfin'] }).valid, true);

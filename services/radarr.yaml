@@ -5,12 +5,14 @@ services:
     extends: { file: services/_base.yaml, service: lsio }
     image: lscr.io/linuxserver/radarr:latest@sha256:19c62708aa10459ab1a71261e0b3d4827f619a08a6b0d9b10deea854b587f25a # pinned by digest; bumped with Stack Setup releases
     container_name: radarr
+    networks: [apps, downloads, requests]
     profiles: [radarr, all]
     ports:
       - ${BIND_ADDRESS:-127.0.0.1}:7878:7878
     volumes:
       - ${CONFIG_DIR:-./config}/radarr:/config
       # Whole data tree: one mount so imports are instant hardlinks, not copies.
+      # Narrower mounts would break that: hardlinks do not cross two mounts.
       - ${DATA_DIR:-./data}:/data
       # Movie downloads on another drive, when MOVIES_DATA_DIR is set. When
       # empty this lands on an unused path outside /data, because a second

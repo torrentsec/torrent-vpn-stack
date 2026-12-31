@@ -14,6 +14,8 @@ services:
           memory: 4G
           pids: 1024
     container_name: plex
+    networks: [players]
+    cpu_shares: 512 # gives way to the rest when the processor is busy
     profiles: [plex]
     # Starts as root, fixes ownership, then drops to PLEX_UID/PLEX_GID.
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]

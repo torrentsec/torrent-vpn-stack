@@ -49,7 +49,7 @@ test('every file a service mounts from the repository is shipped with the app', 
   for (const file of fs.readdirSync(path.join(REPO_ROOT, 'services'))) {
     for (const [, source] of read('services', file).matchAll(/^\s+(?:- |source: )\.\/([^:\s]+)/gm)) mounted.add(source);
   }
-  assert.deepEqual([...mounted].sort(), ['media-gateway', 'scripts/seedbox-pull.sh']);
+  assert.deepEqual([...mounted].sort(), ['media-gateway', 'scripts/leak-probe.sh', 'scripts/seedbox-pull.sh']);
   const s = setUp(t);
   await s.write();
   for (const source of mounted) {
@@ -109,7 +109,7 @@ test('a permanent qBittorrent password is saved and set before the apps are conn
   assert.ok(QBT_PASSWORD.length >= 20 && QBT_PASSWORD === qbt.password);
   assert.equal(qbt.prefs.bypass_local_auth, false);
   assert.deepEqual(qbt.logins, ['TempPass99', QBT_PASSWORD]);
-  assert.ok(s.commands.includes('up -d qbittorrent'), 'the port sync gets the new sign-in');
+  assert.ok(s.commands.includes('up -d --remove-orphans qbittorrent'), 'the port sync gets the new sign-in');
   assert.deepEqual(data.logins, [
     { app: 'qBittorrent', username: 'admin', password: QBT_PASSWORD },
     { app: 'Sonarr, Radarr, Lidarr and Prowlarr', username: APPS_USERNAME, password: APPS_PASSWORD },

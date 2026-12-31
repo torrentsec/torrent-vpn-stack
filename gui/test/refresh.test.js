@@ -3,6 +3,7 @@ const test=require('node:test'); const assert=require('node:assert/strict');
 const fs=require('node:fs'); const path=require('node:path');
 const install=require('../src/core/install');
 const {REPO_ROOT,sampleKey,tempDir}=require('./helpers');
+const {PORT_SYNC_MOD,UNPINNED_PORT_SYNC_MOD}=require('../src/core/providers');
 async function setup(t){const homedir=tempDir(t);const installDir=path.join(homedir,'stack-setup');
  await install.writeInstall({installDir,templateDir:REPO_ROOT,homedir,choices:{wireguardPrivateKey:sampleKey(),services:['sonarr']}});
  return {homedir,installDir};}
@@ -42,4 +43,15 @@ test('accumulation audit lists sizes, clean keeps newest backup, never config/en
  assert.ok(!fs.existsSync(path.join(s.installDir,'backups/stack-files-20260101')));
  assert.ok(fs.existsSync(path.join(s.installDir,'data/media/movie.mkv')));
  assert.ok(fs.existsSync(path.join(s.installDir,'.env')));
+});
+
+test('an add-on without a digest in .env is pinned, also when no file is old', async (t) => {
+  const s = await setup(t);
+  const file = path.join(s.installDir, '.env');
+  const before = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, before.replace(`PORT_SYNC_MOD=${PORT_SYNC_MOD}`, `PORT_SYNC_MOD=${UNPINNED_PORT_SYNC_MOD}`));
+  const refresh = () => install.refreshStackFiles({ installDir: s.installDir, templateDir: REPO_ROOT, homedir: s.homedir });
+  assert.match((await refresh()).lines.join(' '), /Updated \.env/);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.deepEqual((await refresh()).lines, []);
 });

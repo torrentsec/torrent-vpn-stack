@@ -181,9 +181,8 @@ limits:
   so live VPN sign-in for every provider, every seedbox provider's HTTPS
   layout, Plex claim, and Usenet wiring are **not** all proven against real
   accounts — wiring is tested against fake-HTTP APIs, and any HTTPS copy
-  failure falls back to SFTP. Releases are decoupled: the release is created
-  first and each platform's installer attaches as it finishes, so one slow
-  platform never blocks the others. [Limitations](gui/README.md#limitations)
+  failure falls back to SFTP. A release is published only once the builds and
+  tests of every platform have passed. [Limitations](gui/README.md#limitations)
   lists the rest.
 
 ## Quick start (terminal)
@@ -208,11 +207,15 @@ anything, so you can re-run it safely.
    into `WIREGUARD_PRIVATE_KEY` in `.env`.
 2. **Pick your services.** Set `COMPOSE_PROFILES` in `.env` (see
    [Choosing services](#choosing-services)).
-3. **Start the stack:**
+3. **Start the stack, and check that nothing gets past the VPN:**
 
    ```sh
-   docker compose up -d
+   docker compose up -d --remove-orphans
+   ./scripts/leak-test.sh
    ```
+
+   The [leak test](#check-for-leaks) needs the VPN to be connected, which can
+   take a minute.
 
 4. **First login to qBittorrent.** Open <http://localhost:8080>. The user is
    `admin`; get the temporary password with
@@ -220,7 +223,7 @@ anything, so you can re-run it safely.
    **Tools → Options**:
    - **Web UI:** set a permanent password. Then put the username and password
      in `QBT_USERNAME` and `QBT_PASSWORD` in `.env` and run
-     `docker compose up -d`; the port-sync mod signs in with them. **Bypass
+     `docker compose up -d --remove-orphans`; the port-sync mod signs in with them. **Bypass
      authentication for clients on localhost** also works, but only use it
      while `BIND_ADDRESS` is `127.0.0.1`. With AirVPN, Windscribe, Mullvad and IVPN the mod
      is off, so you can skip this second part.
@@ -256,7 +259,13 @@ To use one of the others:
    `FORWARDED_PORT`. Once the stack is running, enter the same number in
    qBittorrent under **Tools → Options → Connection**, as the port used for
    incoming connections. Do both again whenever the port changes.
-4. Run `docker compose up -d`.
+4. Run `docker compose up -d --remove-orphans`, then `./scripts/leak-test.sh`.
+
+The forwarded port must differ from `QBT_WEBUI_PORT`, or the qBittorrent page is
+open to the internet, and neither can be 8000 or 9999, which Gluetun uses itself.
+`scripts/setup.sh` and the desktop app check this. If ProtonVPN or Private Internet
+Access happens to pick the page's port, the desktop app says so; restart Gluetun
+and qBittorrent for another one.
 
 Private Internet Access uses OpenVPN here, because Gluetun doesn't support its
 WireGuard servers.
@@ -445,7 +454,7 @@ addresses are refused.
   different)** in Connect my apps with Remember ticked, and the username too if
   that differs. Leaving the password blank later keeps the saved one; to go
   back to a single password, enter the qBittorrent password there. Then run
-  `docker compose up -d` in the install folder so the copier picks it up.
+  `docker compose up -d --remove-orphans` in the install folder so the copier picks it up.
   Sign-in is sent as an HTTP `Authorization: Basic` header — rclone's http
   backend has no user/password options and silently ignores them, which
   caused 401s and SFTP fallback before v1.0.5; if you see that symptom on an
@@ -531,22 +540,45 @@ Autoheal and Watchtower. Each of those is opt-in for a reason: `all` already
 includes Jellyfin and few people want two media servers (use `all,plex` for
 both); SABnzbd does nothing without a paid Usenet provider; Recyclarr
 overwrites quality profiles; Autoheal and Watchtower mount the Docker socket.
-After changing the list, run `docker compose up -d --remove-orphans`.
+After changing the list, run `docker compose up -d --remove-orphans`. That starts
+what you added and removes what another mode or an older version left behind.
+**Compose does not stop an app you took out of the list,** though. The desktop app
+does that for you; in the terminal, `./scripts/setup.sh` names such apps, and
+`docker compose --profile '*' rm --stop --force watchtower` removes one. Do this
+for Autoheal and Watchtower in particular, because they can control Docker.
 
-**Hardening defaults.** Every container image is pinned by digest, so the
-stack you run is the stack that was tested; pins move with Stack Setup
-releases rather than whenever an upstream publishes. Containers drop all
+**Hardening defaults.** Every container image is pinned by digest, and so is the
+add-on that passes the VPN's port to qBittorrent (`PORT_SYNC_MOD`), which is
+downloaded when that container is created. What you run therefore changes with
+Stack Setup releases, not whenever somebody publishes a new version. Containers drop all
 Linux capabilities (adding back only the few an image needs to start),
 cannot gain new privileges, get 60 seconds to shut down cleanly, and run
 under memory/PID guardrails sized to the job: 2 GB by default, 4 GB for
 qBittorrent, Jellyfin and Plex, 1.5 GB for Byparr
 (it runs a headless browser), 1 GB for Bazarr and Prowlarr, and 256 MB for
-the Watchtower, Recyclarr and Autoheal sidecars (with matching PID caps), so a wedged
-container cannot exhaust the host. Every service has a healthcheck, so
+the Watchtower, Recyclarr, Autoheal and media gateway sidecars (with matching PID
+caps). Every service has a healthcheck, its own or the one in its image, so
 Autoheal can restart a wedged one. Watchtower, if you enable it, only
 reports that a newer image exists — updating stays a deliberate Stack
 Setup update. Autoheal and Watchtower still mount the Docker socket, which
-is root-equivalent on the host; that is why both are opt-in.
+is root-equivalent on the host; that is why both are opt-in. The media gateway,
+Autoheal and `seedbox-pull` cannot change their own system files.
+
+**Memory and processor.** The memory limits are ceilings, not reservations.
+Together they come to 21.5 GB for `COMPOSE_PROFILES=all`, more than many computers
+have. That is fine in normal use, but if several apps get busy at once on a
+small computer, the system can still run out. With 8 GB or less, run fewer apps, or
+lower `memory` for the largest in a
+[`compose.override.yaml`](#changing-a-service). There is no processor limit, because
+Docker refuses to start a container whose limit is higher than the computer has.
+Instead Jellyfin, Plex, SABnzbd, the search helpers and the sidecars give way to
+the rest when the processor is busy.
+
+**When Gluetun restarts,** qBittorrent has to restart too, because it uses Gluetun's
+network. Compose and the desktop app always do both. If Gluetun restarts by itself,
+qBittorrent loses its connection (nothing leaks) and turns unhealthy within about
+two minutes. Autoheal then restarts it; without Autoheal, run
+`docker compose restart gluetun`.
 
 | Profile        | What it does                                       | Web UI |
 |----------------|----------------------------------------------------|--------|
@@ -600,7 +632,7 @@ neither. Both see your media read-only.
    `/data/media/music`.
 3. If Plex doesn't offer to set up your server, stop it, put a token from
    <https://www.plex.tv/claim> in `PLEX_CLAIM` in `.env`, and run
-   `docker compose up -d` right away. The token stops working after a few
+   `docker compose up -d --remove-orphans` right away. The token stops working after a few
    minutes. Empty the setting afterwards.
 
 **On your TV and phone.** Set `BIND_ADDRESS=0.0.0.0`, which opens the other Web UIs
@@ -633,10 +665,11 @@ qBittorrent, but uses the same folders.
           ┌─────┴─────┐
           │  gluetun  │◄── qbittorrent (shares gluetun's network)
           └─────┬─────┘
-                │ docker network: reach qBittorrent at http://gluetun:8080
-  ┌─────────┬───┴─────┬─────────┬─────────┬──────────┬────────┐
-prowlarr  sonarr   radarr    lidarr    bazarr   jellyfin   seerr
-                                                or plex
+                │ http://gluetun:8080
+  ┌─────────┬───┴─────┬─────────┐
+prowlarr  sonarr   radarr    lidarr ── bazarr, sabnzbd, recyclarr
+  │          └────┬────┘
+byparr          seerr ── jellyfin, plex
 ```
 
 - **Only torrent traffic goes through the VPN.** The other apps use your
@@ -655,8 +688,51 @@ prowlarr  sonarr   radarr    lidarr    bazarr   jellyfin   seerr
 
   Downloads can also wait [on separate drives](#downloads-on-separate-drives).
 
+- **Apps only reach the apps they need.** Containers on one Docker network can all
+  open each other's pages, so there are five:
+
+  | Network | Who is on it |
+  |---|---|
+  | `downloads` | Gluetun (with qBittorrent), Prowlarr, Sonarr, Radarr, Lidarr |
+  | `apps` | Prowlarr, Sonarr, Radarr, Lidarr, Bazarr, SABnzbd, Recyclarr, media gateway |
+  | `helpers` | Prowlarr, Byparr |
+  | `requests` | Seerr, Sonarr, Radarr |
+  | `players` | Seerr, Jellyfin, Plex |
+
+  Byparr opens web pages for others and has no sign-in, so it
+  only sees Prowlarr. Jellyfin and Plex see neither the *arr apps nor
+  qBittorrent. Seerr has to reach Sonarr and Radarr, but nothing else on that side.
+  This is one layer, not a wall: with `BIND_ADDRESS=0.0.0.0`, and in Docker Desktop
+  also without it, containers can reach published pages through this computer
+  itself, so keep the sign-ins on.
+- **Apps only see the files they need.** qBittorrent and SABnzbd see `torrents/`,
+  Bazarr sees `media/`, Jellyfin and Plex see `media/` read-only. Sonarr, Radarr and
+  Lidarr need all of `data/` as one mount, because a hardlink cannot cross two.
 - **Web UIs are private by default.** They're published on `127.0.0.1`. Set
   `BIND_ADDRESS=0.0.0.0` to reach them from other devices on your network.
+
+### Changing a service
+
+Put your changes in a file named `compose.override.yaml` next to `compose.yaml`, not
+in the supplied files, which updates replace. This needs a recent Docker Compose
+(checked with 2.40; 2.24.0 refuses it). For example, to let Sonarr and Radarr tell
+Plex or Jellyfin about new files (**Settings → Connect**), which the separate
+networks otherwise prevent, and to lower a memory limit:
+
+```yaml
+services:
+  sonarr:
+    networks: [players]
+  radarr:
+    networks: [players]
+  jellyfin:
+    deploy: { resources: { limits: { memory: 2G } } }
+```
+
+The networks are added to the ones an app already has. The players can then reach
+Sonarr and Radarr too. Without it, they find new files with their own library scan.
+If you set `COMPOSE_FILE`, add the file there: `compose.seedbox.yaml:compose.override.yaml`
+(with `;` instead of `:` on Windows).
 
 ### Opening the apps to your network
 
@@ -711,7 +787,7 @@ Before you set or change one:
   `torrents/movies` or `torrents/tv` folder. Stop them and move its contents
   to the new one yourself.
 - Run `scripts/setup.sh` to create the folders (the desktop app does this when
-  it installs), then `docker compose up -d`.
+  it installs), then `docker compose up -d --remove-orphans`.
 
 ## Wiring the apps together
 
@@ -754,14 +830,14 @@ All settings live in `.env`. The full list with comments is in
 | `VPN_PROVIDER` | `protonvpn` | See [VPN providers](#vpn-providers). |
 | `VPN_TYPE` | `wireguard` | `openvpn` for Private Internet Access. |
 | `VPN_PORT_FORWARDING` / `PORT_FORWARD_ONLY` | `on` / `on` | Both `off` unless the provider forwards a port automatically. |
-| `PORT_SYNC_MOD` | the port-sync mod | Passes an automatic port to qBittorrent. Set it to empty to turn it off. |
+| `PORT_SYNC_MOD` | the port-sync mod, pinned by digest | Passes an automatic port to qBittorrent. Set it to empty to turn it off. |
 | `WIREGUARD_PRIVATE_KEY` | *(empty)* | Needed by every provider except Private Internet Access. For ProtonVPN, made with NAT-PMP enabled. |
 | `WIREGUARD_ADDRESSES` / `WIREGUARD_PRESHARED_KEY` | *(empty)* | From the provider's config file. ProtonVPN needs neither. |
 | `OPENVPN_USER` / `OPENVPN_PASSWORD` | *(empty)* | Private Internet Access sign-in. |
 | `SERVER_COUNTRIES` / `SERVER_CITIES` / `SERVER_REGIONS` | any | Server filters, comma-separated. Only use the ones your provider has. |
-| `FORWARDED_PORT` / `FORWARDED_PORT_EXPIRES` | *(empty)* | Port from AirVPN or Windscribe, and its last day. |
+| `FORWARDED_PORT` / `FORWARDED_PORT_EXPIRES` | *(empty)* | Port from AirVPN or Windscribe, and its last day. Not `QBT_WEBUI_PORT`, 8000 or 9999. |
 | `GSP_GTN_API_KEY` | required | Shared secret between Gluetun and the port-sync mod. |
-| `QBT_WEBUI_PORT` | `8080` | qBittorrent Web UI port. |
+| `QBT_WEBUI_PORT` | `8080` | qBittorrent Web UI port. Not 8000, 9999 or the port of another app. |
 | `QBT_USERNAME` / `QBT_PASSWORD` | *(empty)* | Optional qBittorrent login for the port-sync mod. |
 | `DOWNLOAD_MODE` | `vpn` | `vpn` or `seedbox`. Tells `scripts/setup.sh` what to check. It doesn't choose what runs. |
 | `COMPOSE_FILE` | *(not set)* | Set to `compose.seedbox.yaml` for [seedbox mode](#seedbox-mode). Leave it out for VPN mode. |
@@ -783,7 +859,7 @@ All settings live in `.env`. The full list with comments is in
 | `SEEDBOX_HTTP_BASE` / `SEEDBOX_HTTP_USER` / `SEEDBOX_HTTP_PASSWORD` | *(empty)* | Optional segmented HTTPS copy home, e.g. `https://host/<user>/downloads`. All three or copies use SFTP; HTTPS failure falls back to SFTP. The user and password can differ from the qBittorrent ones. Passwords with `$`/`#` are single-quoted in `.env` by the app; quote them yourself if editing by hand. |
 | `SEEDBOX_HTTP_STREAMS` | `16` | Ceiling for adaptive HTTPS range streams, 1-16. Starts at 4. |
 | `SEEDBOX_PULL_PARALLEL` | `2` | Files copied home at once, 1-4. SFTP-only capped at 2. |
-| `PUID` / `PGID` / `UMASK` | `1000` / `1000` / `002` | Owner and permissions of files the containers create. |
+| `PUID` / `PGID` / `UMASK` | `1000` / `1000` / `002` | Owner and permissions of files the containers create. `002` lets the group change them too, which NAS shares often need; `022` is stricter and works as well if only you use the files. |
 | `TZ` | `Etc/UTC` | Timezone, for example `Europe/London`. |
 | `BIND_ADDRESS` | `127.0.0.1` | Host address the Web UIs are published on. See [Opening the apps to your network](#opening-the-apps-to-your-network) before changing it. |
 | `APPS_USERNAME` / `APPS_PASSWORD` | *(empty)* | Sign-in the desktop app sets in Sonarr, Radarr, Lidarr and Prowlarr when other devices can open them. Created for you if empty. |
@@ -807,16 +883,36 @@ doesn't check the VPN sign-in, because each provider needs different values.
 docker compose up -d --remove-orphans   # start or apply .env changes
 docker compose ps                       # status and health
 docker compose logs -f gluetun          # follow one service's logs
-docker compose pull && docker compose up -d   # update every image
+docker compose pull                     # fetch the images this version uses
 docker compose down                     # stop (data and config are kept)
 ```
 
-Check that the VPN is working:
+The images only change with a newer version of this repository or the desktop app.
+
+### Check for leaks
+
+In VPN mode, with everything running:
 
 ```sh
-docker exec qbittorrent curl -s https://ipinfo.io/ip    # should be the VPN's IP, not yours
-docker logs gluetun 2>&1 | grep -i "port forwarded"     # ProtonVPN and Private Internet Access only
+./scripts/leak-test.sh              # only looks
+./scripts/leak-test.sh --stop-vpn   # also stops the VPN for a few seconds
+docker logs gluetun 2>&1 | grep -i "port forwarded"   # ProtonVPN and Private Internet Access only
 ```
+
+From inside qBittorrent's network it checks that:
+
+- other people see a different address than this computer's
+- IPv4 and IPv6 traffic told to avoid the tunnel is blocked
+- names are looked up by Gluetun, not by the DNS server of this computer
+- with `--stop-vpn`, nothing gets out while the VPN is down
+
+It connects to 1.1.1.1 (Cloudflare) from the container and from this computer. The
+desktop app does the second and third check each time it verifies your setup. Neither
+can prove that a leak is impossible, so repeat it after changing VPN settings.
+On Windows, run it in WSL or Git Bash.
+
+The kill switch, encrypted DNS and "no IPv6 beside the tunnel" are set in
+`services/gluetun.yaml` and do not depend on Gluetun's defaults.
 
 ## Indexers, including Korean sources
 
@@ -868,6 +964,9 @@ show correctly.
 | Gluetun fails after changing `VPN_PROVIDER` | Change all five provider settings together and clear the old sign-in, server filters and port. `scripts/setup.sh` lists mismatches. |
 | qBittorrent's port never updates | Check the port-sync messages in `docker logs qbittorrent`. A 401 from Gluetun means `GSP_GTN_API_KEY` doesn't match. A qBittorrent auth error means `QBT_USERNAME`/`QBT_PASSWORD` are missing or wrong. |
 | Sonarr or Radarr can't reach qBittorrent | Use host `gluetun`, not `qbittorrent`. |
+| qBittorrent is unhealthy, or its page stopped opening | Gluetun probably restarted on its own. Run `docker compose restart gluetun`, which restarts both. |
+| One app can't find another by name | They may not share a network. See [How it fits together](#how-it-fits-together) and [Changing a service](#changing-a-service). |
+| `leak-test.sh` reports a leak | Stop qBittorrent (`docker compose stop qbittorrent`), undo changes to `services/gluetun.yaml` and `compose.yaml`, and test again. If this computer uses the same VPN itself, the same address is expected. |
 | Imports are copies, not hardlinks | `MOVIES_DATA_DIR` or `TV_DATA_DIR` is set, `DATA_DIR` spans more than one filesystem, or an app has a different mount. Use the paths in [Wiring](#wiring-the-apps-together). |
 | `Permission denied` on config or data | Run `sudo chown -R $PUID:$PGID config data`, using your values. |
 | Seedbox: nothing is pulled | Run `docker logs seedbox-pull`. It names the empty setting, or says `known_hosts` is missing. |
@@ -881,9 +980,9 @@ show correctly.
 | Seedbox copy fails part-way with `input/output error` at about 4 GB | The staging drive is FAT32, which caps files at 4 GB. Reformat it exFAT (Mac + Windows) or NTFS (Windows only), or move staging to another drive. See [Downloads on separate drives](#downloads-on-separate-drives). |
 | Seedbox HTTPS copies always 401 and fall back to SFTP, even with the right password | Update Stack Setup: before v1.0.5 the copier passed credentials rclone's http backend ignores. Also check whether your seedbox uses a separate downloads password (Connect my apps → **Downloads password (if different)**). |
 | Seedbox copy fails at the very end with `chtimes: operation not permitted` | Windows-mounted folders reject setting modification times. Current `seedbox-pull` passes `--local-no-set-modtime`; update the script/container. Note `--no-update-modtime` alone does not fix new copies. |
-| Seedbox copies intermittently fail to resolve the host | Router/AdGuard DNS can fail intermittently from containers. Set `SEEDBOX_DNS=1.1.1.1` in `.env`, then run `docker compose up -d`. That server then sees the names `seedbox-pull` looks up. |
+| Seedbox copies intermittently fail to resolve the host | Router/AdGuard DNS can fail intermittently from containers. Set `SEEDBOX_DNS=1.1.1.1` in `.env`, then run `docker compose up -d --remove-orphans`. That server then sees the names `seedbox-pull` looks up. |
 | Downloads land in the wrong folder / are not imported | Categories must match exactly: Sonarr/Radarr category names and save paths on the seedbox (`tv`/`movies` or your custom names), plus the remote path mapping host. Check all three. |
-| A Web UI is unreachable from another device | Set `BIND_ADDRESS=0.0.0.0` and run `docker compose up -d`. |
+| A Web UI is unreachable from another device | Set `BIND_ADDRESS=0.0.0.0` and run `docker compose up -d --remove-orphans`. |
 
 ## FAQ
 
@@ -918,9 +1017,11 @@ Setup in place for you — no archived copies, no quarantine folder, settings
 kept, and the old version's settings restored if the update does not
 finish. The Windows installer also leaves a desktop
 shortcut (untick to opt out). Updating the app refreshes the supplied stack
-files (Compose files, `services/`, `scripts/seedbox-pull.sh`) in your
+files (Compose files, `services/`, `media-gateway/` and two scripts) in your
 existing setup folder on launch, backing up replaced files first — config,
 `.env`, your `compose.override.yaml`, downloads and media are never touched.
+The one line it may change in `.env` is `PORT_SYNC_MOD`, if that still names the
+add-on without a digest.
 Stop/Start everything afterwards so containers pick up refreshed files.
 Help's rubbish-collection view lists what installs have accumulated (old
 installers, quarantine folders, backups, logs) with sizes for safe removal.
@@ -930,6 +1031,13 @@ copies of the app and old installer files, then removes the copies and moves the
 files into a dated folder. Your stack folder, `config/`, `.env`, downloads and
 media are not touched. [What it removes](gui/README.md#clean-install-on-windows)
 has the full list. On macOS and Linux, replace the old app file yourself.
+
+**Terminal, from v1.3 or older:** `git pull`, `./scripts/setup.sh`, then
+`docker compose up -d --remove-orphans`. The containers are made again on the new
+networks. Check three things: SABnzbd folders you set up yourself must be below
+`/data/torrents`; Sonarr and Radarr no longer reach Plex or Jellyfin by name; and a
+service you added needs a `networks:` line. [Changing a service](#changing-a-service)
+covers the last two. The old `…_default` network can be left alone.
 
 **From the original repository:**
 
@@ -972,21 +1080,25 @@ daily limits and no delete endpoint. See [docs/muse.md](docs/muse.md).
 compose.yaml            entry point for VPN mode: includes every module but
                         seedbox-pull
 compose.seedbox.yaml    entry point for seedbox mode: no gluetun or qbittorrent
-services/_base.yaml     shared defaults (restart, logging, TZ, PUID/PGID, labels)
+services/_base.yaml     shared defaults (restart, limits, logging, TZ, PUID/PGID, labels)
 services/<name>.yaml    one file per service
 scripts/setup.sh        one-time setup (.env, API key, folders)
 scripts/seedbox-pull.sh copies finished downloads from a seedbox
+scripts/leak-test.sh    checks that nothing gets past the VPN
+scripts/leak-probe.sh   the part of that which runs inside the container
 .env.example            every setting, documented
 gui/                    Stack Setup desktop app (see gui/README.md)
 media-gateway/          agent API over the apps (requests, queue, subtitles)
 gui/docs/UX.md          design rules behind the app, and which are not fully met
 .github/workflows/      Validate (Compose, every VPN provider, seedbox) and
-                        Desktop app (tests, Linux AppImage)
+                        Desktop app (tests, Linux AppImage), Release (installers)
+.github/images/         list of the pinned images, for Dependabot
 ```
 
 To add your own service, create `services/<name>.yaml` that
 `extends: { file: services/_base.yaml, service: lsio }` (or `base`), give it a
-profile, and add one line to `include:` in `compose.yaml`, and in
+profile and the [networks](#how-it-fits-together) it needs, such as
+`networks: [apps]`, and add one line to `include:` in `compose.yaml`, and in
 `compose.seedbox.yaml` if you want it in seedbox mode.
 
 ## License

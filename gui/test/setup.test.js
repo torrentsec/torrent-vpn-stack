@@ -8,6 +8,7 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { parseEnv } = require('../src/core/env');
+const { PORT_SYNC_MOD } = require('../src/core/providers');
 const { REPO_ROOT, tempDir } = require('./helpers');
 
 const options = { skip: process.platform === 'win32' };
@@ -19,8 +20,8 @@ function setUp(t) {
   for (const file of ['.env.example', 'scripts/setup.sh']) fs.copyFileSync(path.join(REPO_ROOT, file), at(file));
   return {
     at,
-    run() {
-      const result = spawnSync('bash', ['-c', 'umask 022; bash scripts/setup.sh'], { cwd: root, encoding: 'utf8' });
+    run(env = {}) {
+      const result = spawnSync('bash', ['-c', 'umask 022; bash scripts/setup.sh'], { cwd: root, encoding: 'utf8', env: { ...process.env, ...env } });
       assert.equal(result.status, 0, result.stderr);
       return result.stdout;
     },
@@ -51,4 +52,57 @@ test('setup.sh repairs an older .env and keeps its values', options, (t) => {
   assert.match(s.env().GSP_GTN_API_KEY, /^[A-Za-z0-9]{32}$/, 'added when the line was missing');
   s.run();
   assert.equal(fs.readFileSync(s.at('.env'), 'utf8'), saved, 'running it again changes nothing');
+});
+
+const OLD_MOD = 'PORT_SYNC_MOD=ghcr.io/t-anc/gsp-qbittorent-gluetun-sync-port-mod:main';
+
+test('setup.sh pins the add-on in an older .env, and leaves a choice alone', options, (t) => {
+  const s = setUp(t);
+  fs.writeFileSync(s.at('.env'), `A=1\n${OLD_MOD}\nB=2\n`);
+  assert.match(s.run(), /Pinned PORT_SYNC_MOD/);
+  const text = fs.readFileSync(s.at('.env'), 'utf8');
+  assert.ok(text.startsWith(`A=1\nPORT_SYNC_MOD=${PORT_SYNC_MOD}\nB=2\n`), text);
+  assert.equal(s.mode('.env'), 0o600);
+  for (const own of ['', 'ghcr.io/someone/else:v1']) {
+    fs.writeFileSync(s.at('.env'), `PORT_SYNC_MOD=${own}\n`);
+    assert.doesNotMatch(s.run(), /Pinned/);
+    assert.equal(s.env().PORT_SYNC_MOD, own);
+  }
+});
+
+test('setup.sh points out ports that clash', options, (t) => {
+  const s = setUp(t);
+  const problems = (values) => {
+    fs.writeFileSync(s.at('.env'), Object.entries({ VPN_PROVIDER: 'windscribe', ...values }).map(([k, v]) => `${k}=${v}\n`).join(''));
+    return s.run();
+  };
+  assert.match(problems({ FORWARDED_PORT: '8080' }), /FORWARDED_PORT must differ from QBT_WEBUI_PORT/);
+  for (const port of ['8000', '9999']) {
+    assert.match(problems({ FORWARDED_PORT: port }), new RegExp(`FORWARDED_PORT cannot be ${port}`));
+    assert.match(problems({ QBT_WEBUI_PORT: port }), new RegExp(`QBT_WEBUI_PORT cannot be ${port}`));
+  }
+  for (const port of ['80', '70000']) assert.match(problems({ FORWARDED_PORT: port }), /FORWARDED_PORT should be between/);
+  for (const port of ['abc', '123456', '-1']) assert.match(problems({ FORWARDED_PORT: port }), /not a port number/);
+  for (const port of ['8989', '8770']) assert.match(problems({ QBT_WEBUI_PORT: port }), /another app/);
+  assert.match(problems({ QBT_WEBUI_PORT: '9001', MEDIA_GATEWAY_PORT: '9001' }), /another app/);
+  assert.doesNotMatch(problems({ FORWARDED_PORT: '51234', QBT_WEBUI_PORT: '8081' }), /_PORT (?:is|cannot|should|must differ)/);
+});
+
+test('setup.sh starts everything without leftovers, and names apps that are off but running', options, (t) => {
+  const s = setUp(t);
+  const bin = s.at('bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'docker'), `#!/bin/bash
+case "$*" in
+  *"--profile * config"*) printf 'gluetun\\nsonarr\\nwatchtower\\n' ;;
+  *config*) printf 'gluetun\\n' ;;
+  *ps*) printf 'gluetun\\nwatchtower\\nqbittorrent\\n' ;;
+esac
+`, { mode: 0o755 });
+  const out = s.run({ PATH: `${bin}:${process.env.PATH}` });
+  assert.match(out, /not in COMPOSE_PROFILES: watchtower\n/, 'what --remove-orphans removes by itself is not named');
+  assert.match(out, /rm --stop --force watchtower/);
+  for (const line of fs.readFileSync(path.join(REPO_ROOT, 'scripts/setup.sh'), 'utf8').split('\n')) {
+    if (line.includes('compose up')) assert.match(line, /up -d --remove-orphans/);
+  }
 });

@@ -11,6 +11,7 @@ services:
     extends: { file: services/_base.yaml, service: base }
     image: nickfedor/watchtower:latest@sha256:d73802645e00afd97d38318b2405879a1f6b44824f415bc72ffa03c06c8b1d05 # pinned by digest; bumped with Stack Setup releases
     container_name: watchtower
+    cpu_shares: 256 # gives way to the rest when the processor is busy
     profiles: [watchtower]
     environment:
       WATCHTOWER_LABEL_ENABLE: "true"

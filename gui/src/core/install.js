@@ -10,10 +10,12 @@ const {
   buildEnvValues, defaultsForPlatform, parseEnv, serializeEnv, validateWireGuardKey,
 } = require('./env');
 const {
-  DEFAULT_PROVIDER, portCheck, portVerdict, providerFromEnv, validateProviderChoices, validateProviderEnv, warningsForChoices,
+  DEFAULT_PROVIDER, PORT_SYNC_MOD, UNPINNED_PORT_SYNC_MOD, portCheck, portVerdict, providerFromEnv, validateProviderChoices, validateProviderEnv, warningsForChoices,
 } = require('./providers');
 const { parseComposePs } = require('./docker');
+const { LEAK_PROBE_ARGS, leakCheck } = require('./leak');
 const { cleanupLimits, describePull, hasSeparateHttpPassword, parsePullStatus, validateSeedbox } = require('./seedbox');
+const { VPN_RESERVED_PORTS } = require('./fields');
 const { compareVersions, downloadedVersion } = require('./updates');
 const { overrideStagingDirs, overrideMounts } = require('./staging');
 
@@ -27,7 +29,7 @@ const DATA_FOLDERS = Object.freeze([
 const TEMPLATE_FILES = Object.freeze([
   'compose.yaml', 'compose.seedbox.yaml', 'services/_base.yaml',
   ...SERVICES.map((s) => `services/${s.id}.yaml`),
-  'scripts/seedbox-pull.sh', 'media-gateway/server.js',
+  'scripts/leak-probe.sh', 'scripts/seedbox-pull.sh', 'media-gateway/server.js',
 ]);
 // Written by earlier versions; uninstall still has to clean these up.
 const RETIRED_FILES = Object.freeze(['services/flaresolverr.yaml']);
@@ -115,6 +117,8 @@ function planInstall(choices = {}) {
     const port = Number(choices.qbtPort);
     if (!Number.isInteger(port) || port < 1024 || port > 65535) {
       errors.push({ field: 'qbtPort', message: 'Choose a port number between 1024 and 65535.' });
+    } else if (VPN_RESERVED_PORTS.includes(port)) {
+      errors.push({ field: 'qbtPort', message: `Port ${port} is used by the VPN itself. Choose another number.` });
     } else if (services.some((id) => id !== 'qbittorrent' && getService(id).port === port)) {
       errors.push({ field: 'qbtPort', message: 'Another app you chose already uses that port number.' });
     }
@@ -498,7 +502,9 @@ async function verifySeedboxInstall({ docker, installDir, sleepImpl, attempts })
  *   auto               Gluetun's logs show a forwarded port
  *   static, ephemeral  one was entered and has not expired (it is not tested)
  *   none               never; it is "running-no-port-forwarding" instead
- * Anything less is reported as unverified.
+ * Anything less is reported as unverified. `leakTest` also tries to get out beside
+ * the tunnel, from inside the qBittorrent container; if that works, the verdict is
+ * never "protected". It connects to the internet, so it is not for every refresh.
  */
 async function verifyInstall({
   docker,
@@ -507,6 +513,7 @@ async function verifyInstall({
   sleepImpl = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
   attempts = 24,
   now = new Date(),
+  leakTest = false,
 }) {
   const env = parseEnv(await readEnvText(installDir));
   if (env.DOWNLOAD_MODE === 'seedbox') return verifySeedboxInstall({ docker, installDir, sleepImpl, attempts });
@@ -570,6 +577,14 @@ async function verifyInstall({
       pfType,
     };
     if (checks.every((c) => c.ok || c.expected)) break;
+  }
+  const passed = (id) => result.checks.find((c) => c.id === id).ok;
+  if (leakTest && passed('vpn') && result.verdict !== 'not-running') {
+    const leak = leakCheck(await output([...LEAK_PROBE_ARGS]));
+    result.checks.splice(2, 0, leak);
+    if (!leak.ok && !leak.expected) {
+      Object.assign(result, { verdict: 'running-unverified', headline: 'Running, but traffic can get past the VPN', detail: leak.detail });
+    }
   }
   return result;
 }
@@ -774,7 +789,10 @@ async function uninstall(options) {
 }
 
 
-/** Refresh bundled stack files; backup replaced, never config/.env/media/override. */
+/**
+ * Refresh bundled stack files; backup replaced, never config/media/override. In
+ * .env only the add-on line this app wrote before it was pinned is changed.
+ */
 async function refreshStackFiles({installDir,templateDir,homedir=os.homedir(),now=new Date(),fsImpl=fsp}) {
   const dir=await safeInstallDir(installDir,homedir,fsImpl);
   if(!(await readMarker(dir,fsImpl))) throw fail('NOT_MANAGED','Folder not set up by Stack Setup.');
@@ -787,7 +805,11 @@ async function refreshStackFiles({installDir,templateDir,homedir=os.homedir(),no
     else if(!stat.isFile()) skipped.push({file,reason:'not a file'});
     else if(!bundled.equals(await fsImpl.readFile(target))) work.push({file,source,target,state:'stale'});
   }
-  if(!work.length) return {updated,restored,skipped,backupPath:null,lines:[]};
+  const envText=await readEnvText(dir);
+  const pinned=parseEnv(envText).PORT_SYNC_MOD===UNPINNED_PORT_SYNC_MOD;
+  if(pinned) await writeEnvText(dir,serializeEnv({PORT_SYNC_MOD},envText),fsImpl);
+  const envLines=pinned?['Updated .env: the port-sync add-on is now a fixed, checked version.']:[];
+  if(!work.length) return {updated,restored,skipped,backupPath:null,lines:envLines};
   let backupPath=null;
   const stale=work.filter(w=>w.state==='stale');
   if(stale.length){
@@ -801,7 +823,7 @@ async function refreshStackFiles({installDir,templateDir,homedir=os.homedir(),no
     try{ await fsImpl.rename(tmp,w.target); }catch(e){ await fsImpl.copyFile(tmp,w.target); await fsImpl.rm(tmp,{force:true}); }
     (w.state==='stale'?updated:restored).push(w.file);
   }
-  const lines=[...updated.map(f=>`Updated setup file: ${f}`),...restored.map(f=>`Restored missing setup file: ${f}`)];
+  const lines=[...envLines,...updated.map(f=>`Updated setup file: ${f}`),...restored.map(f=>`Restored missing setup file: ${f}`)];
   if(backupPath) lines.push(`Earlier copies backed up to ${backupPath}. Stop everything, then Start everything to use new files.`);
   return {updated,restored,skipped,backupPath,lines};
 }

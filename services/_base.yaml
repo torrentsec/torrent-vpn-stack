@@ -7,7 +7,10 @@ services:
     # Hardening defaults: no privilege escalation, no Linux capabilities
     # (services that need one add it back explicitly), a minute to shut
     # down cleanly so databases are not cut off, and generous memory/PID
-    # guardrails so a wedged container cannot exhaust the host.
+    # guardrails so a wedged container cannot exhaust the host. There is no
+    # hard CPU limit: Docker refuses to start a container whose limit is above
+    # the number of processors, or on kernels without CPU quotas (some NAS).
+    # Heavy apps set cpu_shares instead, which only counts when it is busy.
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     stop_grace_period: 60s

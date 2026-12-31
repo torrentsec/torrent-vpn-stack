@@ -1,7 +1,7 @@
 {
   "name": "stack-setup",
   "productName": "Stack Setup",
-  "version": "1.3.2",
+  "version": "1.4.0",
   "private": true,
   "description": "Desktop app that installs and looks after qBittorrent and media apps behind a VPN or on a seedbox.",
   "author": "torrentsec",
@@ -20,7 +20,8 @@
   },
   "devDependencies": {
     "electron": "45.8.2",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "js-yaml": "^4.3.3"
   },
   "build": {
     "appId": "io.github.torrentsec.stack-setup",
@@ -45,6 +46,10 @@
       {
         "from": "../services",
         "to": "stack/services"
+      },
+      {
+        "from": "../scripts/leak-probe.sh",
+        "to": "stack/scripts/leak-probe.sh"
       },
       {
         "from": "../scripts/seedbox-pull.sh",

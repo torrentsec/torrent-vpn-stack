@@ -31,3 +31,21 @@ include:
   # Maintenance
   - { path: services/watchtower.yaml, project_directory: . }
   - { path: services/autoheal.yaml, project_directory: . }
+
+# Who can reach whom. Containers only see the ones they share a network with, so
+# the apps without a sign-in of their own (Byparr, FlareSolverr) or that face
+# people (Seerr, Jellyfin, Plex) cannot reach qBittorrent or Gluetun. Which app is
+# on which network is in its services/ file; the README explains why.
+networks:
+  # Gluetun, and so qBittorrent, with the apps that send it downloads. No IPv6, so
+  # there is no IPv6 way out beside the VPN tunnel.
+  downloads:
+    enable_ipv6: false
+  # The library managers and what works with them.
+  apps:
+  # Prowlarr and its search helper.
+  helpers:
+  # Seerr, with Sonarr and Radarr, which it hands requests to.
+  requests:
+  # The media players, and Seerr, which signs people in with them.
+  players:

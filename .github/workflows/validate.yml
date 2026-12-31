@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -72,6 +72,17 @@ jobs:
           jq -e '.services.sabnzbd.ports[0].published == "8085" and .services.sabnzbd.ports[0].target == 8080' extra.json
           jq -e '.services | has("sabnzbd") or has("recyclarr") or has("autoheal") | not' all.json
 
+      # The tests in gui/ check the files; this checks what Compose makes of them.
+      - name: Helpers and players cannot reach the download side
+        run: |
+          docker compose --profile '*' config --format json > stack.json
+          for app in byparr flaresolverr seerr jellyfin plex; do
+            jq -e --arg app "$app" '.services as $s | ($s[$app].networks | keys) as $own
+              | all("gluetun", "lidarr", "bazarr", "sabnzbd"; . as $other
+                | ($s[$other].networks | keys) as $theirs | ($own - ($own - $theirs)) == [])' stack.json
+          done
+          jq -e '[.services[].ports[]? | .host_ip] | all(. == "127.0.0.1")' stack.json
+
       # Compose requires only GSP_GTN_API_KEY. It does not check VPN credentials,
       # because which ones are needed depends on the provider.
       - name: A missing GSP_GTN_API_KEY is rejected
@@ -104,7 +115,7 @@ jobs:
       ONLY: ${{ matrix.only }}
       FIELDS: ${{ matrix.fields }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -166,7 +177,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -258,7 +269,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: An older ProtonVPN .env still gives the same settings
@@ -271,13 +282,13 @@ jobs:
             and $vpn.VPN_PORT_FORWARDING == "on"
             and $vpn.PORT_FORWARD_ONLY == "on"
             and $vpn.FIREWALL_VPN_INPUT_PORTS == ""
-            and (.services.qbittorrent.environment.DOCKER_MODS | startswith("ghcr.io/t-anc/"))'
+            and (.services.qbittorrent.environment.DOCKER_MODS | test("^ghcr.io/t-anc/.*@sha256:[0-9a-f]{64}$"))'
 
   shell:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: shellcheck scripts/*.sh

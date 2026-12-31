@@ -10,6 +10,9 @@ const REPO_ROOT = path.resolve(__dirname, '../..');
 // In services/, and used by the app in seedbox mode instead of qBittorrent/Gluetun.
 const SEEDBOX_SERVICE = 'seedbox-pull.yaml';
 
+// Memory limits of everything COMPOSE_PROFILES=all starts, as the README says.
+const ALL_PROFILE_MEMORY_GB = 21.5;
+
 function tempDir(t) {
   // .native matters on Windows: it expands 8.3 short names (RUNNER~1) the way
   // the async fs.realpath used by the app does; plain realpathSync does not.
@@ -35,4 +38,4 @@ function fakeDocument() {
   return { createElement, createElementNS: (_ns, tag) => createElement(tag), getElementById: () => null };
 }
 
-module.exports = { fakeDocument, REPO_ROOT, SEEDBOX_SERVICE, sampleKey, tempDir };
+module.exports = { ALL_PROFILE_MEMORY_GB, fakeDocument, REPO_ROOT, SEEDBOX_SERVICE, sampleKey, tempDir };

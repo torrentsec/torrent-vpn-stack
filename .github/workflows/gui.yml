@@ -15,7 +15,9 @@ on:
       - 'config-templates/**'
       - 'docs/**'
       - '.env.example'
-      - '.github/workflows/gui.yml'
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - '.github/**'
   pull_request:
     paths:
       - 'gui/**'
@@ -27,7 +29,9 @@ on:
       - 'config-templates/**'
       - 'docs/**'
       - '.env.example'
-      - '.github/workflows/gui.yml'
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - '.github/**'
   workflow_dispatch:
 
 permissions:
@@ -51,11 +55,11 @@ jobs:
       matrix:
         node: [22, 24]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -63,12 +67,7 @@ jobs:
 
       # The tests never open the app, so install scripts are not needed.
       - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci --ignore-scripts --prefer-offline --no-audit --no-fund
-          else
-            npm install --ignore-scripts
-          fi
+        run: npm ci --ignore-scripts --prefer-offline --no-audit --no-fund
 
       - run: npm test
 
@@ -77,11 +76,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -89,27 +88,25 @@ jobs:
 
       # Electron and electron-builder download large binaries on install;
       # cache them between runs, keyed on the lockfile that pins them.
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cache/electron
             ~/.cache/electron-builder
           key: electron-${{ runner.os }}-${{ hashFiles('gui/package-lock.json') }}
-          restore-keys: electron-${{ runner.os }}-
 
+      # Packages may not run code of their own. Electron's download is the one step
+      # needed, and it checks the file against checksums in the package.
       - name: Install dependencies
         run: |
-          if [ -f package-lock.json ]; then
-            npm ci --prefer-offline --no-audit --no-fund
-          else
-            npm install
-          fi
+          npm ci --ignore-scripts --prefer-offline --no-audit --no-fund
+          node node_modules/electron/install.js
 
       # Runs electron-builder --linux --publish never; the target is AppImage.
       - name: Build the AppImage
         run: npm run dist:linux
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-appimage
           path: gui/dist/*.AppImage

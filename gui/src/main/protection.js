@@ -11,6 +11,7 @@ function nextStep(id, provider) {
   return {
     services: 'Open the Apps page and look for an app that is stopped or needs attention.',
     vpn: `Check your ${name} sign-in details, and the country, city or region if you chose one.`,
+    'leak-test': 'Stop downloads until this is solved. Update Stack Setup, start again, and check for changes made by hand in the setup folder.',
     'forwarded-port': forwarded[provider?.id] ?? 'Check that your VPN plan includes port forwarding.',
     'entered-port': `Get a port on the ${name} website, then choose “Update forwarded port” on the Connection page.`,
     'qbittorrent-web': 'The downloads page can take a few minutes to open the first time. Wait, then check again.',
@@ -64,6 +65,7 @@ function assessProtection({ verdict, checks, provider: id = null }, { demo = fal
     return answer('Protected downloads, slower seeding', `The VPN is connected and the downloads page opens. ${provider.displayName} does not offer incoming connections, so some people cannot connect to you.`);
   }
   if (verdict === 'not-running') return answer('Downloads are not running', 'Protection can only be checked while downloads are running.');
+  if (failed.some((c) => c.id === 'leak-test')) return answer('Running, but traffic can get past the VPN', find('leak-test').detail);
   if (failed.length === 1 && failed[0].id === 'entered-port') {
     return answer('Running, but your forwarded port needs attention', `The VPN is connected and the downloads page opens. ${failed[0].detail} Until then, seeding is slower.`);
   }

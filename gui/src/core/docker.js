@@ -6,6 +6,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { ENV_KEYS } = require('./env');
+const { LEAK_PROBE_ARGS } = require('./leak');
 
 const MIN_COMPOSE_VERSION = '2.24.0';
 const ALLOWED_SUBCOMMANDS = Object.freeze(['up', 'down', 'ps', 'pull', 'logs', 'restart', 'config']);
@@ -14,7 +15,7 @@ const CHECK_TIMEOUT_MS = 15_000;
 // ever, but starting waits for health checks and stopping for a clean shutdown.
 const MINUTE = 60_000;
 const COMPOSE_TIMEOUT_MS = Object.freeze({
-  ps: MINUTE, logs: MINUTE, config: MINUTE, down: 15 * MINUTE, restart: 15 * MINUTE, up: 30 * MINUTE,
+  ps: MINUTE, logs: MINUTE, exec: MINUTE, config: MINUTE, down: 15 * MINUTE, restart: 15 * MINUTE, up: 30 * MINUTE,
 });
 // Downloads take as long as they take, so a pull only has to keep reporting.
 const PULL_SILENCE_MS = 15 * MINUTE;
@@ -110,7 +111,9 @@ function createDockerClient({
     if (!Array.isArray(args) || !args.every((a) => typeof a === 'string')) {
       throw new TypeError('compose arguments must be an array of strings');
     }
-    if (!ALLOWED_SUBCOMMANDS.includes(args[0])) {
+    // Nothing else may run inside a container.
+    const isLeakProbe = args.length === LEAK_PROBE_ARGS.length && args.every((a, i) => a === LEAK_PROBE_ARGS[i]);
+    if (!ALLOWED_SUBCOMMANDS.includes(args[0]) && !isLeakProbe) {
       throw new Error(`Docker Compose command not allowed: ${args[0]}`);
     }
     return new Promise((resolve, reject) => {

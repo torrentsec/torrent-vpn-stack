@@ -186,3 +186,23 @@ test('saved settings are checked for what the provider needs', () => {
   assert.deepEqual(providers.validateProviderEnv(webPort).map((e) => e.field), ['forwardedPort'], 'the web page is never opened to the internet');
   assert.deepEqual(providers.validateProviderEnv({ VPN_PROVIDER: 'nordvpn' }).map((e) => e.field), ['provider']);
 });
+
+test('ports the VPN or the web page uses are refused, also when the provider picks one', () => {
+  const base = envFor({ provider: 'windscribe', wireguardPrivateKey: KEY, wireguardAddresses: '10.64.0.2/32' });
+  for (const port of ['8000', '9999']) {
+    assert.deepEqual(providers.validateProviderEnv({ ...base, QBT_WEBUI_PORT: port }).map((e) => e.envKey), ['QBT_WEBUI_PORT']);
+    assert.deepEqual(providers.validateProviderEnv({ ...base, FORWARDED_PORT: port }).map((e) => e.envKey), ['FORWARDED_PORT']);
+  }
+  const auto = (evidencePort, env = {}) => providers.portCheck({ provider: getProvider('protonvpn'), env, evidencePort });
+  assert.equal(auto(51234).ok, true);
+  for (const [port, env] of [[8080, {}], [9090, { QBT_WEBUI_PORT: '9090' }], [8000, {}]]) {
+    assert.equal(auto(port, env).ok, false);
+    assert.match(auto(port, env).detail, /reached from the internet/);
+  }
+});
+
+test('an add-on without a digest is replaced by the pinned one, a choice is kept', () => {
+  const env = (PORT_SYNC_MOD_VALUE) => buildEnvValues({}, { WIREGUARD_PRIVATE_KEY: KEY, VPN_PROVIDER: 'protonvpn', PORT_SYNC_MOD: PORT_SYNC_MOD_VALUE }).PORT_SYNC_MOD;
+  assert.equal(env(providers.UNPINNED_PORT_SYNC_MOD), PORT_SYNC_MOD);
+  assert.equal(env('ghcr.io/someone/else:v1'), 'ghcr.io/someone/else:v1');
+});

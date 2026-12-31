@@ -271,6 +271,7 @@ test('the installer bundles every seedbox template the app copies', () => {
     { from: '../compose.yaml', to: 'stack/compose.yaml' },
     { from: '../compose.seedbox.yaml', to: 'stack/compose.seedbox.yaml' },
     { from: '../services', to: 'stack/services' },
+    { from: '../scripts/leak-probe.sh', to: 'stack/scripts/leak-probe.sh' },
     { from: '../scripts/seedbox-pull.sh', to: 'stack/scripts/seedbox-pull.sh' },
     { from: '../media-gateway/server.js', to: 'stack/media-gateway/server.js' },
     { from: '../config-templates', to: 'stack/config-templates' },

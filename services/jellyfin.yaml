@@ -10,6 +10,8 @@ services:
           memory: 4G
           pids: 1024
     container_name: jellyfin
+    networks: [players]
+    cpu_shares: 512 # gives way to the rest when the processor is busy
     profiles: [jellyfin, all]
     ports:
       - ${BIND_ADDRESS:-127.0.0.1}:8096:8096

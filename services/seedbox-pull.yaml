@@ -12,6 +12,10 @@ services:
     # Your user, so Sonarr and Radarr can hardlink the files. It must also be
     # able to read the SSH key.
     user: ${PUID:-1000}:${PGID:-1000}
+    # Only /state and /data can be written to.
+    read_only: true
+    tmpfs:
+      - /tmp
     entrypoint: [/bin/sh, /usr/local/bin/seedbox-pull.sh]
     environment:
       UMASK: ${UMASK:-002}

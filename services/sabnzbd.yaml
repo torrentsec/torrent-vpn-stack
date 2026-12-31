@@ -9,6 +9,8 @@ services:
     extends: { file: services/_base.yaml, service: lsio }
     image: lscr.io/linuxserver/sabnzbd:latest@sha256:361b58afad0cd626c467b70ee96380e8d06b7770146d5013271245fa3cc9590a # pinned by digest; bumped with Stack Setup releases
     container_name: sabnzbd
+    networks: [apps]
+    cpu_shares: 512 # gives way to the rest when the processor is busy
     profiles: [sabnzbd]
     ports:
       # 8080 inside the container; 8085 on the host because qBittorrent
@@ -16,10 +18,11 @@ services:
       - ${BIND_ADDRESS:-127.0.0.1}:8085:8080
     volumes:
       - ${CONFIG_DIR:-./config}/sabnzbd:/config
-      # Whole data tree: one mount so imports are instant hardlinks, not
-      # copies. Set the tv/movies/music categories to /data/torrents/tv etc.
-      # (the desktop app's wiring does this for you).
-      - ${DATA_DIR:-./data}:/data
+      # Only the downloads part, never the library. Sonarr and Radarr still import
+      # by hardlink, because they see both parts. Set the tv/movies/music
+      # categories to /data/torrents/tv etc. (the desktop app's wiring does this
+      # for you). Anything saved elsewhere under /data is lost with the container.
+      - ${DATA_DIR:-./data}/torrents:/data/torrents
       # Downloads on other drives, when these are set. When empty they land
       # on unused paths outside /data. See services/radarr.yaml.
       - ${MOVIES_DATA_DIR:-${DATA_DIR:-./data}}/torrents/movies:/${MOVIES_DATA_DIR:+data/}torrents/movies

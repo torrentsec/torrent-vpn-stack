@@ -6,11 +6,9 @@
 services:
   media-gateway:
     extends: { file: services/_base.yaml, service: base }
-    image: node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 # pinned by digest; bumped with Stack Setup releases
-    # Node 20 has been past its end of life since April 2026. Moving to a
-    # supported LTS needs a digest checked against the registry; see
-    # docs/muse.md.
+    image: node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f # pinned by digest; bumped with Stack Setup releases
     container_name: media-gateway
+    networks: [apps]
     # Your user, not root. It must be able to read tokens.json and the app
     # settings below, and to write config/media-gateway/data.
     user: ${PUID:-1000}:${PGID:-1000}
@@ -49,6 +47,15 @@ services:
       - ${CONFIG_DIR:-./config}/sonarr:/config/sonarr:ro
       - ${CONFIG_DIR:-./config}/prowlarr:/config/prowlarr:ro
       - ${CONFIG_DIR:-./config}/bazarr:/config/bazarr:ro
+    # Nothing in the image can be changed; only /data can be written to.
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8770/healthz]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
     deploy:
       resources:
         limits:

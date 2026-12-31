@@ -1,9 +1,20 @@
-# Keep the workflow actions themselves current, so a deprecated
-# action runtime is caught by a pull request instead of a warning
-# in the build log.
+# Monthly pull requests for everything that is pinned: the workflow actions (by
+# commit), the packages the desktop app is built with, and the container images.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    schedule:
+      interval: monthly
+  - package-ecosystem: npm
+    directory: /gui
+    schedule:
+      interval: monthly
+  # Dependabot only reads files named compose.yaml, not services/*.yaml, so it
+  # updates a list of the images. To accept its pull request, run
+  # `node gui/scripts/image-pins.js --write` on that branch, which copies the new
+  # digests into services/. A test fails until then.
+  - package-ecosystem: docker-compose
+    directory: /.github/images
     schedule:
       interval: monthly

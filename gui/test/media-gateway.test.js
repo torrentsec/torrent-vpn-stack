@@ -264,3 +264,12 @@ test('gateway: safe unless told otherwise', (t) => {
   assert.match(yaml, /^      - 127\.0\.0\.1:\$\{MEDIA_GATEWAY_PORT:-8770\}:8770$/m);
   assert.match(yaml, /^      PLEX_TOKEN: \$\{PLEX_TOKEN:-\}$/m);
 });
+
+test('gateway: the healthcheck needs no token, says nothing and opens nothing else', async (t) => {
+  const { port, calls } = await gateway(t);
+  const get = (route, method) => fetch(`http://127.0.0.1:${port}${route}`, { method });
+  for (let i = 0; i < 30; i += 1) assert.deepEqual(await (await get('/healthz')).json(), { ok: true });
+  assert.equal(calls.length, 0);
+  for (const route of ['/healthz?x', '/healthz/', '/v1/health', '//healthz']) assert.equal((await get(route)).status, 401, route);
+  assert.equal((await get('/healthz', 'POST')).status, 401);
+});

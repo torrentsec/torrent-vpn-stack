@@ -103,7 +103,10 @@ install** and confirm it. The file goes into the app's own updates folder (not
 Downloads) and is used only if its size and SHA-256 match what GitHub publishes;
 they are checked again right before it is opened. A release without a checksum,
 or a file over 500 MB, is refused. The checksum comes from the same place as the
-file, so it does not replace a signature.
+file, so it does not replace a signature. From v1.4.0, each installer also has a build
+attestation, which shows that this repository's release workflow made it. The app does
+not check it; with the GitHub CLI you can:
+`gh attestation verify <file> --repo torrentsec/torrent-vpn-stack`.
 
 - **Windows:** the app closes so the installer can replace it. The clean-install
   list still appears and Cancel still changes nothing.
@@ -213,7 +216,7 @@ By default only this computer can open the apps. If you let other devices in:
 - Pages are plain HTTP. Use this on a home network you trust, and never forward
   these ports on your router.
 
-If you change `BIND_ADDRESS` in `.env` by hand, run `docker compose up -d` and then
+If you change `BIND_ADDRESS` in `.env` by hand, run `docker compose up -d --remove-orphans` and then
 **Connect my apps**, which is what sets the sign-in.
 
 Connecting the apps to each other is automatic: the finished screen lists each
@@ -239,7 +242,7 @@ downloads. If yours does, fill in **Downloads password (if different)**, and
 They are saved only if you tick **Remember**. Left blank, the qBittorrent
 sign-in is used. A separate downloads password you saved before is kept, and the
 page says it is saved without showing it. After saving a new one, run
-`docker compose up -d` in the install folder so copying uses it.
+`docker compose up -d --remove-orphans` in the install folder so copying uses it.
 
 The values are also shown on the finished screen and Connection page if
 you would rather enter them yourself. On the seedbox itself,
@@ -322,7 +325,7 @@ The install folder is `stack-setup` in your home folder unless you chose another
 | `data/torrents/`, `data/media/` | Downloads and your library, unless you chose another folder |
 | `torrents/movies/`, `torrents/tv/` in another folder | Film or TV downloads, if you chose a separate folder for them during setup. They are copied into your library, not moved instantly. See [Downloads on separate drives](../README.md#downloads-on-separate-drives). |
 | `backups/` | Copies made before each update and each change of VPN provider |
-| `compose.yaml`, `compose.seedbox.yaml`, `services/`, `scripts/seedbox-pull.sh`, `media-gateway/server.js` | Files Docker uses to run the apps |
+| `compose.yaml`, `compose.seedbox.yaml`, `services/`, `scripts/leak-probe.sh`, `scripts/seedbox-pull.sh`, `media-gateway/server.js` | Files Docker uses to run the apps |
 | `.stack-setup.json` | Marks the folder as created by this app |
 
 Backups also contain your keys and passwords — in seedbox mode that includes the
@@ -331,9 +334,9 @@ into `config/seedbox-pull/`; the original file is left where it was.
 
 You can edit `.env` by hand, for example to change `QBT_WEBUI_PORT`,
 `BIND_ADDRESS`, `SEEDBOX_PULL_INTERVAL`, `SEEDBOX_BW_LIMIT` or
-`SEEDBOX_REMOTE_CLEANUP_DAYS`. Run `docker compose up -d` in the install folder
+`SEEDBOX_REMOTE_CLEANUP_DAYS`. Run `docker compose up -d --remove-orphans` in the install folder
 afterwards. Don't edit `compose.yaml`, `compose.seedbox.yaml`, the supplied
-files in `services/` or `scripts/seedbox-pull.sh`: the app replaces them when
+files in `services/` or `scripts/`: the app replaces them when
 you change your apps, VPN, seedbox details or sign-in.
 
 The app itself remembers only the install folder and which VPN provider you last
@@ -382,6 +385,7 @@ When something fails, the app shows one of these titles with a button that helps
 | This VPN provider is not recognised | `VPN_PROVIDER` in `.env` was changed by hand. Choose **Change VPN provider**. |
 | The VPN is not connecting | Clear the country, city or region, or enter new details. |
 | Incoming connections are not set up | ProtonVPN: create a new key with **NAT-PMP (Port Forwarding)** on, using a paid plan. Private Internet Access: use a region outside the US. |
+| Running, but traffic can get past the VPN | Stop downloads. Undo changes made by hand in the install folder, update the app, start again and check again. |
 | Running, but protection could not be confirmed yet | Wait a few minutes and check again, then follow the suggestions shown. |
 | Port syncing cannot sign in to downloads | Choose **Save qBittorrent sign-in**, then **Connect my apps**. |
 | The internal access key does not match | Open **Change VPN details** and choose **Save and reconnect** without changing anything. That applies the key to both sides. |
@@ -468,9 +472,13 @@ full table, including which cheap plans cannot be used here at all.
   app APIs. Each step is reported from the app's own response; indexers,
   player sign-in and Seerr stay manual. The seedbox qBittorrent password is
   stored only if you tick Remember; otherwise seedbox wiring asks for it each time.
-- The protection check relies on what the VPN container and qBittorrent report. It
-  does not compare IP addresses. The main README shows
-  [how to check that yourself](../README.md#everyday-commands).
+- The protection check relies on what the VPN container and qBittorrent report. After
+  installing or changing something, the app also tries to get past the VPN from
+  inside qBittorrent's network, over IPv4 and IPv6, and checks which DNS server is
+  used. If that cannot be tested it says so. Home does not repeat it. The app does
+  not compare IP addresses or stop the VPN to test it; the
+  [leak test](../README.md#check-for-leaks) in the main README does. None of this has
+  been tried in CI with a real VPN.
 - The app is in English only.
 
 [docs/UX.md](docs/UX.md) lists the design rules behind the app and which are not
@@ -480,16 +488,19 @@ fully met.
 
 ### Commands
 
-The tests need Node.js and nothing else. They are run on versions 22 and 24; version
+The tests need Node.js. The ones that read the Compose files and workflows also need
+`npm install`, and are skipped without it. They are run on versions 22 and 24; version
 20 may work but is not checked. Opening or packaging the app
 needs Node.js 22.12 or newer, because Electron does. Run everything from `gui/`:
 
 ```sh
-npm test                         # works without npm install
-npm install                      # needed for the commands below
-npm start                        # open the app; Electron is a large download
+npm ci --ignore-scripts          # packages may not run code of their own
+npm test
+node node_modules/electron/install.js   # downloads Electron, for the commands below
+npm start                        # open the app
 STACK_SETUP_DEMO=1 npm start     # always in demo mode; or: npm start -- --demo
 node scripts/make-icon.js        # redraw build/icon.png
+node scripts/image-pins.js --write   # after a Dependabot change to .github/images/
 ```
 
 In the demo, any screen can be opened by its address, for example `#/downloads`.
@@ -505,7 +516,7 @@ In a container running as root, Electron also needs `--no-sandbox` after the `--
 
 ### Build an installer
 
-After `npm install`, run the command for the system you are on. The result is in
+After the first and third command above, run the command for the system you are on. The result is in
 `dist/`.
 
 ```sh
@@ -515,7 +526,8 @@ npm run dist:linux    # Linux: AppImage
 ```
 
 `npm run dist` picks the current system. Nothing is uploaded. `compose.yaml`,
-`compose.seedbox.yaml`, `services/`, `scripts/seedbox-pull.sh`, `media-gateway/server.js` and
+`compose.seedbox.yaml`, `services/`, `scripts/leak-probe.sh`, `scripts/seedbox-pull.sh`,
+`media-gateway/server.js` and
 `config-templates/` are bundled from the repository root, so there is only one copy.
 
 ### CI
@@ -525,14 +537,20 @@ or in the files its tests read changes, or when started by hand. It runs the tes
 on Node.js 22 and 24, then builds a Linux AppImage and attaches it to the run.
 
 [`release.yml`](../.github/workflows/release.yml) builds the Windows, macOS
-(Apple Silicon and Intel) and Linux installers. Pushing a version tag such as
-`v0.1.0` also publishes them as a GitHub Release, using
-[`.github/release-notes.md`](../.github/release-notes.md). Running it by hand
+(Apple Silicon and Intel) and Linux installers. Pushing the tag of the version in
+`package.json`, such as `v1.4.0`, also publishes them as a GitHub Release, with
+[`.github/release-notes.md`](../.github/release-notes.md) and a build attestation,
+but only if every build and its tests passed. If one failed, re-run it. Running it by hand
 only builds the installers, as a packaging check. Nothing is signed.
 
 The tests also compare the app with `compose.yaml`, `compose.seedbox.yaml`,
-`services/` and `.env.example`, and cover `scripts/seedbox-pull.sh`. Changing
-any of those starts this workflow too.
+`services/` and `.env.example`, and cover `media-gateway/`, the scripts and the
+workflows. Changing any of those starts `gui.yml` too.
+
+Actions are pinned by commit and images by digest. Dependabot proposes updates
+once a month. It cannot read `services/`, so for images it changes
+`.github/images/compose.yaml`; run `node scripts/image-pins.js --write` on its branch
+to copy the new digests to where they are used.
 
 ### Architecture
 
@@ -545,6 +563,7 @@ src/core/        no Electron code; usable from Node directly
   seedbox.js     seedbox providers, form checks, key creation, pull status
   wiring.js      connecting the apps through their APIs, idempotently
   fields.js      checks for single settings
+  leak.js        reads the answer of the leak test
   env.js         reading and writing .env, key checks, hiding secrets
   docker.js      Docker checks, running Compose, ports, disk space
   install.js     install, verify, back up, restore, uninstall

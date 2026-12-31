@@ -5,7 +5,10 @@ const { VPN_RESERVED_PORTS, validateField } = require('./fields');
 // Prices and claims below were checked on this date. Show it next to them.
 const CHECKED = 'December 2026';
 const COST_FACT = 'No free privacy-first VPN offers port forwarding. All six of these cost money.';
-const PORT_SYNC_MOD = 'ghcr.io/t-anc/gsp-qbittorent-gluetun-sync-port-mod:main';
+// Pinned by digest, as in services/qbittorrent.yaml; a test keeps them the same.
+const PORT_SYNC_MOD = 'ghcr.io/t-anc/gsp-qbittorent-gluetun-sync-port-mod:main@sha256:d2d281ee7bbd86e298955f19241fc65625e86b56b603210a3eeb518763996a1b';
+// What installs from before 1.4.0 have in .env.
+const UNPINNED_PORT_SYNC_MOD = 'ghcr.io/t-anc/gsp-qbittorent-gluetun-sync-port-mod:main';
 const DEFAULT_PROVIDER = 'protonvpn';
 
 /*
@@ -283,6 +286,9 @@ function validateProviderEnv(env = {}) {
     const check = validateField(validate, value);
     if (!check.valid) errors.push({ field: choice, envKey, message: provider.id === DEFAULT_PROVIDER ? check.reason : `${label}: ${check.reason}` });
   }
+  if (VPN_RESERVED_PORTS.includes(Number(env.QBT_WEBUI_PORT))) {
+    errors.push({ field: 'qbtPort', envKey: 'QBT_WEBUI_PORT', message: `Port ${env.QBT_WEBUI_PORT} is used by the VPN itself. Choose another number for the qBittorrent page.` });
+  }
   // The firewall opens this port to the internet, so it must never be the web page's.
   if (usesKey(provider, 'FORWARDED_PORT') && env.FORWARDED_PORT && Number(env.FORWARDED_PORT) === Number(env.QBT_WEBUI_PORT || 8080)) {
     errors.push({ field: 'forwardedPort', envKey: 'FORWARDED_PORT', message: 'The forwarded port must be different from the port of the qBittorrent page.' });
@@ -342,6 +348,15 @@ function portCheck({ provider, env = {}, evidencePort = null, now = new Date() }
       detail: `${name} does not offer port forwarding. Downloads work, but seeding is limited.`,
     };
   }
+  // The provider picks this one, so it can only be noticed afterwards.
+  if (pfType === 'auto' && evidencePort !== null && [Number(env.QBT_WEBUI_PORT || 8080), ...VPN_RESERVED_PORTS].includes(evidencePort)) {
+    return {
+      id: 'forwarded-port',
+      label: 'Incoming connections are set up',
+      ok: false,
+      detail: `${name} opened port ${evidencePort}, which ${VPN_RESERVED_PORTS.includes(evidencePort) ? 'the VPN app' : 'the qBittorrent page'} uses here, so that can be reached from the internet. Restart downloads to get another port.`,
+    };
+  }
   if (pfType === 'auto') {
     return {
       id: 'forwarded-port',
@@ -395,6 +410,7 @@ module.exports = {
   DEFAULT_PROVIDER,
   DERIVED_KEYS,
   PORT_SYNC_MOD,
+  UNPINNED_PORT_SYNC_MOD,
   PROVIDERS,
   PROVIDER_CHOICES,
   PROVIDER_FIELD_KEYS,

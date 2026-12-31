@@ -502,6 +502,8 @@ function createGateway(cfg, fetchImpl = fetch, { log = console.error, now = Date
   }
 
   async function answer(req) {
+    // For the container's healthcheck. Says nothing about the apps or tokens.
+    if (req.method === 'GET' && req.url === '/healthz') return { ok: true };
     const user = authenticate(req);
     let url;
     try { url = new URL(req.url, 'http://localhost'); } catch { throw fail(400, 'bad address'); }

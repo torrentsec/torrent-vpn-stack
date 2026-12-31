@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const { normaliseSelection } = require('./config');
 const { validateWireGuardKey } = require('./fields');
 const {
-  DERIVED_KEYS, PROVIDER_CHOICES, PROVIDER_FIELD_KEYS, cleanChoice, derivedEnv, envFor, getProvider, providerFromEnv, usesKey,
+  DERIVED_KEYS, PORT_SYNC_MOD, PROVIDER_CHOICES, PROVIDER_FIELD_KEYS, UNPINNED_PORT_SYNC_MOD, cleanChoice, derivedEnv, envFor, getProvider, providerFromEnv, usesKey,
 } = require('./providers');
 
 // Order and comments used when writing a new .env.
@@ -293,6 +293,7 @@ function withProvider(existing, chosenId) {
   if (provider !== current) return { values: { ...existing, ...envFor({ provider: provider.id }) }, provider };
 
   const values = { ...existing };
+  if (values.PORT_SYNC_MOD === UNPINNED_PORT_SYNC_MOD) values.PORT_SYNC_MOD = PORT_SYNC_MOD;
   const derived = derivedEnv(provider.id);
   for (const key of DERIVED_KEYS) {
     // Compose gives an empty PORT_SYNC_MOD a meaning (off), so it counts as set.

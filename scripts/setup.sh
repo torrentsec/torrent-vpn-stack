@@ -29,6 +29,18 @@ if [[ -z "$(env_get GSP_GTN_API_KEY)" ]]; then
   mv -f "$new_env" .env
   echo "Generated GSP_GTN_API_KEY"
 fi
+
+# The port-sync mod had no digest before v1.4.0, so it could change by itself.
+# Only that exact line is replaced, by the one in .env.example.
+old_mod='PORT_SYNC_MOD=ghcr.io/t-anc/gsp-qbittorent-gluetun-sync-port-mod:main'
+new_mod="$(grep '^PORT_SYNC_MOD=' .env.example || true)"
+if [[ -n "$new_mod" ]] && grep -qxF "$old_mod" .env; then
+  new_env="$(mktemp .env.XXXXXX)"
+  trap 'rm -f "$new_env"' EXIT
+  OLD="$old_mod" NEW="$new_mod" awk '$0 == ENVIRON["OLD"] { print ENVIRON["NEW"]; next } { print }' .env > "$new_env"
+  mv -f "$new_env" .env
+  echo "Pinned PORT_SYNC_MOD to a fixed version"
+fi
 umask "$usual_umask"
 
 # Also for files from before. Under sudo, .env stays readable for the person who
@@ -80,6 +92,25 @@ if [[ "$(stat -c '%u:%g' "$data_dir" 2>/dev/null || stat -f '%u:%g' "$data_dir")
     echo "Note: run 'sudo chown -R $puid:$pgid $config_dir $data_dir' so containers can write there."
   fi
 fi
+
+# Compose leaves an app running after it is taken out of COMPOSE_PROFILES, also
+# with --remove-orphans. Name those; removing them is up to you.
+list_switched_off() {
+  command -v docker >/dev/null 2>&1 || return 0
+  local known wanted running name left=()
+  known="$(docker compose --profile '*' config --services 2>/dev/null)" || return 0
+  wanted="$(docker compose config --services 2>/dev/null)" || return 0
+  running="$(docker compose --profile '*' ps --services 2>/dev/null)" || return 0
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    if grep -qxF "$name" <<<"$known" && ! grep -qxF "$name" <<<"$wanted"; then left+=("$name"); fi
+  done <<<"$running"
+  ((${#left[@]})) || return 0
+  echo
+  echo "Still running, but not in COMPOSE_PROFILES: ${left[*]}"
+  echo "Remove with: docker compose --profile '*' rm --stop --force ${left[*]}"
+}
+list_switched_off
 
 # Seedbox mode needs none of the VPN settings, so check its own and stop here.
 if [[ "$download_mode" == seedbox ]]; then
@@ -170,18 +201,33 @@ if [[ -n "$vpn_type" ]]; then
 fi
 
 forwarded_port="$(env_get FORWARDED_PORT)"
-webui_port="$(env_get QBT_WEBUI_PORT)"
-if [[ -n "$forwarded_port" && "$forwarded_port" == "${webui_port:-8080}" ]]; then
+webui_port="$(env_get QBT_WEBUI_PORT)"; webui_port="${webui_port:-8080}"
+if [[ -n "$forwarded_port" && "$forwarded_port" == "$webui_port" ]]; then
   problems+=("FORWARDED_PORT must differ from QBT_WEBUI_PORT, or the Web UI is open to the internet")
 fi
+# qBittorrent shares Gluetun's network: 8000 is its control server, 9999 its health check.
+for key in FORWARDED_PORT QBT_WEBUI_PORT; do
+  value="$(env_get "$key")"
+  case "$value" in
+    "") ;;
+    8000 | 9999) problems+=("$key cannot be $value, because Gluetun uses that port itself") ;;
+    *[!0-9]* | ??????*) problems+=("$key is '$value', which is not a port number") ;;
+    *) ((10#$value >= 1024 && 10#$value <= 65535)) || problems+=("$key should be between 1024 and 65535") ;;
+  esac
+done
+gateway_port="$(env_get MEDIA_GATEWAY_PORT)"
+for port in 9696 8989 7878 8686 6767 8096 32400 5055 8085 "${gateway_port:-8770}"; do
+  [[ "$webui_port" != "$port" ]] || problems+=("QBT_WEBUI_PORT is $port, which another app in services/ uses")
+done
 
 if ((${#problems[@]})); then
   echo
   echo "Still to do in .env for the VPN provider '$provider':"
   printf '  - %s\n' "${problems[@]}"
   echo "See the comments in .env.example. Then choose services in COMPOSE_PROFILES"
-  echo "and run: docker compose up -d"
+  echo "and run: docker compose up -d --remove-orphans"
 else
   echo
-  echo "Ready. Start with: docker compose up -d"
+  echo "Ready. Start with: docker compose up -d --remove-orphans"
+  echo "Then check for leaks with: ./scripts/leak-test.sh"
 fi
