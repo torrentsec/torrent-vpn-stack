@@ -6,13 +6,12 @@ const { getProvider } = require('../core/providers');
 
 const pick = (value) => ({
   installDir: typeof value?.installDir === 'string' && path.isAbsolute(value.installDir) ? value.installDir : null,
-  demo: value?.demo === true,
   provider: getProvider(value?.provider)?.id ?? null,
 });
 
 /**
- * Remembers where the install is, which VPN provider was chosen last and
- * whether demo mode is on. Never secrets.
+ * Remembers where the install is and which VPN provider was chosen last. Never
+ * secrets, and not demo mode: that ends when the app closes.
  * Without a file (forced demo mode) nothing is read from or written to disk.
  */
 function createSettings(file = null) {

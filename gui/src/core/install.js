@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {
-  APP_NAME, APP_VERSION, MARKER_FILENAME, SERVICES, ALWAYS_ON, alwaysOnFor, getService, normaliseSelection, parseProfiles, serviceUrl,
+  APP_NAME, APP_VERSION, FIRST_RUN_APPS, MARKER_FILENAME, SERVICES, ALWAYS_ON, alwaysOnFor, getService, isLoopback, normaliseSelection, parseProfiles, serviceUrl,
 } = require('./config');
 const {
   buildEnvValues, defaultsForPlatform, parseEnv, serializeEnv, validateWireGuardKey,
@@ -14,6 +14,7 @@ const {
 } = require('./providers');
 const { parseComposePs } = require('./docker');
 const { cleanupLimits, describePull, hasSeparateHttpPassword, parsePullStatus, validateSeedbox } = require('./seedbox');
+const { compareVersions, downloadedVersion } = require('./updates');
 const { overrideStagingDirs, overrideMounts } = require('./staging');
 
 // Same layout as scripts/setup.sh.
@@ -26,10 +27,15 @@ const DATA_FOLDERS = Object.freeze([
 const TEMPLATE_FILES = Object.freeze([
   'compose.yaml', 'compose.seedbox.yaml', 'services/_base.yaml',
   ...SERVICES.map((s) => `services/${s.id}.yaml`),
-  'scripts/seedbox-pull.sh',
+  'scripts/seedbox-pull.sh', 'media-gateway/server.js',
 ]);
 // Written by earlier versions; uninstall still has to clean these up.
 const RETIRED_FILES = Object.freeze(['services/flaresolverr.yaml']);
+// The folders those files are in, apart from the install folder itself.
+const TEMPLATE_FOLDERS = Object.freeze([...new Set(TEMPLATE_FILES.map((f) => path.posix.dirname(f)))].filter((f) => f !== '.'));
+// Made in advance, because Docker would create it for root only.
+const CONFIG_SUBFOLDERS = Object.freeze(['media-gateway/data']);
+
 
 const fsp = fs.promises;
 
@@ -114,7 +120,7 @@ function planInstall(choices = {}) {
     }
   }
   if (selected.some((id) => getService(id).dockerSocketWarning)) {
-    warnings.push('Automatic updates and automatic restarts can control everything Docker runs on this computer. Only turn them on if you accept that.');
+    warnings.push('Update checks and automatic restarts can control everything Docker runs on this computer. Only turn them on if you accept that.');
   }
   if (selected.includes('recyclarr')) {
     warnings.push('Quality profiles will be overwritten in Sonarr and Radarr. Edits you make to them will be undone.');
@@ -122,8 +128,12 @@ function planInstall(choices = {}) {
   if (selected.includes('sabnzbd')) {
     warnings.push('Usenet downloads need a paid Usenet provider and an indexer. They do not go through the VPN.');
   }
-  if (choices.bindAddress && choices.bindAddress !== '127.0.0.1') {
-    warnings.push('Other devices on your network will be able to open these apps. Set a password in each one.');
+  if (!isLoopback(choices.bindAddress)) {
+    warnings.push('Other devices on your network will be able to open these apps. Sonarr, Radarr, Lidarr and Prowlarr will ask everyone for a sign-in.');
+    const open = selected.filter((id) => FIRST_RUN_APPS.includes(id)).map((id) => getService(id).appName);
+    if (open.length) {
+      warnings.push(`Until you finish the first-time setup of ${open.join(', ')}, anyone on your network can do it for you and take over the app. Open each one straight after installing and set a password.`);
+    }
   }
 
   return {
@@ -243,8 +253,7 @@ async function writeInstall({
   const nextEnvText = serializeEnv(env, envText);
 
   // The marker goes first so a half-finished install can be retried or removed.
-  await fsImpl.mkdir(path.join(dir, 'services'), { recursive: true });
-  await fsImpl.mkdir(path.join(dir, 'scripts'), { recursive: true });
+  for (const folder of TEMPLATE_FOLDERS) await fsImpl.mkdir(path.join(dir, folder), { recursive: true });
   const now = new Date().toISOString();
   const mode = env.DOWNLOAD_MODE === 'seedbox' ? 'seedbox' : 'vpn';
   const marker = {
@@ -285,6 +294,7 @@ async function writeInstall({
   const { configDir, dataDir, stagingDirs } = storageDirs(dir, env);
   const folders = [
     ...CONFIG_FOLDERS.map((f) => path.join(configDir, f)),
+    ...CONFIG_SUBFOLDERS.map((f) => path.join(configDir, f)),
     ...DATA_FOLDERS.map((f) => path.join(dataDir, f)),
     ...stagingDirs,
   ];
@@ -293,15 +303,17 @@ async function writeInstall({
   // Recyclarr starter config: copy the template once, never overwrite edits
   // (the wiring step fills in API keys).
   // No sign-in prompt on this computer: seed each *arr config so its first
-  // open does not force an authentication setup dialog. Only when absent;
-  // the app fills in the rest itself.
+  // open does not force an authentication setup dialog. When other devices can
+  // reach the apps, everyone has to sign in; Connect my apps sets the password.
+  // Only when absent; the app fills in the rest itself.
+  const required = isLoopback(env.BIND_ADDRESS) ? 'DisabledForLocalAddresses' : 'Enabled';
   for (const app of ['sonarr', 'radarr', 'lidarr', 'prowlarr']) {
     const file = path.join(configDir, app, 'config.xml');
     if (!(await lstat(file, fsImpl))) {
       await fsImpl.writeFile(file, [
         '<Config>',
         '  <AuthenticationMethod>Forms</AuthenticationMethod>',
-        '  <AuthenticationRequired>DisabledForLocalAddresses</AuthenticationRequired>',
+        `  <AuthenticationRequired>${required}</AuthenticationRequired>`,
         '  <AllowedHosts>127.0.0.1,localhost</AllowedHosts>',
         '</Config>',
         '',
@@ -747,7 +759,7 @@ async function uninstall(options) {
     removed.push(target);
   }
   // Only succeeds when nothing of the user's is left in it.
-  for (const name of ['services', 'scripts']) {
+  for (const name of TEMPLATE_FOLDERS) {
     const folder = path.join(installDir, name);
     if ((await lstat(folder))?.isDirectory()) {
       try {
@@ -802,8 +814,22 @@ async function dirSize(p,fsImpl=fsp){
   } return total;
 }
 
-/** Audit accumulation: old installers/quarantine/backups/logs/tmp. Keep newest backup. */
-async function auditAccumulation({installDir,installerFolders=[],homedir=os.homedir(),fsImpl=fsp}={}) {
+/** Version of an installer file, also of a second download such as "… (1).exe". Null if it is not clear. */
+function installerVersion(name) {
+  const plain=name.replace(/ \(\d{1,3}\)(?=\.[A-Za-z]+$)/,'');
+  const ext=/\.(exe|dmg|appimage)$/i.exec(plain)?.[1];
+  return ext ? downloadedVersion(plain.replace(/\.[A-Za-z]+$/,`.${{exe:'exe',dmg:'dmg',appimage:'AppImage'}[ext.toLowerCase()]}`)) : null;
+}
+
+/**
+ * Audit accumulation: old installers/quarantine/backups/logs/tmp. Keep newest backup.
+ * An installer counts as old only if its version is clearly older than this app
+ * and it is not the file this app is running from (an AppImage).
+ */
+async function auditAccumulation({installDir,installerFolders=[],homedir=os.homedir(),fsImpl=fsp,runningFile=null,currentVersion=APP_VERSION}={}) {
+  const real=async p=>fsImpl.realpath(p).catch(()=>path.resolve(p));
+  const running=runningFile?await real(runningFile):null;
+  const isOld=async(name,p)=>{ const version=installerVersion(name); return version!==null && compareVersions(version,currentVersion)<0 && await real(p)!==running; };
   const dir=await safeInstallDir(installDir,homedir,fsImpl);
   const items=[];
   const add=async(kind,p,keep=false)=>{ const bytes=await dirSize(p,fsImpl); if(bytes||keep) items.push({kind,path:p,bytes,keep}); };
@@ -819,7 +845,7 @@ async function auditAccumulation({installDir,installerFolders=[],homedir=os.home
   for(const folder of installerFolders){
     for(const e of await fsImpl.readdir(folder,{withFileTypes:true}).catch(()=>[])){
       const p=path.join(folder,e.name);
-      if(e.isFile() && /^Stack-Setup-.*\.(exe|dmg|AppImage)$/i.test(e.name)) await add('old installer',p);
+      if(e.isFile() && await isOld(e.name,p)) await add('old installer',p);
       if(e.isDirectory() && e.name==='Old Stack Setup installers') await add('quarantine',p);
     }
   }
@@ -828,10 +854,11 @@ async function auditAccumulation({installDir,installerFolders=[],homedir=os.home
     lines:items.map(i=>`${i.kind}: ${i.path} (${i.bytes} bytes)${i.keep?' — kept (newest backup)':''}`)};
 }
 
-async function cleanAccumulation(opts={}) {
+/** `only`: the paths that were agreed to. Anything that turned up since stays. */
+async function cleanAccumulation({only=null,...opts}={}) {
   const audit=await auditAccumulation(opts);
   const removed=[];
-  for(const item of audit.items.filter(i=>!i.keep)){
+  for(const item of audit.items.filter(i=>!i.keep&&(only===null||only.includes(i.path)))){
     // never config/.env/media: audit only lists known kinds outside those
     if(/[/\\](config|data|media)([/\\]|$)/.test(item.path)||item.path.endsWith('.env')) continue;
     await fsp.rm(item.path,{recursive:true,force:true}); removed.push(item);

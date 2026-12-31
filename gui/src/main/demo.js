@@ -217,7 +217,7 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
       if (problems.length) throw problem('INVALID_CHOICES', problems[0].message, { field: problems[0].field });
       return {
         ok: true, reason: 'ok', detail: 'Sample result: signed in with the key, and the completed folder is there.',
-        fingerprint: 'SHA256:demo', api: request.qbtUrl ? { reachable: true, status: 200 } : null,
+        fingerprints: [{ type: 'ssh-ed25519', fingerprint: 'SHA256:demo' }], newFingerprints: [], api: request.qbtUrl ? { reachable: true, status: 200 } : null,
       };
     },
 

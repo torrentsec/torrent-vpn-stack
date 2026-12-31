@@ -354,8 +354,8 @@ test('uninstall deleting data leaves files it did not create', async (t) => {
   const plan = await install.uninstallPlan({ installDir, deleteData: true });
   assert.ok(exists(installDir, 'config'), 'planning removes nothing');
   const { removed } = await install.uninstall({ installDir, deleteData: true });
-  // The empty scripts folder goes too; the plan lists files, not empty folders.
-  assert.deepEqual(removed, [...plan.remove, path.join(installDir, 'scripts')]);
+  // The emptied folders go too; the plan lists files, not empty folders.
+  assert.deepEqual(removed, [...plan.remove, path.join(installDir, 'scripts'), path.join(installDir, 'media-gateway')]);
   assert.deepEqual(fs.readdirSync(installDir).sort(), ['notes.txt', 'services']);
   assert.deepEqual(fs.readdirSync(path.join(installDir, 'services')), ['custom.yaml']);
 });

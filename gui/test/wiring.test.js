@@ -30,6 +30,8 @@ function fakeApps() {
     prowlarrApps: [],
     sabConfig: { misc: { complete_dir: '/x', download_dir: '/y' }, categories: [{ name: 'tv', dir: '/wrong' }] },
     requests: [],
+    // Whether a connection works, as the app itself would find out.
+    works: () => true,
     hostConfig: {},
     indexers: [],
   };
@@ -40,6 +42,14 @@ function fakeApps() {
     const u = new URL(url);
     const method = init.method ?? 'GET';
     state.requests.push({ url: String(url), method, body: init.body ?? '', headers: init.headers ?? {} });
+    if (u.pathname.endsWith('/test')) return state.works(JSON.parse(init.body)) ? json({}) : json([{ errorMessage: 'no' }], 400);
+    const id = Number(u.pathname.split('/').at(-1));
+    if (method === 'PUT' && Number.isInteger(id)) {
+      const entries = u.port === '9696' ? state.prowlarrApps : u.pathname.includes('remotepath') ? state.mappings : state.clients[u.port];
+      const at = entries.findIndex((e) => e.id === id);
+      entries[at] = JSON.parse(init.body);
+      return json(entries[at]);
+    }
     if (u.pathname.startsWith('/api/v2/')) {
       if (u.pathname.endsWith('/auth/login')) {
         return { status: 200, text: async () => 'Ok.',
@@ -144,7 +154,7 @@ test('wiring connects everything once, then reports already set', async (t) => {
   const first = await wireApps(options);
   assert.ok(first.every((r) => r.status !== 'failed'), JSON.stringify(first, null, 1));
   assert.equal(state.qbtPrefs.save_path, '/data/torrents');
-  assert.equal(state.qbtPrefs.bypass_local_auth, true);
+  assert.equal(state.qbtPrefs.bypass_local_auth, false, 'not needed with a saved sign-in');
   assert.deepEqual(Object.keys(state.qbtCategories).sort(), ['movies', 'music', 'tv']);
   assert.equal(state.clients['8989'].length, 2); // qBittorrent + SABnzbd
   assert.equal(state.clients['8989'][0].fields.find((f) => f.name === 'host').value, 'gluetun');
@@ -165,13 +175,13 @@ test('wiring connects everything once, then reports already set', async (t) => {
   // Seeding limits are for a seedbox, never for the local qBittorrent.
   assert.deepEqual(Object.keys(state.qbtPrefs).filter((k) => k.startsWith('max_')), []);
 
-  const requestsBefore = state.requests.filter((r) => r.method === 'POST').length;
+  const requestsBefore = state.requests.filter((r) => r.method === 'POST' && !r.url.endsWith('/test')).length;
   const second = await wireApps(options);
   assert.ok(second.every((r) => r.status !== 'failed'), JSON.stringify(second, null, 1));
   assert.ok(second.filter((r) => r.status === 'done').length === 0, JSON.stringify(second, null, 1));
   assert.equal(state.clients['8989'].length, 2);
   assert.equal(state.prowlarrApps.length, 2);
-  assert.ok(state.requests.filter((r) => r.method === 'POST').length <= requestsBefore + 1); // login only
+  assert.ok(state.requests.filter((r) => r.method === 'POST' && !r.url.endsWith('/test')).length <= requestsBefore + 1); // login only
 });
 
 test('one app failing does not stop the others', async (t) => {
@@ -280,4 +290,114 @@ test('existing prowlarr indexers are reported, not re-asked', async (t) => {
   state.indexers = [{ name: 'TorrentDay', enable: true }];
   const report = await wireApps({ mode: 'seedbox', services: ['prowlarr'], configDir, env: {}, fetchImpl });
   assert.ok(report.some((r) => r.action === 'Search sources' && r.status === 'already' && /TorrentDay/.test(r.detail)));
+});
+
+const field = (entry, name) => entry.fields.find((f) => f.name === name)?.value;
+const sonarrOnly = (t) => tempConfig(t, { 'sonarr/config.xml': xml('k1'), 'prowlarr/config.xml': xml('k2') });
+const SIGN_IN = { QBT_USERNAME: 'admin', QBT_PASSWORD: 'secret-pw' };
+
+test('the apps are pointed at the port qBittorrent really uses', async (t) => {
+  const { state, fetchImpl } = fakeApps();
+  await wireApps({ services: ['qbittorrent', 'sonarr'], configDir: sonarrOnly(t), env: SIGN_IN, qbtPort: 9091, fetchImpl });
+  assert.equal(field(state.clients['8989'][0], 'port'), 9091);
+  assert.ok(state.requests.some((r) => r.url.startsWith('http://127.0.0.1:9091/api/v2/')));
+});
+
+test('a sign-in somebody requires is never relaxed', async (t) => {
+  for (const BIND_ADDRESS of ['127.0.0.1', '0.0.0.0']) {
+    const { state, fetchImpl } = fakeApps();
+    const mine = { authenticationMethod: 'forms', authenticationRequired: 'enabled', username: 'me', password: 'hash' };
+    state.hostConfig = { 8989: { ...mine }, 9696: { ...mine } };
+    const report = await wireApps({
+      services: ['sonarr', 'prowlarr'], configDir: sonarrOnly(t), env: { ...SIGN_IN, BIND_ADDRESS, APPS_USERNAME: 'stack-setup', APPS_PASSWORD: 'shared-pw' }, fetchImpl,
+    });
+    assert.deepEqual(state.hostConfig, { 8989: mine, 9696: mine }, BIND_ADDRESS);
+    assert.ok(report.filter((r) => /sign-in/i.test(r.action)).every((r) => r.status === 'already'));
+  }
+});
+
+test('when other devices can get in, everyone has to sign in', async (t) => {
+  const { state, fetchImpl } = fakeApps();
+  state.qbtPrefs.bypass_local_auth = true;
+  // As this app set them up earlier, for this computer only.
+  state.hostConfig['8989'] = { authenticationMethod: 'forms', authenticationRequired: 'disabledForLocalAddresses', username: 'stack-setup', password: 'unknown' };
+  // Somebody's own user, but not asked for on the home network.
+  state.hostConfig['9696'] = { authenticationMethod: 'forms', authenticationRequired: 'disabledForLocalAddresses', username: 'me', password: 'hash' };
+  const options = {
+    services: ['qbittorrent', 'sonarr', 'prowlarr', 'jellyfin', 'seerr'], configDir: sonarrOnly(t),
+    env: { ...SIGN_IN, BIND_ADDRESS: '0.0.0.0', APPS_USERNAME: 'stack-setup', APPS_PASSWORD: 'shared-pw' }, fetchImpl,
+  };
+  const report = await wireApps(options);
+  assert.equal(state.qbtPrefs.bypass_local_auth, false);
+  const [sonarr, prowlarr] = [state.hostConfig['8989'], state.hostConfig['9696']];
+  assert.deepEqual([sonarr.authenticationRequired, sonarr.username, sonarr.password, sonarr.passwordConfirmation], ['enabled', 'stack-setup', 'shared-pw', 'shared-pw']);
+  assert.deepEqual([prowlarr.authenticationRequired, prowlarr.username, prowlarr.password], ['enabled', 'me', 'hash']);
+  assert.deepEqual(report.filter((r) => r.action === 'Set a password now').map((r) => r.app), ['jellyfin', 'seerr']);
+  assert.doesNotMatch(JSON.stringify(report), /shared-pw|secret-pw/);
+
+  // Without a password to set, it says so rather than leaving the door open quietly.
+  const bare = fakeApps();
+  const failed = await wireApps({ ...options, env: { BIND_ADDRESS: '192.168.1.5' }, fetchImpl: bare.fetchImpl });
+  assert.ok(failed.some((r) => r.app === 'sonarr' && r.action === 'Sign-in for everyone' && r.status === 'failed'));
+});
+
+test('the qBittorrent bypass goes when exposed, also without a saved sign-in', async (t) => {
+  for (const [BIND_ADDRESS, left] of [['127.0.0.1', true], ['0.0.0.0', false]]) {
+    const { state, fetchImpl } = fakeApps();
+    state.qbtPrefs.bypass_local_auth = true;
+    const open = async (url, init = {}) => fetchImpl(url, { ...init, headers: { ...init.headers, Cookie: 'SID=session-cookie' } });
+    const report = await wireApps({ services: ['qbittorrent'], configDir: tempConfig(t), env: { BIND_ADDRESS }, fetchImpl: open });
+    assert.equal(state.qbtPrefs.bypass_local_auth, left);
+    assert.equal(report.some((r) => r.action === 'Sign-in for everyone' && r.status === 'manual'), !left);
+  }
+});
+
+test('a connection that stopped working is repaired, tested first, and only then', async (t) => {
+  const { state, fetchImpl } = fakeApps();
+  const configDir = sonarrOnly(t);
+  const run = async (password) => (await wireApps({ services: ['qbittorrent', 'sonarr', 'prowlarr'], configDir, env: { QBT_USERNAME: 'admin', QBT_PASSWORD: password }, fetchImpl }));
+  const torrents = (report) => report.find((r) => r.app === 'sonarr' && r.action === 'Torrent downloads');
+  await run('old-pw');
+  state.clients['8989'][0].id = 4;
+  state.clients['8989'][0].fields.push({ name: 'priority', value: 'mine' });
+  state.prowlarrApps[0].id = 9;
+  assert.equal(torrents(await run('new-pw')).status, 'already', 'one that works is left alone');
+  assert.equal(field(state.clients['8989'][0], 'password'), 'old-pw');
+
+  state.works = (e) => (e.implementation === 'Sonarr' ? field(e, 'apiKey') === 'k9' : field(e, 'password') === 'new-pw');
+  assert.equal(torrents(await run('wrong-pw')).status, 'failed');
+  assert.equal(field(state.clients['8989'][0], 'password'), 'old-pw', 'details that do not work are not saved');
+  fs.writeFileSync(path.join(configDir, 'sonarr/config.xml'), xml('k9'));
+  const report = await run('new-pw');
+  assert.equal(torrents(report).status, 'done');
+  assert.deepEqual(['password', 'host', 'priority'].map((n) => field(state.clients['8989'][0], n)), ['new-pw', 'gluetun', 'mine']);
+  assert.equal(field(state.prowlarrApps[0], 'apiKey'), 'k9', 'a new app key reaches Prowlarr');
+  assert.equal(state.clients['8989'].length, 1);
+
+  state.works = () => false;
+  assert.equal(torrents(await run('')).status, 'failed');
+  assert.equal(field(state.clients['8989'][0], 'password'), 'new-pw', 'a blank never replaces a password');
+  state.clients['8989'] = [];
+  assert.equal(torrents(await run('')).status, 'manual', 'nothing is added without a sign-in');
+});
+
+test('a changed seedbox address and folder mapping are repaired', async (t) => {
+  const { state, fetchImpl } = fakeApps();
+  const env = { SEEDBOX_QBT_URL: 'https://new.example.com/qbittorrent', SEEDBOX_QBT_USERNAME: 'me', SEEDBOX_QBT_PASSWORD: 'pw-1234', SEEDBOX_REMOTE_DIR: '/done' };
+  state.clients['8989'] = [{ id: 1, name: 'qBittorrent', implementation: 'QBittorrent', fields: [{ name: 'host', value: 'old.example.com' }, { name: 'password', value: '********' }] }];
+  state.mappings = [{ id: 2, host: 'new.example.com', remotePath: '/done/', localPath: '/old/' }];
+  state.works = (e) => field(e, 'host') === 'new.example.com' && field(e, 'password') === 'pw-1234';
+  await wireApps({ mode: 'seedbox', services: ['sonarr'], configDir: sonarrOnly(t), env, fetchImpl });
+  assert.equal(state.clients['8989'].length, 1);
+  assert.equal(field(state.clients['8989'][0], 'host'), 'new.example.com');
+  assert.deepEqual(state.mappings, [{ id: 2, host: 'new.example.com', remotePath: '/done/', localPath: '/data/torrents/' }]);
+});
+
+test('a stale Recyclarr key is replaced only for our own apps', () => {
+  const [old, now] = ['a'.repeat(32), 'b'.repeat(32)];
+  const text = `sonarr:\n  tv:\n    base_url: http://sonarr:8989\n    api_key: ${old}\n  other:\n    base_url: http://nas:8989\n    api_key: ${old}\n`;
+  const { text: out, changed } = recyclarrConfig(text, { sonarrKey: now });
+  assert.equal(changed, true);
+  assert.equal(out, text.replace(old, now));
+  assert.equal(recyclarrConfig(out, { sonarrKey: now }).changed, false);
 });

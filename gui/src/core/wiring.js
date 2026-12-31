@@ -1,15 +1,18 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { FIRST_RUN_APPS, isLoopback } = require('./config');
 const { cleanupLimits } = require('./seedbox');
 
 /**
  * Connect the apps to each other through their own APIs, so nobody has to
  * copy API keys between web pages by hand.
  *
- * Every step is idempotent: existing entries are recognised and left alone,
- * so re-running never duplicates or overwrites choices people made. Each
+ * Every step is idempotent: existing entries that work are recognised and left
+ * alone, so re-running never duplicates or overwrites choices people made.
+ * Entries that stopped working get the current address and sign-in. Each
  * step reports separately in plain words; a failure in one app does not stop
  * the others, and nothing is reported as done without an API response
  * proving it. Secrets are read from the apps' own config files and are never
@@ -22,6 +25,9 @@ const ARR = Object.freeze({
   radarr: { port: 7878, api: 'v3', root: '/data/media/movies', category: 'movies', categoryField: 'movieCategory' },
   lidarr: { port: 8686, api: 'v1', root: '/data/media/music', category: 'music', categoryField: 'musicCategory' },
 });
+
+const GENERATED_USER = 'stack-setup';
+const generatePassword = () => crypto.randomBytes(18).toString('base64url');
 
 const fsp = fs.promises;
 
@@ -91,6 +97,34 @@ function step(app, action, status, detail) {
   return { app, action, status, detail };
 }
 
+/** Sign in to qBittorrent. Returns the headers later calls need. */
+async function qbittorrentSignIn({ http, base, username, password }) {
+  const headers = { Referer: base };
+  const login = await http.request(`${base}/api/v2/auth/login`, {
+    method: 'POST', headers, form: { username, password: password ?? '' },
+  });
+  // qBittorrent answers 200 with "Ok." or "Fails."; some versions use 403.
+  if (!login.ok || /fails/i.test(login.text)) throw new Error('qBittorrent did not accept the sign-in.');
+  // The session cookie must ride on every later call, or preferences and
+  // categories answer 403 even though the sign-in succeeded.
+  const cookies = (login.setCookie ?? []).map((c) => c.split(';')[0]).filter(Boolean);
+  if (cookies.length) headers.Cookie = cookies.join('; ');
+  return headers;
+}
+
+/**
+ * Replace qBittorrent's temporary password, which changes with every restart,
+ * by a permanent one. Throws, having changed nothing, if it is not accepted.
+ */
+async function setQbittorrentLogin({ base, username, password, newPassword, fetchImpl = globalThis.fetch, timeoutMs }) {
+  const http = httpClient(fetchImpl, timeoutMs);
+  const headers = await qbittorrentSignIn({ http, base, username, password });
+  const set = await http.request(`${base}/api/v2/app/setPreferences`, {
+    method: 'POST', headers, form: { json: JSON.stringify({ web_ui_username: username, web_ui_password: newPassword }) },
+  });
+  if (!set.ok) throw new Error('qBittorrent refused a permanent password.');
+}
+
 /**
  * qBittorrent preferences and categories. `base` is where its web page
  * answers; `saveRoot` is where finished downloads live from qBittorrent's
@@ -98,21 +132,8 @@ function step(app, action, status, detail) {
  * `shareLimits` ({ratio, seedingMinutes}) is only given for a seedbox: torrents
  * stop there, and seedbox-pull removes them once they are copied home.
  */
-async function wireQbittorrent({ http, base, username, password, saveRoot, setGlobalPaths, shareLimits = null }) {
-  const headers = { Referer: base };
-  if (username) {
-    const login = await http.request(`${base}/api/v2/auth/login`, {
-      method: 'POST', headers, form: { username, password: password ?? '' },
-    });
-    // qBittorrent answers 200 with "Ok." or "Fails."; some versions use 403.
-    if (!login.ok || /fails/i.test(login.text)) {
-      throw new Error('qBittorrent did not accept the sign-in.');
-    }
-    // The session cookie must ride on every later call, or preferences and
-    // categories answer 403 even though the sign-in succeeded.
-    const cookies = (login.setCookie ?? []).map((c) => c.split(';')[0]).filter(Boolean);
-    if (cookies.length) headers.Cookie = cookies.join('; ');
-  }
+async function wireQbittorrent({ http, base, username, password, saveRoot, setGlobalPaths, exposed = false, shareLimits = null }) {
+  const headers = username ? await qbittorrentSignIn({ http, base, username, password }) : { Referer: base };
   const prefs = await http.request(`${base}/api/v2/app/preferences`, { headers });
   if (!prefs.ok) throw new Error('qBittorrent did not answer. It may still be starting, or it needs a sign-in.');
   let changed = false;
@@ -121,8 +142,10 @@ async function wireQbittorrent({ http, base, username, password, saveRoot, setGl
       save_path: saveRoot,
       temp_path_enabled: true,
       temp_path: `${saveRoot}/incomplete`,
-      // Lets the forwarded-port sync sign in without a stored password.
-      bypass_local_auth: true,
+      // With a saved sign-in nothing needs the bypass: the forwarded-port sync
+      // uses the same one. Docker can make a visitor from the network look
+      // local, so it is also turned off whenever other devices can get here.
+      ...(username || exposed ? { bypass_local_auth: false } : {}),
     } : {}),
     ...(shareLimits ? {
       max_ratio_enabled: true,
@@ -157,21 +180,48 @@ async function wireQbittorrent({ http, base, username, password, saveRoot, setGl
   return changed ? 'done' : 'already';
 }
 
-/** One download client inside Sonarr/Radarr/Lidarr, added only if absent. */
-async function ensureDownloadClient({ http, base, api, key, implementation, name, values, matchHost }) {
+/**
+ * Put an existing entry right. An entry that works is left exactly as it is, so
+ * choices people made stay. One that does not work gets the current address and
+ * sign-in, and those are tried out before they are saved.
+ */
+async function repairEntry({ http, url, headers, entry, values, what }) {
+  const works = async (candidate) => (await http.request(`${url}/test`, { method: 'POST', headers, json: candidate })).ok;
+  if (await works(entry)) return 'already';
+  const next = withFields(entry, values);
+  if (!(await works(next))) {
+    throw new Error(`The saved connection to ${what} does not work, and neither do the details saved here. Nothing was changed. Check that ${what} is running and that its saved sign-in is right.`);
+  }
+  const saved = await http.request(`${url}/${entry.id}`, { method: 'PUT', headers, json: next });
+  if (!saved.ok) throw new Error(`The app refused the corrected connection to ${what}.`);
+  return 'updated';
+}
+
+/**
+ * One download client inside Sonarr/Radarr/Lidarr: added if absent, repaired if
+ * it stopped working. `secrets` are only used when they are known, so a blank
+ * never replaces a password somebody entered in the app.
+ */
+async function ensureDownloadClient({ http, base, api, key, implementation, name, values, secrets, categoryField, category, matchHost, seedbox = false }) {
   const headers = { 'X-Api-Key': key };
-  const list = await http.request(`${base}/api/${api}/downloadclient`, { headers });
+  const url = `${base}/api/${api}/downloadclient`;
+  const list = await http.request(url, { headers });
   if (!list.ok || !Array.isArray(list.body)) throw new Error('The app did not answer. It may still be starting.');
-  const found = list.body.find((c) => c.implementation === implementation
-    && String(fieldValue(c, 'host') ?? '').toLowerCase() === matchHost.toLowerCase());
-  if (found) return 'already';
-  const schemas = await http.request(`${base}/api/${api}/downloadclient/schema`, { headers });
+  const same = list.body.filter((c) => c.implementation === implementation);
+  const found = same.find((c) => String(fieldValue(c, 'host') ?? '').toLowerCase() === matchHost.toLowerCase())
+    ?? (seedbox ? same.find((c) => c.name === name) : undefined);
+  const known = Object.values(secrets).every(Boolean);
+  if (found) {
+    return repairEntry({ http, url, headers, entry: found, values: { ...values, ...(known ? secrets : {}) }, what: name });
+  }
+  if (!known && !seedbox) return 'no-sign-in';
+  const schemas = await http.request(`${url}/schema`, { headers });
   const schema = Array.isArray(schemas.body) ? schemas.body.find((s) => s.implementation === implementation) : null;
   if (!schema) throw new Error(`This app does not offer a ${name} download client.`);
-  const entry = withFields(schema, values);
+  const entry = withFields(schema, { ...values, ...secrets, [categoryField]: category });
   entry.name = name;
   entry.enable = true;
-  const created = await http.request(`${base}/api/${api}/downloadclient`, { method: 'POST', headers, json: entry });
+  const created = await http.request(url, { method: 'POST', headers, json: entry });
   if (!created.ok) throw new Error(`The app refused the ${name} download client.`);
   return 'done';
 }
@@ -186,35 +236,40 @@ async function ensureRootFolder({ http, base, api, key, root }) {
   return 'done';
 }
 
+const withSlash = (folder) => String(folder ?? '').replace(/\/?$/, '/');
+
 async function ensureRemotePathMapping({ http, base, api, key, host, remotePath, localPath }) {
   const headers = { 'X-Api-Key': key };
-  const list = await http.request(`${base}/api/${api}/remotepathmapping`, { headers });
+  const url = `${base}/api/${api}/remotepathmapping`;
+  const list = await http.request(url, { headers });
   if (!list.ok || !Array.isArray(list.body)) throw new Error('The app did not answer. It may still be starting.');
-  const found = list.body.some((m) => m.host === host && m.remotePath === remotePath);
-  if (found) return 'already';
-  const created = await http.request(`${base}/api/${api}/remotepathmapping`, {
-    method: 'POST', headers, json: { host, remotePath, localPath },
-  });
-  if (!created.ok) throw new Error('The app refused the remote folder mapping.');
-  return 'done';
+  const found = list.body.find((m) => String(m.host).toLowerCase() === host.toLowerCase() && withSlash(m.remotePath) === remotePath);
+  if (found && withSlash(found.localPath) === localPath) return 'already';
+  const saved = found
+    ? await http.request(`${url}/${found.id}`, { method: 'PUT', headers, json: { ...found, localPath } })
+    : await http.request(url, { method: 'POST', headers, json: { host, remotePath, localPath } });
+  if (!saved.ok) throw new Error('The app refused the remote folder mapping.');
+  return found ? 'updated' : 'done';
 }
 
-/** Prowlarr app sync for one *arr app, added only if absent. */
+/** Prowlarr app sync for one *arr app: added if absent, repaired if it stopped working. */
 async function ensureProwlarrApp({ http, key, app, appKey }) {
   const base = 'http://127.0.0.1:9696';
   const headers = { 'X-Api-Key': key };
   const list = await http.request(`${base}/api/v1/applications`, { headers });
   if (!list.ok || !Array.isArray(list.body)) throw new Error('Prowlarr did not answer. It may still be starting.');
   const implementation = app[0].toUpperCase() + app.slice(1);
-  if (list.body.some((a) => a.implementation === implementation)) return 'already';
-  const schemas = await http.request(`${base}/api/v1/applications/schema`, { headers });
-  const schema = Array.isArray(schemas.body) ? schemas.body.find((s) => s.implementation === implementation) : null;
-  if (!schema) throw new Error(`Prowlarr does not offer ${implementation} sync.`);
-  const entry = withFields(schema, {
+  const values = {
     prowlarrUrl: 'http://prowlarr:9696',
     baseUrl: `http://${app}:${ARR[app].port}`,
     apiKey: appKey,
-  });
+  };
+  const found = list.body.find((a) => a.implementation === implementation);
+  if (found) return repairEntry({ http, url: `${base}/api/v1/applications`, headers, entry: found, values, what: implementation });
+  const schemas = await http.request(`${base}/api/v1/applications/schema`, { headers });
+  const schema = Array.isArray(schemas.body) ? schemas.body.find((s) => s.implementation === implementation) : null;
+  if (!schema) throw new Error(`Prowlarr does not offer ${implementation} sync.`);
+  const entry = withFields(schema, values);
   entry.name = implementation;
   entry.syncLevel = 'fullSync';
   const created = await http.request(`${base}/api/v1/applications`, { method: 'POST', headers, json: entry });
@@ -286,36 +341,46 @@ function recyclarrConfig(text, { sonarrKey, radarrKey }) {
   let out = text;
   if (sonarrKey) out = out.replace('PUT-YOUR-SONARR-API-KEY-HERE', sonarrKey);
   if (radarrKey) out = out.replace('PUT-YOUR-RADARR-API-KEY-HERE', radarrKey);
+  // A key that changed since: only right below the address of our own app.
+  for (const [address, key] of [['http://sonarr:8989', sonarrKey], ['http://radarr:7878', radarrKey]]) {
+    if (key) out = out.replace(new RegExp(`(base_url:[ \\t]*${address}/?[ \\t]*\\r?\\n[ \\t]+api_key:[ \\t]*)[0-9a-f]{32}(?=[ \\t]*\\r?$)`, 'gm'), `$1${key}`);
+  }
   return { text: out, changed: out !== text, placeholdersLeft: /PUT-YOUR-/.test(out) };
 }
 
-
 /**
- * No sign-in prompt on this computer. The apps force an authentication
- * setup dialog on first open; set Forms auth with local addresses exempt
- * so opening them locally never asks, while remote access still would.
+ * Sign-in for Sonarr, Radarr, Lidarr and Prowlarr. A sign-in somebody requires
+ * is never relaxed.
+ *
+ * Only this computer can reach the app: a fresh one gets Forms sign-in with
+ * local addresses exempt, so opening it here never asks.
+ *
+ * Other devices can reach it: everyone signs in, because the apps count the
+ * whole home network as local. `login` ({username, password}) is what they sign
+ * in with, unless the app already has a user of its own.
  */
-async function ensureLocalAuth({ http, base, api, key }) {
+async function ensureAppAuth({ http, base, api, key, exposed, login }) {
   const headers = { 'X-Api-Key': key };
   const current = await http.request(`${base}/api/${api}/config/host`, { headers });
   if (!current.ok || !current.body) throw new Error('The app did not answer. It may still be starting.');
   const cfg = current.body;
-  if (cfg.authenticationRequired === 'disabledForLocalAddresses' && cfg.authenticationMethod !== 'none') return 'already';
+  const none = !cfg.authenticationMethod || cfg.authenticationMethod === 'none';
+  const ownUser = Boolean(cfg.username) && cfg.username !== GENERATED_USER;
+  if (exposed) {
+    if (!none && cfg.authenticationRequired === 'enabled' && (cfg.username || cfg.authenticationMethod === 'external')) return ownUser ? 'own' : 'already';
+    if (!ownUser && !(login?.username && login?.password)) throw new Error('Other devices can open this app, but no password could be set. Set one in the app under Settings, General.');
+  } else if (!none) return cfg.authenticationRequired === 'enabled' ? 'kept' : 'already';
+  const { username, password } = exposed ? login ?? {} : { username: GENERATED_USER, password: generatePassword() };
   const next = {
     ...cfg,
-    authenticationMethod: cfg.authenticationMethod === 'none' ? 'forms' : cfg.authenticationMethod,
-    authenticationRequired: 'disabledForLocalAddresses',
+    authenticationMethod: none ? 'forms' : cfg.authenticationMethod,
+    authenticationRequired: exposed ? 'enabled' : 'disabledForLocalAddresses',
     allowedHosts: cfg.allowedHosts || '127.0.0.1,localhost',
+    ...(exposed && ownUser ? {} : { username, password, passwordConfirmation: password }),
   };
-  if (cfg.authenticationMethod === 'none') {
-    // Only ever asked from non-local addresses; generated, never shown.
-    next.username = 'stack-setup';
-    next.password = require('node:crypto').randomBytes(18).toString('base64url');
-    next.passwordConfirmation = next.password;
-  }
   const saved = await http.request(`${base}/api/${api}/config/host`, { method: 'PUT', headers, json: next });
-  if (!saved.ok) throw new Error('The app refused the local sign-in settings.');
-  return 'done';
+  if (!saved.ok) throw new Error('The app refused the sign-in settings.');
+  return exposed && ownUser ? 'own' : 'done';
 }
 
 /** Which indexers Prowlarr already has, so guidance matches reality. */
@@ -335,7 +400,8 @@ const INDEXER_GUIDE = 'Open Prowlarr (Apps page, Search sources), choose Indexer
 /**
  * Wire everything that is installed. `services` is the installed service id
  * list; `env` carries QBT_USERNAME/QBT_PASSWORD and SEEDBOX_* values when
- * present. Returns a report list; never throws for one app's failure.
+ * present, and APPS_USERNAME/APPS_PASSWORD when BIND_ADDRESS lets other devices
+ * in. Returns a report list; never throws for one app's failure.
  */
 async function wireApps({
   mode = 'vpn', services = [], configDir, env = {}, qbtPort = 8080,
@@ -351,7 +417,29 @@ async function wireApps({
   const attempt = async (app, action, work, doneDetail, alreadyDetail) => {
     try {
       const status = await work();
-      report.push(step(app, action, status, status === 'already' ? alreadyDetail : doneDetail));
+      if (status === 'no-sign-in') {
+        report.push(step(app, action, 'manual', 'There is no saved qBittorrent sign-in to connect with. Save it on the Connection page, then run this again.'));
+      } else if (status === 'updated') {
+        report.push(step(app, action, 'done', 'The saved connection had stopped working. It now has the current details, and works.'));
+      } else report.push(step(app, action, status === 'already' ? 'already' : 'done', status === 'already' ? alreadyDetail : doneDetail));
+    } catch (error) {
+      report.push(step(app, action, 'failed', error.message));
+    }
+  };
+
+  const exposed = !isLoopback(env.BIND_ADDRESS);
+  const login = { username: env.APPS_USERNAME, password: env.APPS_PASSWORD };
+  const secureApp = async (app, target) => {
+    const action = exposed ? 'Sign-in for everyone' : 'No sign-in on this computer';
+    try {
+      const status = await ensureAppAuth({ ...target, exposed, login });
+      const [state, detail] = {
+        own: ['already', 'Everyone has to sign in, with the username and password you set in the app.'],
+        kept: ['already', 'This app always asks for a sign-in, and that is left as it is.'],
+        already: ['already', exposed ? `Everyone has to sign in, as ${GENERATED_USER} with the password saved as APPS_PASSWORD in the .env settings file.` : 'Already opens without a sign-in on this computer.'],
+        done: ['done', exposed ? `Other devices can open this app, so everyone now has to sign in: as ${login.username}, with the password saved as APPS_PASSWORD in the .env settings file.` : 'Opening it on this computer will not ask for a sign-in.'],
+      }[status];
+      report.push(step(app, action, state, detail));
     } catch (error) {
       report.push(step(app, action, 'failed', error.message));
     }
@@ -361,7 +449,7 @@ async function wireApps({
   const seedbox = mode === 'seedbox';
   const qbtUrl = env.SEEDBOX_QBT_URL || '';
   let qbtHost = 'gluetun';
-  let qbtClientPort = 8080;
+  let qbtClientPort = Number(qbtPort); // it listens on the same port inside the VPN's network
   let qbtUseSsl = false;
   let qbtUrlBase = '';
   if (!seedbox) {
@@ -372,8 +460,13 @@ async function wireApps({
       password: env.QBT_PASSWORD || '',
       saveRoot: '/data/torrents',
       setGlobalPaths: true,
+      exposed,
     }), 'Downloads save to the right folders, sorted into tv, movies and music.',
     'Download folders and categories were already set.');
+    if (exposed && !env.QBT_USERNAME) {
+      report.push(step('qbittorrent', 'Sign-in for everyone', 'manual',
+        'Other devices can open qBittorrent, so it no longer skips the sign-in for local visitors. Save your qBittorrent sign-in on the Connection page, or the VPN port cannot be passed on.'));
+    }
   } else if (qbtUrl) {
     let parsed = null;
     try { parsed = new URL(qbtUrl); } catch { parsed = null; }
@@ -425,24 +518,25 @@ async function wireApps({
     }
     const base = `http://127.0.0.1:${spec.port}`;
     const common = { http, base, api: spec.api, key: keys[app] };
-    await attempt(app, 'No sign-in on this computer', () => ensureLocalAuth(common),
-      'Opening it on this computer will not ask for a sign-in.',
-      'Already opens without a sign-in on this computer.');
+    await secureApp(app, common);
     if (!seedbox || qbtUrl) {
       await attempt(app, 'Torrent downloads', () => ensureDownloadClient({
         ...common,
         implementation: 'QBittorrent',
         name: 'qBittorrent',
         matchHost: qbtHost,
+        seedbox, // its address can change; the one behind the VPN cannot
+        categoryField: spec.categoryField,
+        category: spec.category,
         values: {
           host: qbtHost,
           port: qbtClientPort,
           useSsl: qbtUseSsl,
           urlBase: qbtUrlBase,
-          username: seedbox ? (env.SEEDBOX_QBT_USERNAME || '') : (env.QBT_USERNAME || ''),
-          password: seedbox ? (env.SEEDBOX_QBT_PASSWORD || '') : (env.QBT_PASSWORD || ''),
-          [spec.categoryField]: spec.category,
         },
+        secrets: seedbox
+          ? { username: env.SEEDBOX_QBT_USERNAME || '', password: env.SEEDBOX_QBT_PASSWORD || '' }
+          : { username: env.QBT_USERNAME || '', password: env.QBT_PASSWORD || '' },
       }), 'Connected to qBittorrent for downloads.', 'Already connected to qBittorrent.');
     }
     if (has('sabnzbd') && keys.sabnzbd) {
@@ -453,8 +547,10 @@ async function wireApps({
         matchHost: 'sabnzbd',
         values: {
           host: 'sabnzbd', port: 8080, useSsl: false, urlBase: '',
-          apiKey: keys.sabnzbd, category: spec.category,
         },
+        secrets: { apiKey: keys.sabnzbd },
+        categoryField: spec.categoryField,
+        category: spec.category,
       }), 'Connected to SABnzbd for Usenet downloads.', 'Already connected to SABnzbd.');
     }
     await attempt(app, 'Library folder',
@@ -464,7 +560,7 @@ async function wireApps({
       await attempt(app, 'Seedbox folder mapping', () => ensureRemotePathMapping({
         ...common,
         host: qbtHost,
-        remotePath: `${env.SEEDBOX_REMOTE_DIR.replace(/\/?$/, '/')}`,
+        remotePath: withSlash(env.SEEDBOX_REMOTE_DIR),
         localPath: '/data/torrents/',
       }), 'Seedbox paths are translated to the copied files here.',
       'Seedbox folder mapping was already set.');
@@ -543,10 +639,7 @@ async function wireApps({
       'Open Seerr and sign in with your player account to finish connecting it.'));
   }
   if (has('prowlarr') && keys.prowlarr) {
-    await attempt('prowlarr', 'No sign-in on this computer',
-      () => ensureLocalAuth({ http, base: 'http://127.0.0.1:9696', api: 'v1', key: keys.prowlarr }),
-      'Opening it on this computer will not ask for a sign-in.',
-      'Already opens without a sign-in on this computer.');
+    await secureApp('prowlarr', { http, base: 'http://127.0.0.1:9696', api: 'v1', key: keys.prowlarr });
     try {
       const names = await prowlarrIndexers({ http, key: keys.prowlarr });
       if (names.length) {
@@ -561,6 +654,12 @@ async function wireApps({
   } else if (has('prowlarr')) {
     report.push(step('prowlarr', 'Add a search source', 'manual', INDEXER_GUIDE));
   }
+  if (exposed) {
+    for (const app of FIRST_RUN_APPS.filter(has)) {
+      report.push(step(app, 'Set a password now', 'manual',
+        'Other devices on your network can open this app. Until its first-time setup is finished and it has a password, any of them can take it over.'));
+    }
+  }
   if (has('sonarr') || has('radarr')) {
     report.push(step(has('sonarr') ? 'sonarr' : 'radarr', 'Import an existing library', 'manual',
       'Already have films or shows on disk? In Sonarr or Radarr choose Library Import, point it at the folder, '
@@ -571,5 +670,5 @@ async function wireApps({
 }
 
 module.exports = {
-  ARR, CATEGORIES, INDEXER_GUIDE, apiKeyFromXml, appApiKey, httpClient, sabnzbdApiKey, bazarrConfig, recyclarrConfig, wireApps,
+  ARR, CATEGORIES, GENERATED_USER, INDEXER_GUIDE, generatePassword, setQbittorrentLogin, apiKeyFromXml, appApiKey, httpClient, sabnzbdApiKey, bazarrConfig, recyclarrConfig, wireApps,
 };

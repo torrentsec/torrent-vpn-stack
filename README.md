@@ -36,7 +36,7 @@
 [![Desktop app](https://github.com/torrentsec/torrent-vpn-stack/actions/workflows/gui.yml/badge.svg)](https://github.com/torrentsec/torrent-vpn-stack/actions/workflows/gui.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**[Download Stack Setup](https://github.com/torrentsec/torrent-vpn-stack/releases/latest)** — Windows `.exe`, macOS `.dmg` (Apple Silicon and Intel), Linux `.AppImage`. Installers are unsigned; see [Desktop app](#desktop-app-guided-setup).
+**[Download Stack Setup](https://github.com/torrentsec/torrent-vpn-stack/releases/latest)** — Windows `.exe`, macOS `.dmg` (Apple Silicon and Intel), Linux `.AppImage` (x64). Installers are unsigned; see [Desktop app](#desktop-app-guided-setup).
 
 > [!NOTE]
 > **Maintained ad hoc, as and when I feel the need.** Updates and fixes land
@@ -146,9 +146,9 @@ Afterwards the app is a multi-page home for the stack (Calm Harbour theme):
 - **Connection** — VPN or seedbox status, provider details, forwarded-port
   expiry warnings.
 - **Settings** — app version with **Check for updates** (installs a newer
-  Stack Setup from GitHub Releases in place, keeping your settings, setup,
-  downloads and media, with rollback if the update does not finish), back
-  up, restore, hardware transcoding, uninstall
+  Stack Setup from GitHub Releases once its published checksum matches,
+  keeping your settings, setup, downloads and media; there is no automatic
+  return to the older version), back up, restore, hardware transcoding, uninstall
   (kept apart at the bottom).
 - **Activity** — plain problems first, technical log collapsed, secrets hidden.
 - **Help** — checks, guidance links, and a rubbish-collection view listing
@@ -168,8 +168,8 @@ limits:
   [Releases page](https://github.com/torrentsec/torrent-vpn-stack/releases)
   (Windows `.exe`, macOS `.dmg` for Apple Silicon and Intel, Linux
   `.AppImage`), or [build the app yourself](gui/README.md#build-an-installer).
-  They are not signed or notarised, so your system may warn you before opening
-  one; the [app README](gui/README.md#get-the-app) explains each warning.
+  They are not signed or notarised (signing is planned, not set up), so your
+  system may warn you before opening one; the [app README](gui/README.md#get-the-app) explains each warning.
   The Windows installer leaves a desktop shortcut (untick the box to opt
   out), and Settings in the app can check GitHub Releases and download and
   install a newer Stack Setup, so later updates need no manual download.
@@ -218,10 +218,11 @@ anything, so you can re-run it safely.
    `admin`; get the temporary password with
    `docker logs qbittorrent 2>&1 | grep -i password`. Then, under
    **Tools → Options**:
-   - **Web UI:** set a permanent password. Then either enable **Bypass
-     authentication for clients on localhost**, or put the username and
-     password in `QBT_USERNAME` and `QBT_PASSWORD` in `.env`. The port-sync
-     mod needs one of the two. With AirVPN, Windscribe, Mullvad and IVPN the mod
+   - **Web UI:** set a permanent password. Then put the username and password
+     in `QBT_USERNAME` and `QBT_PASSWORD` in `.env` and run
+     `docker compose up -d`; the port-sync mod signs in with them. **Bypass
+     authentication for clients on localhost** also works, but only use it
+     while `BIND_ADDRESS` is `127.0.0.1`. With AirVPN, Windscribe, Mullvad and IVPN the mod
      is off, so you can skip this second part.
    - **Downloads:** set **Default Save Path** to `/data/torrents`. Enable
      **Keep incomplete torrents in** and set it to
@@ -603,7 +604,7 @@ neither. Both see your media read-only.
    minutes. Empty the setting afterwards.
 
 **On your TV and phone.** Set `BIND_ADDRESS=0.0.0.0`, which opens the other Web UIs
-to your network too. In Plex, under **Settings → Network → Custom server access
+to your network too, so [set their passwords first](#opening-the-apps-to-your-network). In Plex, under **Settings → Network → Custom server access
 URLs**, enter `http://` followed by this computer's network address and `:32400`,
 because Plex can't see that address from inside its container.
 
@@ -657,6 +658,21 @@ prowlarr  sonarr   radarr    lidarr    bazarr   jellyfin   seerr
 - **Web UIs are private by default.** They're published on `127.0.0.1`. Set
   `BIND_ADDRESS=0.0.0.0` to reach them from other devices on your network.
 
+### Opening the apps to your network
+
+Do this before you set `BIND_ADDRESS` to anything but `127.0.0.1`:
+
+- **Finish the first-time setup of every app.** Bazarr, Jellyfin, Plex, Seerr and
+  SABnzbd let whoever opens them first create the owner account.
+- **Require a sign-in for everyone.** In Sonarr, Radarr, Lidarr and Prowlarr, under
+  **Settings → General → Security**, set **Authentication Required** to **Enabled**.
+  In qBittorrent, turn off **Bypass authentication for clients on localhost** and
+  save the sign-in in `.env`.
+
+The desktop app does the second part when you install or choose **Connect my
+apps**. It keeps a user you created and never relaxes a sign-in you require. The
+pages are plain HTTP: use this only on a network you trust.
+
 ### Downloads on separate drives
 
 `MOVIES_DATA_DIR` and `TV_DATA_DIR` move only the folders where downloads wait
@@ -703,7 +719,8 @@ The desktop app does this for you: after installing, and whenever you choose
 **Connect my apps** on its Apps page, it sets download folders and categories,
 adds download clients and library folders, shares Prowlarr search sources,
 connects Bazarr, and fills in Recyclarr's API keys. Each step is reported
-separately, existing entries are left alone, and anything that needs a person
+separately, and entries that work are left alone. One that fails the app's own
+connection test is updated with your saved details, if those pass it. Anything that needs a person
 (indexers, player sign-in, Seerr) is labelled as your turn. In seedbox mode it
 also adds the remote path mapping; the seedbox qBittorrent password is asked
 for once and stored only if you tick Remember.
@@ -768,7 +785,12 @@ All settings live in `.env`. The full list with comments is in
 | `SEEDBOX_PULL_PARALLEL` | `2` | Files copied home at once, 1-4. SFTP-only capped at 2. |
 | `PUID` / `PGID` / `UMASK` | `1000` / `1000` / `002` | Owner and permissions of files the containers create. |
 | `TZ` | `Etc/UTC` | Timezone, for example `Europe/London`. |
-| `BIND_ADDRESS` | `127.0.0.1` | Host address the Web UIs are published on. |
+| `BIND_ADDRESS` | `127.0.0.1` | Host address the Web UIs are published on. See [Opening the apps to your network](#opening-the-apps-to-your-network) before changing it. |
+| `APPS_USERNAME` / `APPS_PASSWORD` | *(empty)* | Sign-in the desktop app sets in Sonarr, Radarr, Lidarr and Prowlarr when other devices can open them. Created for you if empty. |
+| `PLEX_TOKEN` | *(empty)* | Only for the media gateway's now-playing and library refresh. |
+| `MEDIA_GATEWAY_REQUESTER_DAILY_LIMIT` / `MEDIA_GATEWAY_ADMIN_DAILY_LIMIT` | `10` / `0` | Requests each person may make in 24 hours, by role. `0` is no limit. See [docs/muse.md](docs/muse.md). |
+| `MEDIA_GATEWAY_REQUIRE_APPROVAL` | `off` | `on` makes an admin approve what requesters ask for. |
+| `MEDIA_GATEWAY_MIN_FREE_GB` / `MEDIA_GATEWAY_RESERVE_GB` | `20` / `10` | Space to keep free on the library's disk, and space set aside per requested film or season. |
 | `CONFIG_DIR` | `./config` | Per-app settings and databases. Back this up. |
 | `DATA_DIR` | `./data` | Torrents and media. Must be one filesystem for hardlinks to work. |
 | `MOVIES_DATA_DIR` / `TV_DATA_DIR` | *(empty: use `DATA_DIR`)* | Optional roots for movie and TV [downloads on separate drives](#downloads-on-separate-drives). |
@@ -844,7 +866,7 @@ show correctly.
 | Seeding is slow on Mullvad or IVPN | Expected: neither offers port forwarding. |
 | Other people can't connect on AirVPN or Windscribe | `FORWARDED_PORT` and qBittorrent's port for incoming connections must match, and must differ from `QBT_WEBUI_PORT`. |
 | Gluetun fails after changing `VPN_PROVIDER` | Change all five provider settings together and clear the old sign-in, server filters and port. `scripts/setup.sh` lists mismatches. |
-| qBittorrent's port never updates | Check the port-sync messages in `docker logs qbittorrent`. A 401 from Gluetun means `GSP_GTN_API_KEY` doesn't match. A qBittorrent auth error means localhost bypass is off and `QBT_USERNAME`/`QBT_PASSWORD` aren't set. |
+| qBittorrent's port never updates | Check the port-sync messages in `docker logs qbittorrent`. A 401 from Gluetun means `GSP_GTN_API_KEY` doesn't match. A qBittorrent auth error means `QBT_USERNAME`/`QBT_PASSWORD` are missing or wrong. |
 | Sonarr or Radarr can't reach qBittorrent | Use host `gluetun`, not `qbittorrent`. |
 | Imports are copies, not hardlinks | `MOVIES_DATA_DIR` or `TV_DATA_DIR` is set, `DATA_DIR` spans more than one filesystem, or an app has a different mount. Use the paths in [Wiring](#wiring-the-apps-together). |
 | `Permission denied` on config or data | Run `sudo chown -R $PUID:$PGID config data`, using your values. |
@@ -939,10 +961,10 @@ up `.env` first.
 Stack Setup can expose a localhost-only, token-protected status API for a
 personal agent: stack verdict, a health-dashboard feed, and one-tap
 start/stop/restart actions for chat. Off by default; set
-`STACK_SETUP_MUSE_TOKEN` to enable. A second, headless **media gateway**
+`STACK_SETUP_MUSE_TOKEN` (32 characters or more) to enable. A second, headless **media gateway**
 (profile `media-gateway`) gives the agent app-level movie/TV requests,
-queue, subtitles and library search through per-person scoped tokens —
-with no delete endpoint. See [docs/muse.md](docs/muse.md).
+queue, subtitles and library search through per-person scoped tokens with
+daily limits and no delete endpoint. See [docs/muse.md](docs/muse.md).
 
 ## Repository layout
 

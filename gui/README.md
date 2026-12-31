@@ -53,11 +53,25 @@ apps use your normal connection.
 
 Download an installer from the [Releases page](../../../releases): a Windows
 `.exe`, a macOS `.dmg` (separate builds for Apple Silicon and Intel), or a Linux
-`.AppImage`. You can also [build it yourself](#build-an-installer), or use the
+`.AppImage`. [Which systems have a build](#systems) lists what is and is not
+covered. You can also [build it yourself](#build-an-installer), or use the
 [main README](../README.md#quick-start-terminal) to set up the stack without the app.
 
 Installers are **not signed or notarised**, so your system may warn you or refuse
 to open them. Only go past a warning if you trust where the file came from.
+Signing is planned but not set up. Until then the checksum on the Releases page
+shows that a file arrived unchanged, not who made it.
+
+#### Systems
+
+| System | Build | How far it is tested |
+|---|---|---|
+| Windows, x64 | `Stack-Setup-<version>-x64.exe` | Installed, started and uninstalled in CI for every release |
+| Windows on ARM | None | Not tested |
+| macOS, Apple Silicon | `Stack-Setup-<version>-arm64.dmg` | Built in CI, never started there. Not signed or notarised |
+| macOS, Intel | `Stack-Setup-<version>-x64.dmg` | The same |
+| Linux, x64 | `Stack-Setup-<version>-x86_64.AppImage` | Built in CI, never started there |
+| Linux, ARM | None; [build it yourself](#build-an-installer) or use the terminal | Not tested, and **Check for updates** finds nothing to install |
 
 | System | Install | If a warning appears |
 |---|---|---|
@@ -84,13 +98,22 @@ shortcut box in the installer if you do not want the desktop one.
 ### Updating the app itself
 
 Settings shows your version. **Check for updates** asks GitHub Releases for
-the newest Stack Setup; if there is one, **Download and install** downloads
-the file for your computer into the app's own updates folder (not Downloads),
-checks its size and SHA-256 when GitHub provides them, then opens the
-installer. On Windows the app closes so the installer can replace it; the
-clean-install list still appears and Cancel still changes nothing. On macOS
-drag the new app to Applications; on Linux move the downloaded AppImage over
-the one you use. Old downloaded installers are cleared on the next start.
+the newest Stack Setup. Nothing is downloaded until you choose **Download and
+install** and confirm it. The file goes into the app's own updates folder (not
+Downloads) and is used only if its size and SHA-256 match what GitHub publishes;
+they are checked again right before it is opened. A release without a checksum,
+or a file over 500 MB, is refused. The checksum comes from the same place as the
+file, so it does not replace a signature.
+
+- **Windows:** the app closes so the installer can replace it. The clean-install
+  list still appears and Cancel still changes nothing.
+- **macOS:** the `.dmg` opens. Drag the new app to Applications.
+- **Linux:** the AppImage you started is replaced and the new one opens. The old
+  one is kept as a hidden file beside it until the new one has started.
+
+**There is no automatic return to the old version.** If an update fails, the
+app's own settings are put back if they were damaged, and that is all. To go
+back, install the older version from the Releases page.
 
 **Never removed:** your install folder (`stack-setup` in your home folder unless
 you chose another), `config/`, `.env`, `backups/`, downloads, media, Docker, and
@@ -132,18 +155,22 @@ installer to do this, so replace the old app file yourself.
      connection** signs in with the key, checks the completed folder, and records
      the seedbox's identity; compare the fingerprint it shows with your
      provider's if you can. That first recording trusts whichever server answers,
-     so a mismatch means stop. It also checks that the qBittorrent address
-     answers, without signing in. The qBittorrent password is never asked for or
-     stored.
+     so a mismatch means stop. The app remembers the identity after a restart. If
+     your provider confirms that it changed, **Replace the recorded identity** in the
+     test result records the new one, after asking. It also checks that the qBittorrent address
+     answers, without signing in, and only if it is an address on the internet.
+     The qBittorrent password is not asked for here; **Connect my apps** asks for
+     it later.
 5. **Choose what to install.** Pick *Just downloads*, *Downloads + TV & films* or
    *Everything*, or choose each app. The last two presets play your library with
    Jellyfin. Pick *Choose myself* for [Plex](#jellyfin-or-plex), both or neither.
-   Nightly automatic updates are only there too, because they need full control of
-   Docker.
+   Nightly update checks are only there too, because they need full control of
+   Docker. They report newer versions and never install them.
 6. **Choose where files live.** The suggested folders suit most people. Under
    Advanced you can let other devices on your network open the apps, and in VPN
    mode change the qBittorrent port. Both are easiest to set now: the app can't
-   change them later.
+   change them later. Read [Opening the apps to your network](#opening-the-apps-to-your-network)
+   first.
 7. **Review and install.** Nothing is installed until you choose **Install**.
 
 At the end the app lists what it checked. In VPN mode, what it says depends on
@@ -154,19 +181,40 @@ says so and suggests what to try.
 
 #### Finish in qBittorrent (VPN mode)
 
-The app can't do these steps for you. It shows a temporary password for the user
-`admin` if it finds one. Sign in with it, then open **Tools → Options**:
+While qBittorrent still has its temporary password, the app replaces it with a
+permanent one, saves it in `.env` and shows it to you once at the end. The user is
+`admin`. If you already set a password yourself, it is left alone: save it with
+**Save qBittorrent sign-in** on the Connection page, so your apps and the port
+syncing can use it. **Bypass authentication for clients on localhost** is not
+needed then, and the app turns it off.
 
-- **Web UI:** set your own password. With ProtonVPN or Private Internet Access, also
-  turn on **Bypass authentication for clients on localhost**, or save your new
-  sign-in from the app's Connection page.
+The rest is up to you. Sign in, then open **Tools → Options**:
+
 - **Connection:** with AirVPN or Windscribe, set the port for incoming connections to
   the one you entered in the app, and turn off UPnP / NAT-PMP.
 - **Downloads:** set **Default Save Path** to `/data/torrents`. Turn on **Keep
   incomplete torrents in** and enter `/data/torrents/incomplete`.
 
-If you missed the password, choose **Save qBittorrent sign-in** on the Connection page,
-then **Show temporary password**.
+If you missed the password, it is `QBT_PASSWORD` in `.env`. If the app could not set
+one, choose **Save qBittorrent sign-in** on the Connection page, then **Show
+temporary password**.
+
+#### Opening the apps to your network
+
+By default only this computer can open the apps. If you let other devices in:
+
+- **Everyone has to sign in** to Sonarr, Radarr, Lidarr, Prowlarr and
+  qBittorrent. The app sets this and shows the sign-in once at the end; it is
+  `APPS_USERNAME` and `APPS_PASSWORD` in `.env`. A user you created yourself is
+  kept, and a sign-in you require is never relaxed.
+- **Bazarr, Jellyfin, Plex, Seerr and SABnzbd have a first-time setup that whoever
+  opens it first can complete.** The app cannot do it for you. Finish it right
+  after installing, or keep the default until you have.
+- Pages are plain HTTP. Use this on a home network you trust, and never forward
+  these ports on your router.
+
+If you change `BIND_ADDRESS` in `.env` by hand, run `docker compose up -d` and then
+**Connect my apps**, which is what sets the sign-in.
 
 Connecting the apps to each other is automatic: the finished screen lists each
 step, and **Connect my apps** on the Apps page runs it again. Anything marked
@@ -239,7 +287,7 @@ There is no button to switch between VPN mode and seedbox mode.
 | Task | What happens |
 |---|---|
 | Change your apps | Adds or removes apps. Settings of removed apps are kept. |
-| Connect my apps | Links download folders, download clients, library folders and shared search sources. Safe to run again; each step is reported. |
+| Connect my apps | Links download folders, download clients, library folders and shared search sources. Safe to run again; each step is reported. A connection that works is left alone. One that does not is repaired with your saved details, if those pass the app's own test. |
 | Restore a backup | Puts back `.env` and app settings from a backup folder. Current settings are backed up first. |
 | Faster video conversion | Lets Jellyfin or Plex use the graphics chip. Linux only; Plex also needs Plex Pass. |
 | Update forwarded port | AirVPN and Windscribe only. Saves a new port and its last day, then reconnects. |
@@ -253,7 +301,10 @@ There is no button to switch between VPN mode and seedbox mode.
 | Uninstall | See [Uninstall](#uninstall). |
 
 "Update your apps" updates qBittorrent, Sonarr and so on. It does not update this
-app, which never updates itself.
+app; see [Updating the app itself](#updating-the-app-itself).
+
+Updating, restoring a backup, removing old files and uninstalling each ask in a
+separate system window first. **Cancel** changes nothing.
 
 **Restore a backup** puts back a backup's `.env` and `config` folder. Your
 current settings are copied to `backups/` first, so a restore can be undone the
@@ -265,13 +316,13 @@ The install folder is `stack-setup` in your home folder unless you chose another
 
 | Item | Contents |
 |---|---|
-| `.env` | Your settings, **including the VPN key or password and any saved sign-in, as plain text**. It holds the seedbox qBittorrent and downloads passwords only if you ticked **Remember** in Connect my apps. |
+| `.env` | Your settings, **including the VPN key or password and any saved sign-in, as plain text**, also those the app created for qBittorrent and the *arr apps. It holds the seedbox qBittorrent and downloads passwords only if you ticked **Remember** in Connect my apps. |
 | `config/` | Each app's own settings |
 | `config/seedbox-pull/` | Seedbox mode only: the SSH private key, recorded seedbox identity (`known_hosts`), pulled-files ledger and last-check status |
 | `data/torrents/`, `data/media/` | Downloads and your library, unless you chose another folder |
 | `torrents/movies/`, `torrents/tv/` in another folder | Film or TV downloads, if you chose a separate folder for them during setup. They are copied into your library, not moved instantly. See [Downloads on separate drives](../README.md#downloads-on-separate-drives). |
 | `backups/` | Copies made before each update and each change of VPN provider |
-| `compose.yaml`, `compose.seedbox.yaml`, `services/`, `scripts/seedbox-pull.sh` | Files Docker uses to run the apps |
+| `compose.yaml`, `compose.seedbox.yaml`, `services/`, `scripts/seedbox-pull.sh`, `media-gateway/server.js` | Files Docker uses to run the apps |
 | `.stack-setup.json` | Marks the folder as created by this app |
 
 Backups also contain your keys and passwords — in seedbox mode that includes the
@@ -285,9 +336,8 @@ afterwards. Don't edit `compose.yaml`, `compose.seedbox.yaml`, the supplied
 files in `services/` or `scripts/seedbox-pull.sh`: the app replaces them when
 you change your apps, VPN, seedbox details or sign-in.
 
-The app itself remembers only the install folder, which VPN provider you last chose
-and whether the demo is on. That
-is in `settings.json`, in your system's usual place for app settings.
+The app itself remembers only the install folder and which VPN provider you last
+chose. That is in `settings.json`, in your system's usual place for app settings.
 
 ### Uninstall
 
@@ -333,7 +383,7 @@ When something fails, the app shows one of these titles with a button that helps
 | The VPN is not connecting | Clear the country, city or region, or enter new details. |
 | Incoming connections are not set up | ProtonVPN: create a new key with **NAT-PMP (Port Forwarding)** on, using a paid plan. Private Internet Access: use a region outside the US. |
 | Running, but protection could not be confirmed yet | Wait a few minutes and check again, then follow the suggestions shown. |
-| Port syncing cannot sign in to downloads | Choose **Save qBittorrent sign-in**, or turn on the localhost bypass in qBittorrent. |
+| Port syncing cannot sign in to downloads | Choose **Save qBittorrent sign-in**, then **Connect my apps**. |
 | The internal access key does not match | Open **Change VPN details** and choose **Save and reconnect** without changing anything. That applies the key to both sides. |
 | Another program is using the same port | Close the other program. During setup you can also pick another qBittorrent port or leave that app out. |
 | Another copy is already set up | Run `docker compose down` in the other copy's folder. Its files are kept. |
@@ -347,7 +397,7 @@ When something fails, the app shows one of these titles with a button that helps
 | The seedbox did not accept this key | Add the public key to `~/.ssh/authorized_keys` on the seedbox, or choose the key file that belongs there. Keys with a passphrase do not work. Then test again. |
 | The seedbox could not be reached | Check the address and SSH port with your provider. |
 | Signed in, but the completed folder was not found | Check the path as SFTP shows it; it can differ from the path qBittorrent shows. |
-| The seedbox identity does not match | Stop and ask your provider whether the server key changed. Do not continue until you know why. |
+| The seedbox identity does not match | Stop and ask your provider whether the server key changed. Only if they confirm the new fingerprint, choose **Replace the recorded identity**. |
 | The ssh program was not found | This computer has no `ssh` program for the connection test. Install your system's OpenSSH client, or set seedbox mode up in the terminal. |
 | The qBittorrent address did not answer | Check the https address. The test does not sign in, so an answer still does not prove the username or password works. |
 | Copying from your seedbox is not confirmed yet | Open the **Copy from seedbox** activity log and check the seedbox details and key. The [main README](../README.md#troubleshooting) covers the pull service's own messages. |
@@ -358,7 +408,8 @@ When something fails, the app shows one of these titles with a button that helps
 **Try the demo** on the first screen shows the app with sample data, in either
 download mode. It runs no Docker commands, installs nothing, contacts no
 seedbox and opens no app pages. "Demo — nothing is installed" stays at the top
-of every screen. Choose **Leave the demo** to stop.
+of every screen. Choose **Leave the demo** to stop. The demo also ends when you
+close the app.
 
 ## VPN providers
 
@@ -399,18 +450,20 @@ full table, including which cheap plans cannot be used here at all.
 ## Limitations
 
 - The Windows installer is tested (install, launch and uninstall in CI on
-  every release; 0.2.2 verified on a real Windows machine), but the app has
-  not been tested against a live stack. Its tests use a simulated
-  Docker, a simulated `ssh`, simulated app APIs and sample seedbox data. No
-  real VPN account, seedbox, Plex server or Usenet provider has been tested
-  with it.
-- Installers are not signed or notarised.
+  every release), and the app has been used in seedbox mode on a real Windows
+  machine, with Sonarr and Plex. Its tests use a simulated Docker, a simulated
+  `ssh`, simulated app APIs and sample seedbox data. Not every VPN provider,
+  seedbox provider or Usenet provider has been tried with it.
+- Installers are not signed or notarised. Signing is planned, not set up.
+- Builds exist only for the systems [listed above](#systems). The macOS and Linux
+  builds are never started in CI.
+- Updating the app has no automatic return to the older version.
 - The app cannot switch between VPN mode and seedbox mode. Setting up
   again after uninstalling with **Keep my downloads and settings** is the route.
 - The seedbox identity is recorded trust-on-first-use during the connection
   test. Comparing the fingerprint with your provider's is up to you.
-- Setting up qBittorrent after the first sign-in is partly manual, in both
-  modes.
+- Setting up qBittorrent is partly manual, in both modes. The first-time setup of
+  Bazarr, Jellyfin, Plex, Seerr and SABnzbd is entirely yours.
 - Connecting the *arr apps is automatic, but only tested against simulated
   app APIs. Each step is reported from the app's own response; indexers,
   player sign-in and Seerr stay manual. The seedbox qBittorrent password is
@@ -427,7 +480,8 @@ fully met.
 
 ### Commands
 
-The tests need Node.js 20 or newer and nothing else. Opening or packaging the app
+The tests need Node.js and nothing else. They are run on versions 22 and 24; version
+20 may work but is not checked. Opening or packaging the app
 needs Node.js 22.12 or newer, because Electron does. Run everything from `gui/`:
 
 ```sh
@@ -461,8 +515,8 @@ npm run dist:linux    # Linux: AppImage
 ```
 
 `npm run dist` picks the current system. Nothing is uploaded. `compose.yaml`,
-`compose.seedbox.yaml`, `services/` and `scripts/seedbox-pull.sh` are bundled
-from the repository root, so there is only one copy.
+`compose.seedbox.yaml`, `services/`, `scripts/seedbox-pull.sh`, `media-gateway/server.js` and
+`config-templates/` are bundled from the repository root, so there is only one copy.
 
 ### CI
 
@@ -508,7 +562,7 @@ src/main/
   protection.js  decides when "protected" may be said
   problems.js    errors → what the window shows, secrets removed
   stages.js      progress steps and their names
-  settings.js    remembers the install folder, provider and demo choice
+  settings.js    remembers the install folder, and provider
   links.js       websites that may open in the browser
 src/renderer/    the window: one HTML page, one stylesheet, three scripts
 build/           app icon, and installer.nsh for the clean install on Windows
@@ -551,4 +605,4 @@ The cost is a much larger download and more memory use.
 
 ### Setup files and accumulation
 
-On launch, dashboard and Connect, supplied files are compared with bundled copies; stale/missing are backed up to `backups/stack-files-<date>` and replaced. Help lists old installers, quarantine, backups and logs with sizes; removal keeps the newest backup and never touches config, .env or media.
+On launch and when you use Connect my apps, supplied files are compared with bundled copies; stale/missing are backed up to `backups/stack-files-<date>` and replaced. Help lists old installers, quarantine, backups and logs with sizes; removal asks first, keeps the newest backup, the app you are running and any installer that is not clearly older, and never touches config, .env or media.

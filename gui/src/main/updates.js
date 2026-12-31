@@ -1,5 +1,6 @@
 'use strict';
 
+const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -11,6 +12,9 @@ const { problem } = require('./problems');
 const CHECK_TIMEOUT_MS = 15_000;
 const STALL_TIMEOUT_MS = 60_000;
 const MAX_HOPS = 5;
+// Installers are around 100 MB. Whatever GitHub says, never fill the disk.
+const MAX_DOWNLOAD_BYTES = 500e6;
+const PREVIOUS_APPIMAGE = '.Stack-Setup-previous.AppImage';
 const HEADERS = Object.freeze({ 'User-Agent': 'stack-setup' });
 
 const checkFailed = (message, cause) => problem('UPDATE_CHECK_FAILED', message, { stderr: cause ? String(cause.message ?? cause) : '' });
@@ -66,11 +70,39 @@ function clearOldDownloads({ folder, version, running = null }) {
   }
 }
 
+/** Only a file whose exact size and checksum are published can be checked, so only that is ever run. */
+function isInstallable(asset) {
+  return Boolean(asset) && /^[0-9a-f]{64}$/.test(asset.sha256 ?? '')
+    && Number.isSafeInteger(asset.size) && asset.size > 0 && asset.size <= MAX_DOWNLOAD_BYTES;
+}
+
+/** Check a finished download on disk. Throws, and deletes it, if it is not exactly the published file. */
+async function assertDownload({ asset, file }) {
+  let good = false;
+  try {
+    if (isInstallable(asset) && (await fs.promises.lstat(file)).isFile()) {
+      const hash = crypto.createHash('sha256');
+      let size = 0;
+      for await (const chunk of fs.createReadStream(file)) {
+        size += chunk.length;
+        hash.update(chunk);
+      }
+      good = size === asset.size && hash.digest('hex') === asset.sha256;
+    }
+  } catch { /* gone or unreadable: not good */ }
+  if (good) return;
+  await fs.promises.rm(file, { force: true }).catch(() => {});
+  throw downloadFailed('The download changed before it could be opened, so it was deleted.', 'SHA-256 mismatch on disk');
+}
+
 async function downloadUpdate({
   asset, folder, fetchImpl, signal, running = null, onProgress = () => {}, stallMs = STALL_TIMEOUT_MS,
 }) {
   if (!isReleaseAssetUrl(asset.url) || !downloadedVersion(asset.name)) {
     throw downloadFailed('The download address is not one this app trusts.');
+  }
+  if (!isInstallable(asset)) {
+    throw downloadFailed('GitHub did not give a usable size and checksum for this file, so it cannot be checked. Nothing was downloaded.');
   }
   const target = path.join(folder, asset.name);
   if (target === running) throw downloadFailed('That version is the one already open.');
@@ -84,10 +116,10 @@ async function downloadUpdate({
   let handle = null;
   try {
     await fs.promises.mkdir(folder, { recursive: true, mode: 0o700 });
-    for (const old of downloads(folder, running)) await fs.promises.rm(old.file, { force: true });
+    await fs.promises.rm(part, { force: true });
     alive();
     const response = await openDownload(asset.url, { fetchImpl, signal: AbortSignal.any([stalled.signal, ...(signal ? [signal] : [])]) });
-    const expected = asset.size ?? (Number(response.headers.get('content-length')) || null);
+    const expected = asset.size;
     const hash = crypto.createHash('sha256');
     let received = 0;
     let shown = -1;
@@ -95,22 +127,26 @@ async function downloadUpdate({
     for await (const chunk of response.body) {
       alive();
       received += chunk.length;
-      if (expected && received > expected) break;
+      if (received > expected) break;
       hash.update(chunk);
       await handle.appendFile(chunk);
-      const percent = expected ? Math.floor((received / expected) * 100) : null;
-      if (percent !== null && percent !== shown) { shown = percent; onProgress(percent); }
+      const percent = Math.floor((received / expected) * 100);
+      if (percent !== shown) { shown = percent; onProgress(percent); }
     }
     await handle.close();
     handle = null;
-    if (!received || (expected && received !== expected)) {
+    if (received !== expected) {
       throw downloadFailed('The download is not the right size, so it was deleted.', `Expected ${expected} bytes, received ${received}`);
     }
-    if (asset.sha256 && hash.digest('hex') !== asset.sha256) {
+    if (hash.digest('hex') !== asset.sha256) {
       throw downloadFailed('The download does not match the file on GitHub, so it was deleted.', 'SHA-256 mismatch');
     }
     if (asset.name.endsWith('.AppImage')) await fs.promises.chmod(part, 0o755);
     await fs.promises.rename(part, target);
+    // Earlier downloads go only now that there is something to replace them.
+    for (const old of downloads(folder, running)) {
+      if (old.file !== target) await fs.promises.rm(old.file, { force: true }).catch(() => {});
+    }
     return target;
   } catch (error) {
     await handle?.close().catch(() => {});
@@ -142,18 +178,26 @@ function beginPendingUpdate({ folder, from, to, settings = null, file = null }) 
     `${JSON.stringify({ from, to, file, startedAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 });
 }
 
+function isJsonObject(file) {
+  try {
+    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+  } catch { return false; }
+}
+
 /**
  * Settle a pending update on start. New version running: clear the record,
  * the settings snapshot and the downloaded installer. Old version running
- * again: the update did not take, so put the settings back exactly as they
- * were and clear the record. Either way nothing is left behind.
+ * again: the update did not take, so clear the record. The settings are put
+ * back only if they are missing or damaged; newer choices are kept. The app
+ * itself is not put back: whichever version starts is the one that is there.
  */
 function settlePendingUpdate({ folder, currentVersion, settingsFile = null }) {
   let pending = null;
   try { pending = JSON.parse(fs.readFileSync(path.join(folder, PENDING_FILE), 'utf8')); } catch { return { state: 'none' }; }
   const state = pendingUpdateState(pending, currentVersion);
   const snapshot = path.join(folder, SETTINGS_SNAPSHOT);
-  if (state === 'rolled-back' && settingsFile && fs.existsSync(snapshot)) {
+  if (state === 'rolled-back' && settingsFile && !isJsonObject(settingsFile) && fs.existsSync(snapshot)) {
     try {
       const restored = JSON.parse(fs.readFileSync(snapshot, 'utf8'));
       fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
@@ -176,12 +220,11 @@ function settlePendingUpdate({ folder, currentVersion, settingsFile = null }) {
  * Replace a running AppImage with the downloaded one, in place. The old
  * file is renamed aside first; if putting the new one there fails, the old
  * one is renamed back, so there is always a working app at the same path.
- * The aside copy is removed once the new version has started (see
- * settlePendingUpdate callers) or by clearOldDownloads.
+ * removePreviousAppImage deletes the aside copy once the new version runs.
  */
 function replaceAppImage({ downloaded, running }) {
   if (!running || downloaded === running) throw downloadFailed('That version is the one already open.');
-  const previous = path.join(path.dirname(running), '.Stack-Setup-previous.AppImage');
+  const previous = path.join(path.dirname(running), PREVIOUS_APPIMAGE);
   try { fs.rmSync(previous, { force: true }); } catch { /* a stale copy must not block the update */ }
   fs.renameSync(running, previous);
   try {
@@ -193,6 +236,29 @@ function replaceAppImage({ downloaded, running }) {
   return { file: running, previous };
 }
 
+/** Delete the copy replaceAppImage put aside. Call once this version has opened its window. */
+function removePreviousAppImage({ running }) {
+  if (!running || path.basename(running) === PREVIOUS_APPIMAGE) return;
+  try { fs.rmSync(path.join(path.dirname(running), PREVIOUS_APPIMAGE), { force: true }); } catch { /* next start retries */ }
+}
+
+/**
+ * Start a program that outlives this one. Resolves to whether it started:
+ * spawn reports a missing or blocked file later, as an event.
+ */
+function startDetached(file, args, spawnImpl = spawn) {
+  return new Promise((resolve) => {
+    try {
+      const child = spawnImpl(file, args, { detached: true, stdio: 'ignore' });
+      child.once('error', () => resolve(false));
+      child.once('spawn', () => {
+        child.unref();
+        resolve(true);
+      });
+    } catch { resolve(false); }
+  });
+}
+
 module.exports = {
-  beginPendingUpdate, clearOldDownloads, downloadUpdate, fetchLatest, replaceAppImage, settlePendingUpdate,
+  MAX_DOWNLOAD_BYTES, assertDownload, beginPendingUpdate, clearOldDownloads, isInstallable, removePreviousAppImage, startDetached, downloadUpdate, fetchLatest, replaceAppImage, settlePendingUpdate,
 };

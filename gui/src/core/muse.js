@@ -9,6 +9,7 @@ const crypto = require('node:crypto');
 
 const MUSE_SCHEMA = 'stack-setup/muse/v1';
 const DEFAULT_PORT = 47831;
+const MIN_TOKEN_LENGTH = 32;
 const ACTIONS = Object.freeze([
   { id: 'status', label: 'Check stack status', prompt: 'Check my media stack status', method: 'GET', path: '/muse/v1/status', mutates: false },
   { id: 'restart-all', label: 'Restart everything', prompt: 'Restart my media stack', method: 'POST', path: '/muse/v1/actions/restart-all', mutates: true },
@@ -25,7 +26,19 @@ function tokenOk(header, token) {
 }
 
 function validToken(token) {
-  return typeof token === 'string' && token.length >= 16;
+  return typeof token === 'string' && token.length >= MIN_TOKEN_LENGTH && /^[\x21-\x7e]+$/.test(token);
+}
+
+/** The port to listen on, or null if the setting is not a usable port number. */
+function musePort(value) {
+  if (value === undefined || value === null || String(value).trim() === '') return DEFAULT_PORT;
+  const port = /^\d{1,5}$/.test(String(value).trim()) ? Number(value) : NaN;
+  return port >= 1024 && port <= 65535 ? port : null;
+}
+
+/** Only this computer's own names: a web page that points its name here is refused. */
+function hostOk(header, port) {
+  return [`127.0.0.1:${port}`, `localhost:${port}`].includes(String(header ?? '').toLowerCase());
 }
 
 /** Sanitised status from a getDashboard() result. */
@@ -70,4 +83,4 @@ function buildHealthFeed(status) {
   };
 }
 
-module.exports = { MUSE_SCHEMA, DEFAULT_PORT, ACTIONS, tokenOk, validToken, buildMuseStatus, buildHealthFeed };
+module.exports = { MUSE_SCHEMA, DEFAULT_PORT, MIN_TOKEN_LENGTH, ACTIONS, hostOk, musePort, tokenOk, validToken, buildMuseStatus, buildHealthFeed };

@@ -6,8 +6,6 @@ const { getProvider } = require('../core/providers');
 const { getSeedboxProvider } = require('../core/seedbox');
 const { PORT_TYPES, VPN_RESERVED_PORTS, placesValid, splitPlaces, tidyPort } = require('./vpn');
 
-const UNINSTALL_TOKEN = 'uninstall-confirmed';
-
 function invalid(message, field) {
   return Object.assign(new Error(message), { code: 'INVALID_REQUEST', field });
 }
@@ -170,7 +168,10 @@ const VALIDATORS = Object.freeze({
   checkSeedbox: (v) => ({ seedbox: seedbox(shape(v, ['seedbox']).seedbox) }),
   generateSeedboxKey: nothing,
   pickKeyFile: nothing,
-  testSeedbox: (v) => ({ seedbox: seedbox(shape(v, ['seedbox']).seedbox) }),
+  testSeedbox(v) {
+    shape(v, ['seedbox', 'replaceHostKey']);
+    return { seedbox: seedbox(v.seedbox), replaceHostKey: boolean(v.replaceHostKey ?? false) };
+  },
   changeSeedbox: (v) => ({ seedbox: seedbox(shape(v, ['seedbox']).seedbox) }),
   cancelInstall: nothing,
   getDashboard: nothing,
@@ -220,11 +221,10 @@ const VALIDATORS = Object.freeze({
     };
   },
   uninstall(v) {
-    shape(v, ['keepData', 'confirm']);
-    if (v.confirm !== UNINSTALL_TOKEN) throw invalid('Tick the confirmation box first.', 'confirm');
+    shape(v, ['keepData']);
     return { keepData: boolean(v.keepData) };
   },
   copyText: (v) => ({ text: text(shape(v, ['text']).text, { max: 1000, required: true }) }),
 });
 
-module.exports = { UNINSTALL_TOKEN, VALIDATORS };
+module.exports = { VALIDATORS };

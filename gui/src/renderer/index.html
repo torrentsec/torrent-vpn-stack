@@ -129,7 +129,7 @@
       <!-- Seedbox details, and "Change seedbox details" from the dashboard -->
       <section data-view="seedbox" hidden>
         <h1 tabindex="-1" id="seedbox-title">Connect your seedbox</h1>
-        <p class="lead" id="seedbox-lead">Get these details from your seedbox provider. They are saved only on this computer. The qBittorrent password is never asked for or stored; you enter it in Sonarr and Radarr yourself.</p>
+        <p class="lead" id="seedbox-lead">Get these details from your seedbox provider. They are saved only on this computer. The qBittorrent password is not needed here. Connect my apps asks for it later and stores it only if you tick Remember.</p>
         <p class="hint" id="seedbox-api-hint"></p>
         <ol class="instructions">
           <li>On the seedbox, set qBittorrent’s Default Save Path to a completed-downloads folder, keep incomplete torrents in a folder outside it, and add categories <code>tv</code>, <code>movies</code> and <code>music</code> with save paths inside the completed folder.</li>
@@ -312,11 +312,11 @@
               <div class="card-grid" id="service-cards"></div>
             </fieldset>
             <fieldset class="cards">
-              <legend>Automatic updates and restarts</legend>
+              <legend>Update checks and automatic restarts</legend>
               <label class="card" for="service-watchtower">
                 <input type="checkbox" id="service-watchtower" name="service" value="watchtower" aria-describedby="docker-socket-risk">
-                <span class="card-title">Update my apps every night</span>
-                <span class="card-text">Watchtower · No web page</span>
+                <span class="card-title">Look for new versions every night</span>
+                <span class="card-text">Watchtower · Only lists them in its log, never installs them · No web page</span>
               </label>
               <label class="card" for="service-autoheal">
                 <input type="checkbox" id="service-autoheal" name="service" value="autoheal" aria-describedby="docker-socket-risk">
@@ -395,7 +395,7 @@
               <p class="hint" id="allow-network-hint">Lets your phone or TV open these apps. Off means only this computer can.</p>
               <div aria-live="polite">
                 <div class="notice notice-warn" id="allow-network-warning" hidden>
-                  <p><strong>Anyone on your network will be able to open these apps.</strong> Set a password in each app, and do not use this on a shared or public network.</p>
+                  <p><strong>Anyone on your network will be able to open these apps.</strong> Sonarr, Radarr, Lidarr and Prowlarr will ask for a sign-in, which this app shows you at the end. Set up every other app right after installing: until it has a password, anyone here can take it over. Do not use this on a shared or public network.</p>
                 </div>
               </div>
             </div>
@@ -471,13 +471,13 @@
         <h2>Finish in qBittorrent</h2>
         <p>This app cannot do or check these steps for you. In qBittorrent, open <strong>Tools</strong>, then <strong>Options</strong>. Tick each one off as you go.</p>
         <div class="checklist">
-          <div class="check-row">
+          <div class="check-row" id="todo-password-row">
             <input type="checkbox" id="todo-password">
             <label for="todo-password">On the <strong>Web UI</strong> tab, set your own password.</label>
           </div>
-          <div class="check-row" id="todo-bypass-row">
-            <input type="checkbox" id="todo-bypass">
-            <label for="todo-bypass">On the <strong>Web UI</strong> tab, turn on <strong>Bypass authentication for clients on localhost</strong>. Or save your new sign-in on this app’s Connection page. The VPN needs one of these to pass on its port.</label>
+          <div class="check-row" id="todo-login-row">
+            <input type="checkbox" id="todo-login">
+            <label for="todo-login">Save your new sign-in on this app’s <strong>Connection</strong> page. The VPN needs it to pass on its port, and your apps need it to send downloads.</label>
           </div>
           <div class="check-row" id="todo-port-row">
             <input type="checkbox" id="todo-port">
@@ -639,13 +639,13 @@
           <p>On Windows, the installer removes earlier copies of this app and moves old installer files into a dated folder. This is what it would find now. Looking changes nothing.</p>
           <ul class="plain-list" id="cleanup-rows" aria-label="What would be cleaned up"><li>Looking…</li></ul>
           <p id="cleanup-kept"></p>
-          <h3>Accumulated files</h3><ul class="plain-list" id="accumulation-rows"><li>Looking…</li></ul><button type="button" class="button" id="clean-accumulation">Remove old installers, backups and logs (keeps newest backup)</button><p id="accumulation-result"></p>
+          <h3>Accumulated files</h3><ul class="plain-list" id="accumulation-rows"><li>Looking…</li></ul><button type="button" class="button" id="clean-accumulation">Remove old installers, backups and logs (keeps newest backup)…</button><p id="accumulation-result"></p>
         </details>
       </section>
 
       <section data-view="wiring" hidden>
         <h1 tabindex="-1">Connect my apps</h1>
-        <p class="lead">This links your apps together: download folders, download clients, library folders and shared search sources. Anything already connected is left as it is, so it is safe to run again.</p>
+        <p class="lead">This links your apps together: download folders, download clients, library folders and shared search sources. Connections that work are left as they are, and ones that stopped working are repaired, so it is safe to run again.</p>
         <div id="wiring-seedbox-password" hidden>
           <div class="field">
             <label for="wiring-qbt-password">Seedbox qBittorrent password</label>

@@ -51,10 +51,21 @@
         "to": "stack/scripts/seedbox-pull.sh"
       },
       {
+        "from": "../media-gateway/server.js",
+        "to": "stack/media-gateway/server.js"
+      },
+      {
         "from": "../config-templates",
         "to": "stack/config-templates"
       }
     ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true,
+      "resetAdHocDarwinSignature": true
+    },
     "win": {
       "target": "nsis",
       "icon": "build/icon.png",

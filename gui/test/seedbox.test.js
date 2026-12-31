@@ -14,9 +14,9 @@ const { assessProtection } = require('../src/main/protection');
 const { REPO_ROOT, tempDir } = require('./helpers');
 
 const details = (more = {}) => ({
-  provider: 'ultra', host: 'seedbox.example.com', port: 22, user: 'daniel',
-  remoteDir: '/downloads/completed', qbtUrl: 'https://daniel.server.usbx.me/qbittorrent',
-  qbtUsername: 'daniel', keySource: 'generated', keyPath: '', ...more,
+  provider: 'ultra', host: 'seedbox.example.com', port: 22, user: 'alex',
+  remoteDir: '/downloads/completed', qbtUrl: 'https://alex.server.usbx.me/qbittorrent',
+  qbtUsername: 'alex', keySource: 'generated', keyPath: '', ...more,
 });
 
 test('seedbox providers are ranked by fit and state incompatibilities plainly', () => {
@@ -43,8 +43,8 @@ test('seedbox details and qBittorrent addresses are checked', () => {
   assert.deepEqual(fields({ remoteDir: '/' }), ['remoteDir']);
   assert.deepEqual(fields({ qbtUrl: 'http://seedbox.example.com/qbittorrent' }), ['qbtUrl']);
   assert.deepEqual(fields({ qbtUsername: '' }), ['qbtUsername']);
-  assert.deepEqual(parseQbtUrl('https://ds12345.seedhost.eu/daniel/qbittorrent/'), {
-    protocol: 'https:', host: 'ds12345.seedhost.eu', port: 443, urlBase: '/daniel/qbittorrent', ssl: true,
+  assert.deepEqual(parseQbtUrl('https://ds12345.seedhost.eu/alex/qbittorrent/'), {
+    protocol: 'https:', host: 'ds12345.seedhost.eu', port: 443, urlBase: '/alex/qbittorrent', ssl: true,
   });
   assert.deepEqual(parseQbtUrl('https://seedbox.example.com:8443'), {
     protocol: 'https:', host: 'seedbox.example.com', port: 8443, urlBase: '', ssl: true,
@@ -162,9 +162,9 @@ test('pull status is parsed without inventing a result', () => {
 
 test('environment values select seedbox mode and clear it for VPN mode', () => {
   const seedbox = env.buildEnvValues({
-    mode: 'seedbox', seedboxHost: 'seedbox.example.com', seedboxPort: 2222, seedboxUser: 'daniel',
+    mode: 'seedbox', seedboxHost: 'seedbox.example.com', seedboxPort: 2222, seedboxUser: 'alex',
     seedboxRemoteDir: '/downloads/completed', seedboxQbtUrl: 'https://seedbox.example.com/qbittorrent',
-    seedboxQbtUsername: 'daniel', services: ['sonarr', 'plex'],
+    seedboxQbtUsername: 'alex', services: ['sonarr', 'plex'],
   });
   assert.equal(seedbox.DOWNLOAD_MODE, 'seedbox');
   assert.equal(seedbox.COMPOSE_FILE, 'compose.seedbox.yaml');
@@ -272,6 +272,7 @@ test('the installer bundles every seedbox template the app copies', () => {
     { from: '../compose.seedbox.yaml', to: 'stack/compose.seedbox.yaml' },
     { from: '../services', to: 'stack/services' },
     { from: '../scripts/seedbox-pull.sh', to: 'stack/scripts/seedbox-pull.sh' },
+    { from: '../media-gateway/server.js', to: 'stack/media-gateway/server.js' },
     { from: '../config-templates', to: 'stack/config-templates' },
   ]);
 });
@@ -283,7 +284,7 @@ test('seedbox screens offer an explicit mode choice and honest wiring guidance',
   assert.doesNotMatch(html, /id="mode-(?:vpn|seedbox)"[^>]*checked/);
   assert.match(html, /Choose this if/);
   assert.match(html, /provider can see your torrent traffic and files/);
-  assert.match(html, /password is never asked for or stored/);
+  assert.match(html, /stores it only if you tick Remember/);
   assert.match(html, /Remote Path Mapping/);
   assert.match(app, /seedboxProviders\.map/);
   assert.match(app, /Change seedbox details|seedbox-change/);
@@ -292,14 +293,14 @@ test('seedbox screens offer an explicit mode choice and honest wiring guidance',
 
 test('seedbox: HTTPS copy base is derived from the qBittorrent address', () => {
   assert.equal(
-    deriveHttpBase('https://tree.seedhost.eu/desyser/qbittorrent/', 'desyser'),
-    'https://tree.seedhost.eu/desyser/downloads',
+    deriveHttpBase('https://seedbox.example.com/exampleuser/qbittorrent/', 'exampleuser'),
+    'https://seedbox.example.com/exampleuser/downloads',
   );
-  assert.equal(deriveHttpBase('http://tree.seedhost.eu/desyser/qbittorrent', 'desyser'), '', 'never plain http');
-  assert.equal(deriveHttpBase('https://tree.seedhost.eu/desyser/qbittorrent', ''), '');
-  assert.equal(deriveHttpBase('https://tree.seedhost.eu/desyser/qbittorrent', '../etc'), '');
-  assert.equal(deriveHttpBase('not a url', 'desyser'), '');
-  assert.equal(deriveHttpBase('', 'desyser'), '');
+  assert.equal(deriveHttpBase('http://seedbox.example.com/exampleuser/qbittorrent', 'exampleuser'), '', 'never plain http');
+  assert.equal(deriveHttpBase('https://seedbox.example.com/exampleuser/qbittorrent', ''), '');
+  assert.equal(deriveHttpBase('https://seedbox.example.com/exampleuser/qbittorrent', '../etc'), '');
+  assert.equal(deriveHttpBase('not a url', 'exampleuser'), '');
+  assert.equal(deriveHttpBase('', 'exampleuser'), '');
 });
 
 test('only a copy that is moving outweighs a failed check, and old results are not success', () => {

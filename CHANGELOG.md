@@ -31,6 +31,30 @@
   leaving a `.env.bak`. Logs also hide passwords, tokens and cookies printed by
   other programs, and Docker commands that hang are stopped.
 
+- **Opening the apps to your network now means signing in.** With `BIND_ADDRESS`
+  set to anything but this computer, Connect my apps requires a sign-in for
+  everyone in Sonarr, Radarr, Lidarr, Prowlarr and qBittorrent, and shows it to
+  you once. It never relaxes a sign-in you require. The app warns that Bazarr,
+  Jellyfin, Plex, Seerr and SABnzbd must be set up before others can reach them.
+- qBittorrent gets a permanent password before the apps are connected, and
+  custom ports are used. Connections that stopped working are repaired after a
+  test; ones that work are left alone.
+- App updates are refused without a published checksum and size, checked again
+  before they are opened, and capped at 500 MB. Installers are still unsigned.
+- Updating, restoring, removing old files and uninstalling ask in a system window.
+  Removing old files keeps the running app and anything not clearly older.
+- Seedbox test: the saved identity is used after a restart, every key is shown,
+  and replacing it is a separate choice. The qBittorrent address must be on the
+  internet.
+- Opening the dashboard no longer changes files. The demo ends with the app.
+- Media gateway: shipped with the desktop app (it was missing), daily limits per
+  person, disk checks for films and TV, optional approval, and it no longer runs
+  as root. **If you already use it,** give it its folder:
+  `sudo chown -R "$(id -u):$(id -g)" config/media-gateway`. Requesters now see
+  only `{ok}` from `/v1/health`.
+- Muse API: **tokens need 32 characters or more**, wrong guesses are limited and
+  other host names are refused.
+
 - Byparr: new optional search helper (`byparr` profile, internal only,
   1.5 GB / 1024 PID cap, 1 GB shared memory), a drop-in FlareSolverr
   replacement with the same `/v1` API on port 8191. The TV-and-films
@@ -246,8 +270,6 @@ Plex library.
   headings (Downloads / Media library / Privacy tunnel or Seedbox
   connection) with app names as subtitles, explicit buttons, and a
   reassurance line that closing the app keeps downloads running.
-  Wireframes iterated with Gemini; UX research and implementation with
-  Claude Code.
 - Downloads page: live progress with expandable details — connection,
   protocol, host, transport, measured speed and ETA, sizes, category,
   quality, indexer, paths and hash.

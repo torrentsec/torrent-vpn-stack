@@ -149,8 +149,8 @@ test('speed sampling is pure and never invents a rate', () => {
   assert.equal(sampleSpeed({ bytes: 100, at: 1000 }, { bytes: 200, at: 1000 }).speedBps, null); // no time passed
   assert.equal(parseTimeleft('01:02:03'), 3723);
   assert.equal(parseTimeleft(''), null);
-  assert.match(connectionWords('seedbox', { host: 'tree.seedhost.eu', user: 'desyser', port: 22 }).transport,
-    /SFTP, single stream per file, up to 2 files at once \(desyser@tree\.seedhost\.eu:22\)/);
+  assert.match(connectionWords('seedbox', { host: 'seedbox.example.com', user: 'exampleuser', port: 22 }).transport,
+    /SFTP, single stream per file, up to 2 files at once \(exampleuser@seedbox\.example\.com:22\)/);
   assert.match(connectionWords('seedbox', {
     host: 'h', httpConfigured: true, httpStreams: 16, pullParallel: 3, adaptiveStreams: 6,
   }).transport, /segmented HTTPS, adaptive, currently 6 streams \(ceiling 16\), up to 3 files at once/);
@@ -173,8 +173,8 @@ test('download details carry every reported data point, unknowns stay null', asy
   };
   const samples = new Map();
   const seedbox = {
-    host: 'tree.seedhost.eu', port: 22, user: 'desyser', remoteDir: '/home21/desyser/downloads',
-    qbtUrl: 'https://tree.seedhost.eu/desyser/qbittorrent/', httpConfigured: false,
+    host: 'seedbox.example.com', port: 22, user: 'exampleuser', remoteDir: '/home1/exampleuser/downloads',
+    qbtUrl: 'https://seedbox.example.com/exampleuser/qbittorrent/', httpConfigured: false,
   };
   const fetchImpl = async (url) => jsonResponse(url.includes('/queue') ? { records: [record] } : { records: [] });
   const first = await fetchDownloads({
@@ -182,7 +182,7 @@ test('download details carry every reported data point, unknowns stay null', asy
   });
   const d = first.items[0].details;
   assert.equal(d.stage, 'Copying home from the seedbox');
-  assert.equal(d.connection, 'Seedbox qBittorrent at https://tree.seedhost.eu/desyser/qbittorrent/');
+  assert.equal(d.connection, 'Seedbox qBittorrent at https://seedbox.example.com/exampleuser/qbittorrent/');
   assert.match(d.transport, /SFTP, single stream/);
   assert.equal(d.quality, 'WEBDL-2160p');
   assert.equal(d.indexer, 'TorrentDay');
@@ -192,7 +192,7 @@ test('download details carry every reported data point, unknowns stay null', asy
   assert.equal(d.remainingBytes, 3000000);
   assert.equal(d.speedBps, null); // first sample
   assert.equal(d.downloadId, 'ABC123');
-  assert.match(d.remotePathMapping, /\/home21\/desyser\/downloads\/ → \/data\/torrents\//);
+  assert.match(d.remotePathMapping, /\/home1\/exampleuser\/downloads\/ → \/data\/torrents\//);
   assert.ok(d.statusMessages.some((m) => /No files found/.test(m)));
 
   fs.writeFileSync(partial, Buffer.alloc(3000000));

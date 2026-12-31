@@ -67,13 +67,22 @@ const ENV_KEYS = Object.freeze([
   { key: 'MOVIES_DATA_DIR', comment: 'Optional: other root folders for movie and TV downloads (torrents/movies, torrents/tv). Empty means DATA_DIR.' },
   { key: 'TV_DATA_DIR' },
   { key: 'PLEX_CLAIM', comment: 'Optional: links a new Plex server to your account on its first start. Normally empty.' },
-  { key: 'WATCHTOWER_SCHEDULE', comment: 'When automatic updates run, if enabled (6-field cron).' },
+  { key: 'WATCHTOWER_SCHEDULE', comment: 'When Watchtower looks for newer versions, if enabled (6-field cron). It only reports them.' },
   { key: 'MEDIA_GATEWAY_PORT', comment: 'Port for the agent media gateway, on this computer only.' },
+  { key: 'MEDIA_GATEWAY_REQUESTER_DAILY_LIMIT', comment: 'Media gateway: requests each token may make in 24 hours, by role. 0 = no limit.' },
+  { key: 'MEDIA_GATEWAY_ADMIN_DAILY_LIMIT' },
+  { key: 'MEDIA_GATEWAY_REQUIRE_APPROVAL', comment: 'on = an admin has to approve what requesters ask for.' },
+  { key: 'MEDIA_GATEWAY_MIN_FREE_GB', comment: 'GB to keep free on the library disk, and GB set aside per film or season just requested.' },
+  { key: 'MEDIA_GATEWAY_RESERVE_GB' },
+  { key: 'PLEX_TOKEN', comment: 'Optional: lets the media gateway see what is playing and refresh Plex libraries.' },
+  { key: 'APPS_USERNAME', comment: 'Sign-in for Sonarr, Radarr, Lidarr and Prowlarr, made for you when other devices can reach them.' },
+  { key: 'APPS_PASSWORD' },
   { key: 'HW_TRANSCODING', comment: 'on = Jellyfin/Plex may use the graphics chip (Linux /dev/dri). Off unless you turn it on.' },
 ]);
 
 const SECRET_KEYS = Object.freeze([
   'WIREGUARD_PRIVATE_KEY', 'WIREGUARD_PRESHARED_KEY', 'OPENVPN_PASSWORD', 'GSP_GTN_API_KEY', 'QBT_PASSWORD', 'PLEX_CLAIM', 'SEEDBOX_QBT_PASSWORD', 'SEEDBOX_HTTP_PASSWORD',
+  'PLEX_TOKEN', 'APPS_PASSWORD',
 ]);
 
 const LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=(.*)$/;
@@ -231,6 +240,14 @@ function defaultsForPlatform({ platform = process.platform, uid, gid, timeZone }
     PLEX_CLAIM: '',
     WATCHTOWER_SCHEDULE: '0 0 4 * * *',
     MEDIA_GATEWAY_PORT: '8770',
+    MEDIA_GATEWAY_REQUESTER_DAILY_LIMIT: '10',
+    MEDIA_GATEWAY_ADMIN_DAILY_LIMIT: '0',
+    MEDIA_GATEWAY_REQUIRE_APPROVAL: 'off',
+    MEDIA_GATEWAY_MIN_FREE_GB: '20',
+    MEDIA_GATEWAY_RESERVE_GB: '10',
+    PLEX_TOKEN: '',
+    APPS_USERNAME: '',
+    APPS_PASSWORD: '',
     HW_TRANSCODING: 'off',
   };
 }
@@ -344,7 +361,9 @@ const SECRET_PATTERN = new RegExp(
 // Sign-in details other programs print: request headers, names such as password=
 // or "token": in web addresses and JSON, and https://user:password@host.
 const HEADER_PATTERN = /((?:authorization|cookie|x-api-key)\\?["']?[^\S\r\n]*[:=,][^\S\r\n]*)("(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|[^\r\n"']+)/gi;
-const NAMED_PATTERN = /((?:password|passwd|passphrase|api[_-]?key|token|secret)\\?["']?[^\S\r\n]*[=:][^\S\r\n]*)("(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|[^\s&,;"'}\]]+)/gi;
+const NAMED_PATTERN = /((?:password|passwd|pwd|passphrase|api[_-]?key|token|secret)\\?["']?[^\S\r\n]*[=:][^\S\r\n]*)("(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|[^\s&,;"'}\]]+)/gi;
+const BEARER_PATTERN = /(\bbearer[^\S\r\n]+)[A-Za-z0-9._~+/=-]{8,}/gi;
+const XML_PATTERN = /(<(?:api[_-]?key|password|token|ssl[_-]?cert[_-]?password)>)[^<\r\n]+/gi;
 const ADDRESS_PATTERN = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@"']*:)[^\s/@"']+(?=@)/gi;
 
 /** Remove secrets from text before it is shown, logged or exported. */
@@ -356,7 +375,7 @@ function redactSecrets(text, secretValues = []) {
     .filter((s) => typeof s === 'string' && s.length >= 4)
     .sort((a, b) => b.length - a.length);
   for (const secret of secrets) result = result.split(secret).join(REDACTED);
-  return [SECRET_PATTERN, HEADER_PATTERN, ADDRESS_PATTERN].reduce((t, pattern) => t.replace(pattern, `$1${REDACTED}`), result)
+  return [SECRET_PATTERN, HEADER_PATTERN, BEARER_PATTERN, XML_PATTERN, ADDRESS_PATTERN].reduce((t, pattern) => t.replace(pattern, `$1${REDACTED}`), result)
     .replace(NAMED_PATTERN, (all, name, value) => (value.startsWith('[hidden') ? all : `${name}${REDACTED}`));
 }
 

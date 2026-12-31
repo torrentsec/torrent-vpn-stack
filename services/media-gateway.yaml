@@ -7,22 +7,44 @@ services:
   media-gateway:
     extends: { file: services/_base.yaml, service: base }
     image: node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 # pinned by digest; bumped with Stack Setup releases
+    # Node 20 has been past its end of life since April 2026. Moving to a
+    # supported LTS needs a digest checked against the registry; see
+    # docs/muse.md.
     container_name: media-gateway
+    # Your user, not root. It must be able to read tokens.json and the app
+    # settings below, and to write config/media-gateway/data.
+    user: ${PUID:-1000}:${PGID:-1000}
     profiles: [media-gateway]
     command: ["node", "/app/server.js"]
     ports:
+      # Plain HTTP with bearer tokens: always this computer only, whatever
+      # BIND_ADDRESS is. Never publish it on another address.
       - 127.0.0.1:${MEDIA_GATEWAY_PORT:-8770}:8770
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
+      GATEWAY_BIND: 0.0.0.0 # inside the container; the mapping above limits it
       GATEWAY_TOKENS_FILE: /secrets/tokens.json
       GATEWAY_AUDIT_FILE: /data/requests.jsonl
+      # Requests each token may make in 24 hours, by role. 0 = no limit.
+      GATEWAY_REQUESTER_DAILY_LIMIT: ${MEDIA_GATEWAY_REQUESTER_DAILY_LIMIT:-10}
+      GATEWAY_ADMIN_DAILY_LIMIT: ${MEDIA_GATEWAY_ADMIN_DAILY_LIMIT:-0}
+      # on = an admin has to approve what requesters ask for.
+      GATEWAY_REQUIRE_APPROVAL: ${MEDIA_GATEWAY_REQUIRE_APPROVAL:-off}
+      # Free space to keep on the library's disk, and the space set aside for
+      # each film or season that was just requested.
+      GATEWAY_MIN_FREE_GB: ${MEDIA_GATEWAY_MIN_FREE_GB:-20}
+      GATEWAY_RESERVE_GB: ${MEDIA_GATEWAY_RESERVE_GB:-10}
+      # Only for now-playing and library refresh.
+      PLEX_TOKEN: ${PLEX_TOKEN:-}
     volumes:
       - ./media-gateway:/app:ro
       - ${CONFIG_DIR:-./config}/media-gateway:/secrets:ro
       - ${CONFIG_DIR:-./config}/media-gateway/data:/data
       # App config read-only, only to read each app's API key. Keys never
-      # leave this container; responses are sanitised in server.js.
+      # leave this container; responses are sanitised in server.js. Whole
+      # folders, because Docker would create a folder in place of a key file
+      # that is not there yet, and that would stop the app from starting.
       - ${CONFIG_DIR:-./config}/radarr:/config/radarr:ro
       - ${CONFIG_DIR:-./config}/sonarr:/config/sonarr:ro
       - ${CONFIG_DIR:-./config}/prowlarr:/config/prowlarr:ro

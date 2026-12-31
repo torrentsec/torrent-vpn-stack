@@ -436,12 +436,12 @@
     return draft;
   }
 
-  async function testSeedbox() {
+  async function testSeedbox({ replaceHostKey = false } = {}) {
     const draft = await checkSeedboxForm();
     if (!draft) return;
     if (draft.keySource === 'generated' && !draft.publicKey) await generateKey();
     setBusy($('test-seedbox'), true, 'Testing…');
-    const result = await ask('testSeedbox', { seedbox: seedboxRequest(draft) });
+    const result = await ask('testSeedbox', { seedbox: seedboxRequest(draft), replaceHostKey });
     setBusy($('test-seedbox'), false);
     if (view !== 'seedbox') return;
     if (!result.ok) {
@@ -449,12 +449,19 @@
       $('seedbox-test-result').replaceChildren(notice('warn', `${result.error.whatHappened} ${result.error.why}`));
       return;
     }
-    const { ok, detail, fingerprint, api } = result.data;
+    if (result.data.cancelled) return;
+    const { ok, reason, detail, fingerprints = [], newFingerprints = [], api } = result.data;
     draft.tested = ok;
     const lines = [detail];
-    if (fingerprint) lines.push(`Seedbox identity fingerprint: ${fingerprint}. Compare it with your provider's if you can; it is recorded so a different server cannot pose as yours.`);
-    if (api) lines.push(api.reachable ? 'The qBittorrent address answers.' : 'The qBittorrent address did not answer. Check it before you rely on Sonarr and Radarr reaching it.');
+    const listed = (keys) => keys.map((k) => `${k.type} ${k.fingerprint}`).join(', ');
+    if (fingerprints.length) lines.push(`Recorded seedbox identity: ${listed(fingerprints)}. Compare every one with your provider's if you can; they are recorded so a different server cannot pose as yours.`);
+    if (newFingerprints.length) lines.push(`The server now shows: ${listed(newFingerprints)}. Ask your provider whether these are right.`);
+    if (api?.notPublic) lines.push('The qBittorrent address is on a private network, so it was not tried.');
+    else if (api) lines.push(api.reachable ? 'The qBittorrent address answers.' : 'The qBittorrent address did not answer. Check it before you rely on Sonarr and Radarr reaching it.');
     $('seedbox-test-result').replaceChildren(notice(ok ? 'ok' : 'warn', ...lines));
+    if (reason === 'host-key-changed') {
+      $('seedbox-test-result').append(h('button', { type: 'button', class: 'button', onclick: () => testSeedbox({ replaceHostKey: true }) }, 'Replace the recorded identity…'));
+    }
     announce(detail);
   }
 
@@ -812,8 +819,8 @@
         },
       }, 'Change', h('span', { class: 'visually-hidden' }, ` ${name}`))))));
     const warnings = choices.mode === 'seedbox' ? [] : choices.vpn.warnings.map((w) => notice('warn', w));
-    if (choices.services.some((id) => service(id).dockerSocketWarning)) warnings.push(notice('warn', 'Automatic updates or restarts are on. That app will have full control of Docker on this computer.'));
-    if (choices.allowNetwork) warnings.push(notice('warn', 'Anyone on your network will be able to open these apps. Set a password in each one.'));
+    if (choices.services.some((id) => service(id).dockerSocketWarning)) warnings.push(notice('warn', 'Update checks or automatic restarts are on. That app will have full control of Docker on this computer.'));
+    if (choices.allowNetwork) warnings.push(notice('warn', 'Anyone on your network will be able to open these apps. Sonarr, Radarr, Lidarr and Prowlarr will ask for a sign-in. Finish the first-time setup of every other app straight away, or somebody else can.'));
     $('review-warnings').replaceChildren(...warnings);
     $('review-lead').textContent = state.demo ? 'This is the demo, so nothing will be installed.' : 'Nothing is installed until you choose Install.';
     $('start-install').textContent = state.demo ? 'Run demo install' : 'Install';
@@ -856,7 +863,8 @@
     dashboardKey = '';
     await refreshState();
     if (result.ok) {
-      if (options.onDone) options.onDone(result.data);
+      if (result.data.cancelled) show(options.back);
+      else if (options.onDone) options.onDone(result.data);
       else finishOnDashboard(result.data, options);
       return;
     }
@@ -1028,6 +1036,10 @@
     $('wiring-http-password').placeholder = httpPasswordSeparate ? 'Saved. Leave blank to keep it' : '';
   }
 
+  /** Sign-ins this app made. Shown here only; they are also in the .env file. */
+  const loginNotices = (logins = []) => logins.map(({ app, username, password }) => notice('muted',
+    `Sign-in for ${app}: user ${username}, password ${password}`, 'It is also saved in the .env settings file in your install folder. You can change it in the app itself; save a new qBittorrent sign-in on the Connection page too.'));
+
   async function startWiring() {
     const button = $('start-wiring');
     setBusy(button, true, 'Connecting…');
@@ -1062,7 +1074,7 @@
       showSavedDownloadsSignIn(seedbox);
     }
     $('wiring-rows').replaceChildren(...wiringRows(result.data.wiring));
-    $('wiring-message').replaceChildren(notice('ok', `${state.demo ? 'Demo: ' : ''}Connecting finished. Anything marked “Your turn” needs you; the rest is done.`));
+    $('wiring-message').replaceChildren(notice('ok', `${state.demo ? 'Demo: ' : ''}Connecting finished. Anything marked “Your turn” needs you; the rest is done.`), ...loginNotices(result.data.logins));
   }
 
   async function renderTranscoding() {
@@ -1079,10 +1091,6 @@
     runOperation({
       name: 'restoreBackup', title: 'Restoring your settings', request: {}, back: 'dashboard',
       message: 'Your settings have been restored.',
-      onDone: (data) => {
-        if (data.cancelled) show('dashboard');
-        else finishOnDashboard(data, { message: 'Your settings have been restored.' });
-      },
     });
   }
 
@@ -1095,7 +1103,7 @@
     });
   }
 
-  function renderDone({ verification, protection, portAdvice, temporaryPassword, warnings = [], mode, seedbox, wiring = [] }) {
+  function renderDone({ verification, protection, portAdvice, temporaryPassword, warnings = [], mode, seedbox, wiring = [], logins = [] }) {
     const notRunning = verification.verdict === 'not-running';
     if (state.demo) {
       $('done-title').textContent = 'Demo finished — nothing was installed';
@@ -1113,7 +1121,9 @@
       $('done-title').textContent = notRunning ? 'Installed, but downloads are not running yet' : protection.headline;
       $('done-lead').textContent = protection.detail;
     }
-    $('done-warnings').replaceChildren(...warnings.map((w) => notice('warn', w)));
+    $('done-warnings').replaceChildren(...warnings.map((w) => notice('warn', w)), ...loginNotices(logins));
+    const signInSet = logins.some((l) => l.app === 'qBittorrent');
+    $('todo-password-row').hidden = signInSet;
     $('done-checks').replaceChildren(...checkRows(verification));
     $('done-wiring').hidden = !wiring.length;
     $('done-wiring-rows').replaceChildren(...wiringRows(wiring));
@@ -1122,7 +1132,7 @@
     $('todo-qbittorrent').hidden = mode === 'seedbox';
     $('todo-seedbox').hidden = mode !== 'seedbox';
     if (mode === 'seedbox') $('seedbox-wiring').replaceChildren(...seedboxWiringRows(seedbox));
-    $('todo-bypass-row').hidden = verification.pfType !== 'auto'; // only an automatic port needs it
+    $('todo-login-row').hidden = signInSet || verification.pfType !== 'auto'; // only an automatic port needs it
     $('todo-port-row').hidden = !portAdvice.task;
     $('todo-port-value').textContent = portAdvice.port ?? '';
     $('todo-port-note').hidden = portAdvice.task;
@@ -1707,6 +1717,10 @@
     const result = await ask('installAppUpdate');
     setBusy($('install-app-update'), false);
     setBusy($('check-app-update'), false);
+    if (result.ok && result.data.cancelled) {
+      $('app-update-message').replaceChildren();
+      return;
+    }
     if (!result.ok) {
       $('app-update-message').replaceChildren(problemBox(result.error, { onFix: installAppUpdate, primary: false }));
       return;
@@ -1765,7 +1779,7 @@
     runOperation({
       name: 'uninstall',
       title: 'Uninstalling',
-      request: { keepData: $('keep-data').checked, confirm: 'uninstall-confirmed' },
+      request: { keepData: $('keep-data').checked },
       back: 'dashboard',
       async onDone({ kept }) {
         await loadState();
@@ -1865,7 +1879,7 @@
       button.addEventListener('click', () => act(button.dataset.serviceAction, 'all'));
     }
     click('dash-backup', backUp);
-    click('clean-accumulation', async () => { const r=await ask('cleanAccumulation'); $('accumulation-result').textContent=r.ok?`Removed ${r.data.removed.length} item(s), freed ${r.data.freedBytes} bytes. Newest backup kept.`:'Cleanup failed.'; showCleanup(); });
+    click('clean-accumulation', async () => { const r=await ask('cleanAccumulation'); $('accumulation-result').textContent=r.ok&&r.data.cancelled?'Nothing was removed.':r.ok?`Removed ${r.data.removed.length} item(s), freed ${r.data.freedBytes} bytes. Newest backup kept.`:'Cleanup failed.'; showCleanup(); });
     click('check-app-update', checkAppUpdate);
     click('install-app-update', installAppUpdate);
     click('start-wiring', startWiring);

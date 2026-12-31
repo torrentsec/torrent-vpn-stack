@@ -6,17 +6,24 @@ opening the app. It is **off by default**.
 
 ## Turn it on
 
-Set a token (16+ characters, keep it secret) in the environment Stack
+Set a token (32 or more letters, digits or symbols without spaces; keep it secret) in the environment Stack
 Setup starts with, then restart the app:
 
 ```sh
 STACK_SETUP_MUSE_TOKEN=<long-random-token>   # required, enables the API
-STACK_SETUP_MUSE_PORT=47831                  # optional, this is the default
+STACK_SETUP_MUSE_PORT=47831                  # optional, 1024-65535, this is the default
 ```
+
+`openssl rand -hex 32` makes a good token. **Tokens of 16 to 31 characters worked
+before and no longer do.** With a token or port it cannot use, the API stays off
+and the app's log says why.
 
 The API binds **127.0.0.1 only**. Every request needs
 `Authorization: Bearer <token>`. Do not port-forward it; reach it over
-your LAN/VPN/SSH tunnel if the agent runs on another machine.
+an SSH tunnel if the agent runs on another machine. The address asked for must be
+`127.0.0.1` or `localhost` with the same port, so tunnel to the same port number;
+anything else gets 403. Ten wrong tokens in a minute stop all answers (429) for the
+rest of it.
 
 ## Endpoints
 
@@ -58,28 +65,57 @@ enforced in gateway code, not in agent prompts:
 - **No delete endpoint, no generic proxy, no upstream JSON passthrough.**
   Deletions stay in the app UIs.
 - **Per-person tokens, hashes only** in `config/media-gateway/tokens.json`:
-  `{"daniel": {"hash": "<sha256>", "role": "admin"}, "guest": {"hash":
+  `{"alex": {"hash": "<sha256>", "role": "admin"}, "guest": {"hash":
   "<sha256>", "role": "requester"}}`. Requesters can search, request, and
   see only their own requests; queue/indexers/now-playing/subtitles are
-  admin-only (403 otherwise).
+  admin-only (403 otherwise). An entry with another role, or a hash that is not
+  64 hex characters, is left out and named in the container's log.
+- **Daily limits.** A requester may add 10 titles in 24 hours
+  (`MEDIA_GATEWAY_REQUESTER_DAILY_LIMIT`); admins have no limit unless
+  `MEDIA_GATEWAY_ADMIN_DAILY_LIMIT` sets one. A restart does not reset it.
+- **Disk space.** Films and TV are both refused (507) if the disk of their library
+  folder would drop below `MEDIA_GATEWAY_MIN_FREE_GB` (20), or if its free space
+  cannot be read. `MEDIA_GATEWAY_RESERVE_GB` (10) is set aside for six hours for
+  each film or season just requested, so several at once cannot fill it. It is an
+  estimate: a large release can take more.
+- **Approval, if you want it.** With `MEDIA_GATEWAY_REQUIRE_APPROVAL=on`, what a
+  requester asks for waits until an admin approves it.
 - Requests are idempotent (checked by TMDB/TVDB id before writing, never
-  blindly retried), disk-guarded, rate-limited, cached, and audited to
-  `config/media-gateway/data/requests.jsonl`. One app down returns a
+  blindly retried), rate-limited, cached, and audited to
+  `config/media-gateway/data/requests.jsonl`, which moves to `requests.jsonl.1`
+  at 1 MB. One app down returns a
   partial result with `degraded: [...]`, not a failure.
 - qBittorrent is deliberately not exposed: Radarr/Sonarr queues already
-  report download progress. Plex now-playing/refresh need `PLEX_TOKEN`.
+  report download progress. Plex now-playing/refresh need `PLEX_TOKEN` in
+  `.env`.
 
 | Method | Path | Role |
 |---|---|---|
-| GET | `/v1/health` | any |
+| GET | `/v1/health` | any (requesters only see `{ok}`; admins see each app) |
 | GET | `/v1/search?type=movie\|tv&q=` | any |
 | POST | `/v1/requests` `{type, id, seasons?}` | any |
 | GET | `/v1/requests` | any (own only unless admin) |
+| GET | `/v1/approvals`, POST `/v1/approvals` `{key, approve}` | admin |
 | GET | `/v1/queue`, `/v1/library/search?q=`, `/v1/now-playing` | admin |
 | GET | `/v1/subtitles/missing`, POST `/v1/subtitles/search` | admin |
 | GET | `/v1/indexers`, POST `/v1/library/refresh` | admin |
 
-Reach it from another machine over SSH/VPN only; never port-forward it.
+### Running it safely
+
+- It is published on 127.0.0.1 whatever `BIND_ADDRESS` is, and speaks plain HTTP.
+  Reach it from another machine over an SSH tunnel; never port-forward it.
+- It runs as `PUID`:`PGID`, not root. **If you used it before,** its data folder
+  may belong to root. Run
+  `sudo chown -R "$(id -u):$(id -g)" config/media-gateway` once.
+- The settings folders of Radarr, Sonarr, Prowlarr and Bazarr are mounted
+  read-only, whole. Only the file with the API key is read, but the container
+  could read the rest. Mounting single files would be narrower, but Docker makes
+  a folder in place of a file that does not exist yet, which stops that app from
+  starting.
+- **Its image is Node 20, which has had no security fixes since April 2026.** It is
+  pinned by digest like every other image, and moving to a supported version needs
+  a digest checked against the registry first.
+
 Hardware stays separate: SMART in the health collector, UPS shutdown local
 to the box, Wake-on-LAN from the router, AMT as break-glass for the owner
 only — none of it exposed to the agent.

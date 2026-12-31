@@ -152,8 +152,8 @@ const SERVICES = Object.freeze([
   {
     id: 'watchtower',
     appName: 'Watchtower',
-    plainName: 'Automatic updates',
-    outcome: 'Updates your apps every night.',
+    plainName: 'Update checks',
+    outcome: 'Looks for newer versions every night and lists them in its log. It never installs them.',
     port: null,
     optional: true,
     dockerSocketWarning: true,
@@ -207,6 +207,14 @@ function parseProfiles(value = '') {
   return OPTIONAL.filter((id) => names.includes(id) || (names.includes('all') && ALL_PROFILE.includes(id)));
 }
 
+// Anyone who can open these before their owner has can finish their setup.
+const FIRST_RUN_APPS = Object.freeze(['bazarr', 'jellyfin', 'plex', 'seerr', 'sabnzbd']);
+
+/** True when only this computer can reach pages published on this address. */
+function isLoopback(address) {
+  return !address || address === 'localhost' || address === '::1' || address === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(address);
+}
+
 function serviceUrl(id, { host = '127.0.0.1', qbtPort } = {}) {
   const service = getService(id);
   if (!service || service.port === null) return null;
@@ -228,5 +236,7 @@ module.exports = {
   getPreset,
   normaliseSelection,
   parseProfiles,
+  FIRST_RUN_APPS,
+  isLoopback,
   serviceUrl,
 };

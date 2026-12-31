@@ -73,6 +73,7 @@ function setUp(t, options = {}) {
   const homedir = tempDir(t);
   const events = [];
   const opened = [];
+  const asked = [];
   const docker = options.docker ?? fakeDocker(options);
   const backend = createBackend({
     templateDir: REPO_ROOT,
@@ -85,7 +86,9 @@ function setUp(t, options = {}) {
     sleepImpl: async () => {},
     verifyAttempts: 1,
     demoDelayMs: 0,
-    ui: { openUrl: async (url) => opened.push(url), copyText: async () => {}, pickFolder: async () => options.picked ?? null, openDocker: async () => false },
+    ui: { openUrl: async (url) => opened.push(url), copyText: async () => {}, pickFolder: async () => options.picked ?? null, openDocker: async () => false, confirm: async (q) => { asked.push(q); return options.confirm ?? true; } },
+    sshScan: async () => '',
+    lookupImpl: async () => [{ address: '93.184.216.34', family: 4 }],
     ...options.backend,
   });
   const key = sampleKey();
@@ -94,7 +97,7 @@ function setUp(t, options = {}) {
     vpn: vpnOf('protonvpn', { wireguardPrivateKey: key, serverCountries: 'Netherlands, Sweden' }), services: ['sonarr', 'radarr'], installDir, dataDir: path.join(installDir, 'data'), qbtPort: 8080, allowNetwork: false, ...more,
   });
   const env = () => parseEnv(fs.readFileSync(path.join(installDir, '.env'), 'utf8'));
-  return { homedir, events, opened, docker, backend, key, installDir, choices, env, call: backend.call };
+  return { homedir, events, opened, asked, docker, backend, key, installDir, choices, env, call: backend.call };
 }
 
 const ok = (result) => {
@@ -128,7 +131,7 @@ test('requests with the wrong shape are refused', async (t) => {
     ['changeProvider', { vpn: vpnOf('windscribe') }], ['changePort', { vpn: vpnOf('windscribe', {}, { portType: 'free' }) }], ['checkVpn', { vpn: vpnOf('pia'), mode: 'all', qbtPort: 8080 }],
     ['serviceAction', { action: 'exec', service: 'all' }], ['serviceAction', { action: 'stop', service: '--volumes' }],
     ['getLogs', { service: '../x' }], ['openApp', { service: 'gluetun' }], ['openApp', { service: 'http://x' }],
-    ['uninstall', { keepData: false }], ['uninstall', { keepData: false, confirm: true }], ['copyText', { text: 5 }],
+    ['uninstall', { keepData: false, confirm: 'uninstall-confirmed' }], ['copyText', { text: 5 }],
   ];
   for (const [name, request] of bad) {
     const result = await call(name, request);
@@ -169,7 +172,7 @@ test('install writes settings, starts the apps and reports each stage', async (t
   assert.ok(!JSON.stringify(s.events).includes(s.key));
 
   const saved = JSON.parse(fs.readFileSync(path.join(s.homedir, 'app/settings.json'), 'utf8'));
-  assert.deepEqual(saved, { installDir: s.installDir, demo: false, provider: 'protonvpn' });
+  assert.deepEqual(saved, { installDir: s.installDir, provider: 'protonvpn' });
   const state = ok(await s.call('getState'));
   assert.equal(state.install.installDir, s.installDir);
   assert.ok(!JSON.stringify(state).includes(s.key) && !JSON.stringify(state).includes(PASSWORD));
@@ -309,7 +312,7 @@ test('later changes keep the key and run in a safe order', async (t) => {
 
 test('uninstall stops the apps first and deletes nothing if that fails', async (t) => {
   const s = setUp(t);
-  const request = (keepData) => ({ keepData, confirm: 'uninstall-confirmed' });
+  const request = (keepData) => ({ keepData });
   ok(await s.call('install', s.choices()));
   s.docker.fail.down = 'Cannot connect to the Docker daemon';
   assert.equal((await s.call('uninstall', request(false))).ok, false);
@@ -347,7 +350,7 @@ test('demo mode touches neither Docker nor the disk', async (t) => {
     ['changeVpn', { vpn: vpnOf('airvpn') }], ['changePort', { vpn: vpnOf('airvpn', { forwardedPort: '40000' }) }],
     ['changeProvider', { vpn: vpnOf('mullvad', {}, { noPortAccepted: true }) }], ['getDashboard'], ['changeLogin', { username: 'a', password: 'b' }],
     ['getTemporaryPassword'], ['getLogs', { service: 'gluetun' }], ['openApp', { service: 'jellyfin' }], ['openDocker'], ['getCleanup'], ['backup'],
-    ['cancelInstall'], ['uninstall', { keepData: false, confirm: 'uninstall-confirmed' }], ['setDemo', { on: false }], ['getState'],
+    ['cancelInstall'], ['uninstall', { keepData: false }], ['setDemo', { on: false }], ['getState'],
   ];
   for (const [name, request] of requests) {
     const result = await s.call(name, request);
@@ -382,9 +385,9 @@ test('settings survive damage and never hold anything else', (t) => {
   const file = path.join(tempDir(t), 'settings.json');
   fs.writeFileSync(file, '{broken');
   const settings = createSettings(file);
-  assert.deepEqual(settings.get(), { installDir: null, demo: false, provider: null });
-  settings.update({ installDir: os.tmpdir(), key: 'secret', provider: 'nordvpn' });
-  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { installDir: os.tmpdir(), demo: false, provider: null });
+  assert.deepEqual(settings.get(), { installDir: null, provider: null });
+  settings.update({ installDir: os.tmpdir(), key: 'secret', demo: true, provider: 'nordvpn' });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { installDir: os.tmpdir(), provider: null });
 });
 
 test('every provider can be installed, and only claims what was checked', async (t) => {
@@ -525,7 +528,7 @@ test('settings kept from an earlier setup are recognised for each kind of sign-i
   for (const id of ['pia', 'mullvad']) {
     const s = setUp(t);
     ok(await s.call('install', s.choices({ vpn: DETAILS[id]() })));
-    ok(await s.call('uninstall', { keepData: true, confirm: 'uninstall-confirmed' }));
+    ok(await s.call('uninstall', { keepData: true }));
     assert.equal(ok(await s.call('getState')).lastProvider, id);
     ok(await s.call('install', s.choices({ vpn: DETAILS[id]() })));
   }
@@ -590,9 +593,9 @@ test('the desktop part may open every app page and no other address', () => {
 });
 
 const seedboxDetails = (more = {}) => ({
-  provider: 'ultra', host: 'seedbox.example.com', port: 22, user: 'daniel',
-  remoteDir: '/downloads/completed', qbtUrl: 'https://daniel.server.usbx.me/qbittorrent',
-  qbtUsername: 'daniel', keySource: 'generated', keyPath: '', ...more,
+  provider: 'ultra', host: 'seedbox.example.com', port: 22, user: 'alex',
+  remoteDir: '/downloads/completed', qbtUrl: 'https://alex.server.usbx.me/qbittorrent',
+  qbtUsername: 'alex', keySource: 'generated', keyPath: '', ...more,
 });
 
 function seedboxDocker() {
@@ -628,7 +631,7 @@ function sshFake(result = {}) {
   const exec = async (args) => {
     calls.push(args);
     const knownHosts = args.find((a) => a.startsWith('UserKnownHostsFile=')).slice('UserKnownHostsFile='.length);
-    const host = args.at(-3).split('@')[1];
+    const host = args.at(-2).split('@')[1];
     fs.writeFileSync(knownHosts, `${host} ssh-ed25519 ${Buffer.alloc(32, 9).toString('base64')}\n`);
     return { code: 0, stdout: 'STACK_SETUP_OK\n', stderr: '', spawnError: null, ...result };
   };
@@ -653,11 +656,12 @@ test('seedbox connection test reports each honest state', async (t) => {
     assert.ok(!JSON.stringify(generated).includes('PRIVATE KEY'));
     const tested = ok(await s.call('testSeedbox', { seedbox: seedboxDetails() }));
     assert.deepEqual([tested.ok, tested.reason], [expectedOk, reason], reason);
-    assert.match(tested.fingerprint, /^SHA256:/);
+    if (reason === 'host-key-changed') assert.deepEqual(s.backend.isBusy(), false);
+    else assert.match(tested.fingerprints[0].fingerprint, /^SHA256:/);
     assert.deepEqual(tested.api, { reachable: true, status: 401 });
     const args = sshExec.calls[0];
     assert.ok(args.includes('BatchMode=yes') && args.includes('StrictHostKeyChecking=accept-new'));
-    assert.ok(args.includes('daniel@seedbox.example.com'));
+    assert.equal(args[args.indexOf('--') + 1], 'alex@seedbox.example.com', 'nothing in the address can be read as an option');
   }
 
   const offline = setUp(t, {
@@ -689,7 +693,7 @@ test('seedbox install, dashboard and changes stay in seedbox mode', async (t) =>
   assert.equal(data.verification.verdict, 'seedbox-running');
   assert.equal(data.temporaryPassword, null);
   assert.deepEqual([data.seedbox.api.host, data.seedbox.api.port, data.seedbox.api.urlBase], [
-    'daniel.server.usbx.me', 443, '/qbittorrent',
+    'alex.server.usbx.me', 443, '/qbittorrent',
   ]);
   assert.doesNotMatch(`${data.protection.headline} ${data.protection.detail}`, /protected|VPN protection/i);
   assert.deepEqual([s.env().DOWNLOAD_MODE, s.env().COMPOSE_FILE, s.env().COMPOSE_PROFILES], [
@@ -751,8 +755,8 @@ async function seedhostInstall(t) {
   };
   const s = setUp(t, { docker: seedboxDocker(), backend: { sshExec: sshFake(), fetchImpl } });
   const details = seedboxDetails({
-    host: 'tree.seedhost.eu', user: 'desyser', remoteDir: '/home21/desyser/downloads',
-    qbtUrl: 'https://tree.seedhost.eu/desyser/qbittorrent/', qbtUsername: 'desyser',
+    host: 'seedbox.example.com', user: 'exampleuser', remoteDir: '/home1/exampleuser/downloads',
+    qbtUrl: 'https://seedbox.example.com/exampleuser/qbittorrent/', qbtUsername: 'exampleuser',
   });
   ok(await s.call('generateSeedboxKey'));
   assert.equal(ok(await s.call('testSeedbox', { seedbox: details })).ok, true);
@@ -768,7 +772,7 @@ test('connect with remember ticked saves password and HTTPS settings, preserving
   // imported, so Remember threw ReferenceError, swallowed as a single
   // generic "Did not finish" row and nothing was saved to .env.
   const s = await seedhostInstall(t);
-  // Daniel's local overrides, added by hand after install.
+  // Local overrides, added by hand after install.
   const envFile = path.join(s.installDir, '.env');
   fs.appendFileSync(envFile, '');
   let text = fs.readFileSync(envFile, 'utf8')
@@ -781,8 +785,8 @@ test('connect with remember ticked saves password and HTTPS settings, preserving
   assert.ok(!data.wiring.some((r) => /did not finish/i.test(r.detail)), JSON.stringify(data.wiring));
   const env = s.env();
   assert.equal(env.SEEDBOX_QBT_PASSWORD, 'fake-password-123');
-  assert.equal(env.SEEDBOX_HTTP_BASE, 'https://tree.seedhost.eu/desyser/downloads');
-  assert.equal(env.SEEDBOX_HTTP_USER, 'desyser');
+  assert.equal(env.SEEDBOX_HTTP_BASE, 'https://seedbox.example.com/exampleuser/downloads');
+  assert.equal(env.SEEDBOX_HTTP_USER, 'exampleuser');
   assert.equal(env.SEEDBOX_HTTP_PASSWORD, 'fake-password-123');
   assert.equal(env.SEEDBOX_HTTP_STREAMS, '16');
   assert.equal(env.COMPOSE_FILE, 'compose.seedbox.yaml;compose.override.yaml', 'override preserved');
@@ -803,16 +807,16 @@ async function connectSeedhost(s, request) {
 test('a separate downloads password is saved, and kept when left blank later', async (t) => {
   const s = await seedhostInstall(t);
   const http = () => ['BASE', 'USER', 'PASSWORD', 'STREAMS'].map((key) => s.env()[`SEEDBOX_HTTP_${key}`]);
-  const base = 'https://tree.seedhost.eu/desyser/downloads';
+  const base = 'https://seedbox.example.com/exampleuser/downloads';
 
   const saved = await connectSeedhost(s, { seedboxQbtPassword: 'qbt-pass-1', seedboxHttpPassword: 'files-pass-1' });
   assert.equal(s.env().SEEDBOX_QBT_PASSWORD, 'qbt-pass-1');
-  assert.deepEqual(http(), [base, 'desyser', 'files-pass-1', '16']);
+  assert.deepEqual(http(), [base, 'exampleuser', 'files-pass-1', '16']);
   assert.equal(saved.seedbox.httpPasswordSeparate, true);
 
   await connectSeedhost(s, { seedboxQbtPassword: 'qbt-pass-2' });
   assert.equal(s.env().SEEDBOX_QBT_PASSWORD, 'qbt-pass-2');
-  assert.deepEqual(http(), [base, 'desyser', 'files-pass-1', '16'], 'blank keeps the separate password');
+  assert.deepEqual(http(), [base, 'exampleuser', 'files-pass-1', '16'], 'blank keeps the separate password');
 
   await connectSeedhost(s, { seedboxHttpUsername: 'files-user', seedboxHttpPassword: 'files-pass-2' });
   assert.equal(s.env().SEEDBOX_QBT_PASSWORD, 'qbt-pass-2', 'the qBittorrent password can be left blank');
@@ -826,7 +830,7 @@ test('a blank downloads password follows the qBittorrent one', async (t) => {
   const s = await seedhostInstall(t);
   for (const password of ['qbt-pass-1', 'qbt-pass-2']) {
     const data = await connectSeedhost(s, { seedboxQbtPassword: password });
-    assert.deepEqual([s.env().SEEDBOX_HTTP_USER, s.env().SEEDBOX_HTTP_PASSWORD], ['desyser', password]);
+    assert.deepEqual([s.env().SEEDBOX_HTTP_USER, s.env().SEEDBOX_HTTP_PASSWORD], ['exampleuser', password]);
     assert.equal(data.seedbox.httpPasswordSeparate, false);
   }
   await connectSeedhost(s, { seedboxQbtPassword: 'qbt-pass-2', seedboxHttpUsername: 'files-user' });
@@ -846,7 +850,7 @@ test('a downloads password needs a username, and an https address to be used', a
   const s = await seedhostInstall(t);
   const envFile = path.join(s.installDir, '.env');
   const edit = (pattern, line) => fs.writeFileSync(envFile, fs.readFileSync(envFile, 'utf8').replace(pattern, line));
-  edit(/^SEEDBOX_QBT_URL=.*$/m, 'SEEDBOX_QBT_URL=http://tree.seedhost.eu/desyser/qbittorrent');
+  edit(/^SEEDBOX_QBT_URL=.*$/m, 'SEEDBOX_QBT_URL=http://seedbox.example.com/exampleuser/qbittorrent');
   const data = await connectSeedhost(s, { seedboxHttpPassword: 'files-pass-1' });
   assert.equal(s.env().SEEDBOX_HTTP_PASSWORD, 'files-pass-1');
   assert.ok(data.wiring.some((r) => r.status === 'failed' && /must start with https/.test(r.detail)), JSON.stringify(data.wiring));

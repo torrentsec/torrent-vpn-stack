@@ -11,15 +11,17 @@ const { createBackend } = require('./backend');
 const { createMuseApi } = require('./muse-api');
 const { isAllowedExternal } = require('./links');
 const { createSettings } = require('./settings');
-const { clearOldDownloads, settlePendingUpdate } = require('./updates');
+const { clearOldDownloads, removePreviousAppImage, settlePendingUpdate, startDetached } = require('./updates');
 const { VALIDATORS } = require('./validate');
 
 const INDEX = path.join(__dirname, '../renderer/index.html');
 const INDEX_URL = pathToFileURL(INDEX).href;
 const SCREENSHOT_VIEWS = ['welcome', 'mode', 'providers', 'seedbox-providers', 'seedbox', 'services', 'dashboard', 'downloads', 'apps', 'connection', 'settings', 'logs', 'help', 'done'];
 
-const screenshotDir = app.commandLine.getSwitchValue('screenshot');
-const forcedDemo = Boolean(screenshotDir) || process.env.STACK_SETUP_DEMO === '1' || app.commandLine.hasSwitch('demo');
+// For development only: an installed app must not write pictures to any folder
+// it is told to, or show sample data as if it were real.
+const screenshotDir = app.isPackaged ? '' : app.commandLine.getSwitchValue('screenshot');
+const forcedDemo = !app.isPackaged && (Boolean(screenshotDir) || process.env.STACK_SETUP_DEMO === '1' || app.commandLine.hasSwitch('demo'));
 
 let mainWindow = null;
 let backend = null;
@@ -59,6 +61,15 @@ const ui = {
     });
     return result.canceled ? null : result.filePaths[0] ?? null;
   },
+  // A dialog of the system, so the page can neither answer nor fake it. Cancel is
+  // the default for the Enter and Escape keys.
+  async confirm({ message, detail, confirmLabel }) {
+    if (!mainWindow) return false;
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'warning', title: APP_NAME, message, detail, buttons: ['Cancel', confirmLabel], defaultId: 0, cancelId: 0, noLink: true,
+    });
+    return response === 1;
+  },
   // Only the backend calls this, with addresses it builds itself.
   async openUrl(url) {
     if (!/^http:\/\/127\.0\.0\.1:\d{1,5}(?:\/web)?$/.test(url)) throw new Error('Address not allowed');
@@ -79,13 +90,7 @@ const ui = {
     if (process.platform === 'win32') {
       // Update mode: replace this app in place, keep settings and shortcuts,
       // and do not archive old installers into a quarantine folder.
-      const { spawn } = require('node:child_process');
-      try {
-        spawn(file, ['/STACKSETUPUPDATE'], { detached: true, stdio: 'ignore' }).unref();
-        return true;
-      } catch {
-        return (await shell.openPath(file)) === '';
-      }
+      return await startDetached(file, ['/STACKSETUPUPDATE']) || (await shell.openPath(file)) === '';
     }
     if (process.platform === 'darwin') return (await shell.openPath(file)) === '';
     shell.showItemInFolder(file);
@@ -192,7 +197,7 @@ async function start() {
   const updatesDir = path.join(app.getPath('userData'), 'updates');
   const runningFile = process.env.APPIMAGE || null;
   if (!forcedDemo) {
-    // Finish or roll back an in-place update from last time, then tidy.
+    // Settle an in-place update from last time, then tidy.
     settlePendingUpdate({
       folder: updatesDir,
       currentVersion: APP_VERSION,
@@ -217,11 +222,12 @@ async function start() {
   createMuseApi({
     backend,
     token: process.env.STACK_SETUP_MUSE_TOKEN,
-    port: Number(process.env.STACK_SETUP_MUSE_PORT) || undefined,
+    port: process.env.STACK_SETUP_MUSE_PORT,
     version: APP_VERSION,
   });
   mainWindow = createWindow();
   await mainWindow.loadFile(INDEX);
+  if (!forcedDemo) removePreviousAppImage({ running: runningFile }); // this version works
   if (screenshotDir) await takeScreenshots();
 }
 

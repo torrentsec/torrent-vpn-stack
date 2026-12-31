@@ -1,7 +1,7 @@
 'use strict';
 
 const { execFile } = require('node:child_process');
-const crypto = require('node:crypto');
+const dns = require('node:dns');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -13,15 +13,15 @@ const { translateError, translateLogLines } = require('../core/errors');
 const { summariseHealth } = require('../core/health');
 const install = require('../core/install');
 const { getProvider } = require('../core/providers');
-const { SEEDBOX_PROVIDERS, generateSeedboxKey, parseQbtUrl, rememberedSignIn, validateSeedbox } = require('../core/seedbox');
-const { wireApps } = require('../core/wiring');
+const { SEEDBOX_PROVIDERS, generateSeedboxKey, hostKeys, isPublicAddress, parseQbtUrl, rememberedSignIn, validateSeedbox } = require('../core/seedbox');
+const { GENERATED_USER, appApiKey, generatePassword, setQbittorrentLogin, wireApps } = require('../core/wiring');
 const { fetchDownloads, createDownloadStabiliser } = require('../core/downloads');
 const { compareVersions } = require('../core/updates');
 const { createDemoHandlers } = require('./demo');
 const { describeProblem, problem, technicalText } = require('./problems');
 const { assessProtection } = require('./protection');
 const { STAGES, stageLabel } = require('./stages');
-const { beginPendingUpdate, downloadUpdate, fetchLatest, replaceAppImage } = require('./updates');
+const { assertDownload, beginPendingUpdate, downloadUpdate, fetchLatest, isInstallable, replaceAppImage } = require('./updates');
 const { VALIDATORS } = require('./validate');
 const {
   describeVpn, incomingWords, needsEnteredPort, portAdvice, providersForWindow, secretsIn, vpnChoices, vpnProblems, vpnWarnings,
@@ -76,6 +76,8 @@ function createBackend({
   verifyAttempts = 24,
   demoDelayMs = 700,
   sshExec = null,
+  sshScan = null,
+  lookupImpl = dns.promises.lookup,
   clock = () => new Date(),
   findCleanup = findCleanInstall,
   arch = process.arch,
@@ -84,6 +86,7 @@ function createBackend({
   runningFile = null,
 }) {
   const defaultInstallDir = path.join(homedir, 'stack-setup');
+  let demoOn = false; // never saved: the app always starts as itself
   let operation = null; // { name, controller, cancellable }
   const knownSecrets = new Set();
   let activeProvider = null; // id, so that errors get advice that fits
@@ -94,7 +97,7 @@ function createBackend({
   const downloadSamples = new Map(); // progress samples for download speed, between polls
   const stabiliseDownloads = createDownloadStabiliser(); // last-known list, anti-flicker
 
-  const isDemo = () => forcedDemo || settings.get().demo;
+  const isDemo = () => forcedDemo || demoOn;
   const secrets = () => [...knownSecrets];
   const remember = (...values) => values.forEach((v) => { if (v) knownSecrets.add(v); });
   const log = (line) => emit('install:log', { line: redactSecrets(cleanLine(line), secrets()) });
@@ -103,6 +106,13 @@ function createBackend({
     const text = await fs.promises.readFile(path.join(dir, '.env'), 'utf8').catch(() => '');
     const env = parseEnv(text);
     remember(...SECRET_KEYS.map((key) => env[key]));
+  }
+
+  /** The apps print their own keys in their logs. */
+  async function rememberAppKeys(configDir) {
+    remember(...await Promise.all(['sonarr', 'radarr', 'lidarr', 'prowlarr', 'sabnzbd'].map((app) => appApiKey(configDir, app))));
+    const bazarr = await fs.promises.readFile(path.join(configDir, 'bazarr', 'config', 'config.yaml'), 'utf8').catch(() => '');
+    remember(...[...bazarr.matchAll(/^\s*(?:apikey|password):[ \t]*['"]?([^\s'"]{4,})/gm)].map((m) => m[1]));
   }
 
   async function findInstall() {
@@ -175,6 +185,26 @@ function createBackend({
     } finally {
       operation = null;
     }
+  }
+
+  function assertIdle() {
+    if (operation) throw problem('BUSY', 'Another change has not finished yet.');
+  }
+
+  /**
+   * Ask in a dialog of the desktop itself, which the page cannot answer or
+   * imitate. Without a way to ask, the answer is no.
+   */
+  async function confirmed(question) {
+    assertIdle();
+    return await ui.confirm?.(question) === true;
+  }
+
+  /** Copy the bundled files over old ones, unless something else is changing them. */
+  async function refreshFiles(found) {
+    if (operation) return null;
+    return exclusive('refresh', () => install.refreshStackFiles({ installDir: found.installDir, templateDir, homedir, now: clock() }))
+      .catch(() => null); // exclusive has logged why
   }
 
   /** Run Docker and throw, with its output attached, if it does not succeed. */
@@ -325,6 +355,59 @@ function createBackend({
    * Connect the apps to each other. Never fails the operation around it:
    * each app reports separately, and the dashboard can run it again.
    */
+  /**
+   * qBittorrent starts with a temporary password that changes on every restart.
+   * Apps connected with that one would soon be locked out, so set a permanent
+   * one first. It is saved before it is set: losing it would lock everyone out.
+   */
+  async function permanentQbtLogin(found, env) {
+    const temporary = await temporaryPassword(found.installDir).catch(() => null);
+    if (!temporary) return null;
+    const username = 'admin';
+    const base = `http://127.0.0.1:${found.settings.qbtPort}`;
+    const password = generatePassword();
+    remember(password);
+    const before = await fs.promises.readFile(path.join(found.installDir, '.env'), 'utf8');
+    await install.writeEnvText(found.installDir, serializeEnv({ QBT_USERNAME: username, QBT_PASSWORD: password }, before));
+    try {
+      await setQbittorrentLogin({ base, username, password: temporary, newPassword: password, fetchImpl });
+    } catch (error) {
+      await install.writeEnvText(found.installDir, before);
+      log(`A permanent qBittorrent password was not set: ${error.message}`);
+      return null;
+    }
+    Object.assign(env, { QBT_USERNAME: username, QBT_PASSWORD: password });
+    // The port sync inside the container gets its sign-in when that is created.
+    const restarted = await compose(found.installDir, ['up', '-d', 'qbittorrent']).then(() => true, () => false);
+    if (restarted) await qbittorrentAnswers(base);
+    return { username, password, restarted };
+  }
+
+  async function qbittorrentAnswers(base) {
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      const up = await fetchImpl(base, { redirect: 'manual', signal: AbortSignal.timeout(5000) }).then((x) => x.status < 500, () => false);
+      if (up) return;
+      await sleepImpl(2000);
+    }
+  }
+
+  /** One sign-in for the *arr apps, made when other devices can reach them. */
+  async function sharedAppLogin(found, env) {
+    if (config.isLoopback(env.BIND_ADDRESS) || !found.services.some((id) => ['sonarr', 'radarr', 'lidarr', 'prowlarr'].includes(id))) return null;
+    if (!env.APPS_USERNAME || !env.APPS_PASSWORD) {
+      const values = { APPS_USERNAME: GENERATED_USER, APPS_PASSWORD: generatePassword() };
+      remember(values.APPS_PASSWORD);
+      const envFile = path.join(found.installDir, '.env');
+      await install.writeEnvText(found.installDir, serializeEnv(values, await fs.promises.readFile(envFile, 'utf8')));
+      Object.assign(env, values);
+    }
+    return { username: env.APPS_USERNAME, password: env.APPS_PASSWORD };
+  }
+
+  /**
+   * Returns { rows, logins }: what was done, and the sign-ins this app made,
+   * for the person at this computer to see. `logins` never goes in a log.
+   */
   async function runWiring(found, {
     seedboxQbtPassword = '', rememberSeedboxQbtPassword = false, seedboxHttpUsername = '', seedboxHttpPassword = '',
   } = {}) {
@@ -346,9 +429,9 @@ function createBackend({
           } catch (error) {
             // Never claim remembered when the file was not written.
             log(`Could not save the remembered seedbox password: ${error.message}`);
-            return [{ app: 'qbittorrent', action: 'Remember seedbox password', status: 'failed',
+            return { logins: [], rows: [{ app: 'qbittorrent', action: 'Remember seedbox password', status: 'failed',
               detail: `The password could not be saved to the settings file (${redactSecrets(error.message, secrets())}). `
-                + 'Check the install folder is writable, then run Connect my apps again.' }];
+                + 'Check the install folder is writable, then run Connect my apps again.' }] };
           }
         }
         if (seedboxHttpPassword && !remembered.SEEDBOX_HTTP_BASE && !env.SEEDBOX_HTTP_BASE) {
@@ -366,15 +449,20 @@ function createBackend({
           detail: 'The qBittorrent address of your seedbox must start with https://. Correct it on the Connection page, then run Connect my apps again.' });
         env.SEEDBOX_QBT_URL = '';
       }
+      const logins = [];
       if (found.mode !== 'seedbox' && !env.QBT_PASSWORD) {
-        // First run: the temporary password from the logs signs in once, so
-        // folders and categories can be set before a permanent one exists.
-        const temporary = await temporaryPassword(found.installDir).catch(() => null);
-        if (temporary) {
-          env.QBT_USERNAME = env.QBT_USERNAME || 'admin';
-          env.QBT_PASSWORD = temporary;
+        const made = await permanentQbtLogin(found, env);
+        if (made) {
+          logins.push({ app: 'qBittorrent', username: made.username, password: made.password });
+          notes.push({ app: 'qbittorrent', action: 'Permanent password', status: 'done',
+            detail: 'The temporary password was replaced by a permanent one, saved as QBT_PASSWORD in the .env settings file.' });
+          if (!made.restarted) {
+            notes.push({ app: 'qbittorrent', action: 'Restart downloads', status: 'manual', detail: 'Restart Downloads from the Apps page, so the VPN port can be passed on with the new password.' });
+          }
         }
       }
+      const shared = await sharedAppLogin(found, env);
+      if (shared) logins.push({ app: 'Sonarr, Radarr, Lidarr and Prowlarr', ...shared });
       const rows = await wireApps({
         mode: found.mode,
         services: found.services,
@@ -383,14 +471,14 @@ function createBackend({
         qbtPort: found.settings.qbtPort,
         fetchImpl,
       });
-      return [...notes, ...rows];
+      return { rows: [...notes, ...rows], logins };
     } catch (error) {
       // Surface the cause plainly (secrets redacted) instead of a generic
       // row that sends people in circles; the log keeps the same text.
       const cause = redactSecrets(error?.message || String(error), secrets());
       log(`Connecting your apps failed: ${cause}`);
-      return [{ app: 'qbittorrent', action: 'Connect your apps', status: 'failed',
-        detail: `Connecting did not finish: ${cause} Run it again from the Apps page.` }];
+      return { logins: [], rows: [{ app: 'qbittorrent', action: 'Connect your apps', status: 'failed',
+        detail: `Connecting did not finish: ${cause} Run it again from the Apps page.` }] };
     }
   }
 
@@ -436,6 +524,31 @@ function createBackend({
     });
   }));
 
+  // Runs without a sign-in and proves nothing by itself: see testSeedboxConnection.
+  const scanHostKeys = sshScan ?? (({ host, port }) => new Promise((resolve) => {
+    execFile('ssh-keyscan', ['-p', String(port), '-t', 'ed25519,rsa,ecdsa', host],
+      { timeout: 15000 }, (error, stdout) => resolve(error ? '' : String(stdout ?? '')));
+  }));
+
+  /** Whether the qBittorrent page answers. Only ever asks servers on the internet. */
+  async function probeQbt(address) {
+    const { host } = parseQbtUrl(address);
+    const found = await lookupImpl(host.replace(/^\[|\]$/g, ''), { all: true }).catch(() => []);
+    if (!found.length) return { reachable: false, status: null };
+    if (!found.every((a) => isPublicAddress(a.address))) return { reachable: false, status: null, notPublic: true };
+    return fetchImpl(address, { redirect: 'manual', signal: AbortSignal.timeout(8000) })
+      .then((r) => ({ reachable: true, status: r.status }))
+      .catch(() => ({ reachable: false, status: null }));
+  }
+
+  /** The identity recorded for this server: from a test just now, or saved earlier. */
+  async function recordedHostKeys(details) {
+    if (pendingKnownHosts && sameSeedboxTarget(pendingKnownHostsFor, details)) return pendingKnownHosts;
+    const found = await findInstall();
+    if (found?.mode !== 'seedbox' || !sameSeedboxTarget(found.settings.seedbox, details)) return '';
+    return fs.promises.readFile(path.join(found.settings.configDir, 'seedbox-pull', 'known_hosts'), 'utf8').catch(() => '');
+  }
+
   const seedboxTestKey = (d) => JSON.stringify([d.host, d.port, d.user, d.remoteDir, d.keySource, d.keyPath || '']);
   const sameSeedboxTarget = (a, b) => Boolean(a && b && a.host === b.host && Number(a.port) === Number(b.port));
 
@@ -447,8 +560,12 @@ function createBackend({
     }
   }
 
-  /** Test SSH sign-in and the completed folder. Records the host key (trust on first use). */
-  async function testSeedboxConnection(details) {
+  /**
+   * Test SSH sign-in and the completed folder. The first test records the
+   * server's identity (trust on first use). Later ones insist on it, also after
+   * a restart; only `replaceHostKey`, confirmed by the user, starts afresh.
+   */
+  async function testSeedboxConnection(details, { replaceHostKey = false } = {}) {
     assertSeedbox(details);
     const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stack-setup-ssh-'));
     try {
@@ -466,54 +583,60 @@ function createBackend({
       }
       if (!keyFile) throw problem('INVALID_CHOICES', 'Choose the SSH key file to use.', { field: 'keyPath' });
       const knownHostsFile = path.join(dir, 'known_hosts');
-      if (pendingKnownHosts && sameSeedboxTarget(pendingKnownHostsFor, details)) {
-        await fs.promises.writeFile(knownHostsFile, pendingKnownHosts);
-      }
+      const recorded = replaceHostKey ? '' : await recordedHostKeys(details);
+      if (recorded) await fs.promises.writeFile(knownHostsFile, recorded);
+      const known = hostKeys(recorded, details);
       const quoted = `'${details.remoteDir.replace(/'/g, `'\\''`)}'`;
       const result = await runSsh([
         '-p', String(details.port), '-i', keyFile,
         '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'IdentitiesOnly=yes',
-        '-o', 'StrictHostKeyChecking=accept-new', '-o', `UserKnownHostsFile=${knownHostsFile}`,
-        `${details.user}@${details.host}`, '--', `test -d ${quoted} && echo STACK_SETUP_OK`,
+        // accept-new also refuses a changed key; it only adds a server not seen before.
+        '-o', `StrictHostKeyChecking=${known.length ? 'yes' : 'accept-new'}`, '-o', `UserKnownHostsFile=${knownHostsFile}`,
+        '-o', 'GlobalKnownHostsFile=none', '-o', 'HashKnownHosts=no', '-o', 'UpdateHostKeys=no',
+        '--', `${details.user}@${details.host}`, `test -d ${quoted} && echo STACK_SETUP_OK`,
       ]);
       let knownHosts = await fs.promises.readFile(knownHostsFile, 'utf8').catch(() => '');
-      // Record every host key type, not just the one ssh negotiated:
-      // rclone may negotiate a different type and then refuse the server.
-      if (result.code === 0) {
-        const scanned = await new Promise((resolve) => {
-          execFile('ssh-keyscan', ['-p', String(details.port), '-t', 'ed25519,rsa,ecdsa', details.host],
-            { timeout: 15000 }, (error, stdout) => resolve(error ? '' : String(stdout ?? '')));
-        });
-        const lines = new Set(knownHosts.split('\n').filter(Boolean));
-        for (const line of scanned.split('\n')) if (line.trim() && !line.startsWith('#')) lines.add(line.trim());
-        if (lines.size) knownHosts = [...lines].join('\n') + '\n';
-      }
-      const hostKeyChanged = /host key verification failed|remote host identification has changed/i.test(result.stderr);
+      let hostKeyChanged = /host key verification failed|remote host identification has changed/i.test(result.stderr);
+      let seen = [];
+      if (!hostKeyChanged && !recorded && result.code === 0) {
+        // Record every host key type, not just the one ssh negotiated: rclone may
+        // negotiate a different type and then refuse the server. A scan is not
+        // verified, so it only counts if it agrees with the key ssh just used.
+        const scanned = await scanHostKeys(details);
+        const verified = hostKeys(knownHosts, details);
+        seen = hostKeys(scanned, details);
+        hostKeyChanged = verified.some((k) => seen.some((x) => x.type === k.type && x.blob !== k.blob));
+        if (!hostKeyChanged && verified.some((k) => seen.some((x) => x.blob === k.blob))) {
+          const label = Number(details.port) === 22 ? details.host : `[${details.host}]:${details.port}`;
+          const extra = seen.filter((x) => !verified.some((k) => k.type === x.type));
+          knownHosts = `${knownHosts.trimEnd()}\n${extra.map((k) => `${label} ${k.type} ${k.blob}\n`).join('')}`;
+        }
+      } else if (hostKeyChanged) seen = hostKeys(await scanHostKeys(details), details);
       if (knownHosts && !hostKeyChanged) {
         pendingKnownHosts = knownHosts;
         pendingKnownHostsFor = { host: details.host, port: details.port };
       }
-      const fingerprint = hostFingerprint(knownHosts, details);
-      let api = null;
-      if (details.qbtUrl) {
-        api = await fetchImpl(details.qbtUrl, { redirect: 'manual', signal: AbortSignal.timeout(8000) })
-          .then((r) => ({ reachable: true, status: r.status }))
-          .catch(() => ({ reachable: false, status: null }));
-      }
+      const shown = (keys) => keys.map(({ type, fingerprint }) => ({ type, fingerprint }));
+      const fingerprints = shown(hostKeys(knownHosts, details));
+      const newFingerprints = hostKeyChanged ? shown(seen) : [];
+      const api = details.qbtUrl ? await probeQbt(details.qbtUrl) : null;
       const finish = (ok, reason, detail) => {
         pendingSeedboxTest = ok ? { ...details } : null;
-        return { ok, reason, detail, fingerprint, api };
+        return { ok, reason, detail, fingerprints, newFingerprints, api };
       };
       if (result.spawnError === 'ENOENT') {
         return finish(false, 'ssh-not-found', 'The ssh program was not found on this computer, so the connection could not be tested.');
+      }
+      // Before success: signing in proves little if the identity is in doubt.
+      if (hostKeyChanged) {
+        return finish(false, 'host-key-changed', recorded
+          ? 'The seedbox identity does not match the one recorded earlier. Do not continue until you know why.'
+          : 'Two checks of the seedbox identity gave different answers. Do not continue until you know why.');
       }
       if (result.code === 0 && result.stdout.includes('STACK_SETUP_OK')) {
         return finish(true, 'ok', 'Signed in with the key, and the completed folder is there.');
       }
       const stderr = result.stderr;
-      if (hostKeyChanged) {
-        return finish(false, 'host-key-changed', 'The seedbox identity does not match the one recorded earlier. Do not continue until you know why.');
-      }
       if (/permission denied/i.test(stderr)) {
         return finish(false, 'key-not-accepted', 'The seedbox did not accept this key. Add the public key to ~/.ssh/authorized_keys on the seedbox, then test again.');
       }
@@ -526,21 +649,13 @@ function createBackend({
     }
   }
 
-  function hostFingerprint(knownHosts, details = {}) {
-    const labels = [details.host, details.port && Number(details.port) !== 22 ? `[${details.host}]:${details.port}` : null].filter(Boolean);
-    const lines = String(knownHosts).split('\n').filter((l) => l.trim() && !l.startsWith('#'));
-    const line = lines.find((l) => labels.includes(l.trim().split(/\s+/)[0])) ?? lines[0];
-    const blob = line?.trim().split(/\s+/)[2];
-    if (!blob) return null;
-    const hash = crypto.createHash('sha256').update(Buffer.from(blob, 'base64')).digest('base64').replace(/=+$/, '');
-    return `SHA256:${hash}`;
-  }
+  const accumulation = (found) => ({ installDir: found.installDir, installerFolders: ui.installerFolders?.() ?? [], homedir, runningFile, currentVersion: appVersion });
 
   const real = {
     async getState() {
-      const found=await findInstall();
-      let stackFiles=null;
-      if(found){ try{ stackFiles=await install.refreshStackFiles({installDir:found.installDir,templateDir,homedir,now:clock()}); stackFiles.lines.forEach(log);}catch(e){ log(e.message);} }
+      const found = await findInstall();
+      const stackFiles = found ? await refreshFiles(found) : null;
+      stackFiles?.lines.forEach(log);
       return { install: found, stackFiles };
     },
 
@@ -601,6 +716,7 @@ function createBackend({
     },
 
     async generateSeedboxKey() {
+      assertIdle(); // a running change may be using the current key
       pendingKey = generateSeedboxKey();
       pendingKnownHosts = null;
       pendingKnownHostsFor = null;
@@ -613,8 +729,13 @@ function createBackend({
       return picked ? { path: picked } : { cancelled: true };
     },
 
-    async testSeedbox({ seedbox }) {
-      return testSeedboxConnection(seedbox);
+    async testSeedbox({ seedbox, replaceHostKey }) {
+      if (replaceHostKey && !await confirmed({
+        message: 'Replace the recorded seedbox identity?',
+        detail: `${seedbox.host} no longer identifies itself as it did before. That happens when a provider replaces a server, but also when somebody is intercepting the connection. Only continue if your provider confirmed the change.`,
+        confirmLabel: 'Replace identity',
+      })) return { cancelled: true };
+      return exclusive('testSeedbox', () => testSeedboxConnection(seedbox, { replaceHostKey }));
     },
 
     install(choices) {
@@ -695,15 +816,16 @@ function createBackend({
         const result = await verifyStage(dir, report);
         report('connect', 'active');
         const found = await install.readInstall(dir);
-        const wiring = found ? await runWiring(found) : [];
+        const { rows: wiring, logins } = found ? await runWiring(found) : { rows: [], logins: [] };
         report('connect', 'done');
         if (seedboxMode) {
           pendingKey = null;
           pendingSeedboxTest = null;
         }
         return {
-          ...result, wiring, mode: choices.mode, installDir: dir, warnings: written.warnings,
-          temporaryPassword: seedboxMode ? null : await temporaryPassword(dir),
+          ...result, wiring, logins, mode: choices.mode, installDir: dir, warnings: written.warnings,
+          // Once a permanent password is set, the temporary one no longer works.
+          temporaryPassword: seedboxMode || logins.some((l) => l.app === 'qBittorrent') ? null : await temporaryPassword(dir),
           seedbox: seedboxMode ? { ...choices.seedbox, api: parseQbtUrl(choices.seedbox.qbtUrl) } : null,
         };
       });
@@ -715,9 +837,9 @@ function createBackend({
       return { cancelled: true };
     },
 
+    /** Only looks. An agent may ask for this at any moment, also during a change. */
     async getDashboard() {
       const found = await requireInstall();
-      const stackFiles=await install.refreshStackFiles({installDir:found.installDir,templateDir,homedir,now:clock()}).catch(()=>null);
       const ps = await docker.compose(found.installDir, ['ps', '--all', '--format', 'json']);
       if (!ps.ok) throw Object.assign(new Error('docker compose ps failed'), { stderr: ps.stderr });
       const health = summariseHealth(parseComposePs(ps.stdout), found.services);
@@ -743,7 +865,6 @@ function createBackend({
         health,
         downloads,
         installDir: found.installDir,
-        stackFiles,
         settings: found.settings,
         services: health.services.map((s) => ({ ...s, appName: getService(s.id).appName, hasPage: getService(s.id).port !== null })),
         checkedAt: new Date().toISOString(),
@@ -766,6 +887,11 @@ function createBackend({
 
     async update({ allowIncompleteBackup }) {
       const { installDir, services } = await requireInstall();
+      if (!await confirmed({
+        message: 'Update your apps?',
+        detail: `${allowIncompleteBackup ? 'This goes ahead even though the backup is not complete.' : 'Your settings are backed up first.'} The apps then restart, which interrupts downloads and anything that is playing.`,
+        confirmLabel: 'Update',
+      })) return { cancelled: true };
       return exclusive('update', async (report) => {
         report('backup', 'active');
         const backup = await install.backupConfig({ installDir, destDir: path.join(installDir, 'backups') });
@@ -801,9 +927,9 @@ function createBackend({
         const result = await verifyStage(found.installDir, report);
         report('connect', 'active');
         const updated = await install.readInstall(found.installDir);
-        const wiring = updated ? await runWiring(updated) : [];
+        const { rows: wiring, logins } = updated ? await runWiring(updated) : { rows: [], logins: [] };
         report('connect', 'done');
-        return { ...result, wiring };
+        return { ...result, wiring, logins };
       });
     },
 
@@ -822,13 +948,13 @@ function createBackend({
       return exclusive('wireApps', async (report) => {
         report('connect', 'active');
         const stackFiles=await install.refreshStackFiles({installDir:found.installDir,templateDir,homedir,now:clock()}).catch(()=>null);
-        const wiring = await runWiring(found, request);
+        const { rows: wiring, logins } = await runWiring(found, request);
         if (typeof cleanup === 'boolean' && cleanup !== torrentCleanup) wiring.push(await setTorrentCleanup(found, cleanup));
         if(stackFiles?.lines.length) wiring.unshift({app:'Stack Setup',action:'Setup files',status:'manual',detail:stackFiles.lines.join(' ')});
         report('connect', 'done');
         // What is saved now, so the page can say so. Never the passwords.
         const updated = await install.readInstall(found.installDir);
-        return { wiring, stackFiles, seedbox: updated?.settings.seedbox ?? null };
+        return { wiring, logins, stackFiles, seedbox: updated?.settings.seedbox ?? null };
       });
     },
 
@@ -907,7 +1033,12 @@ function createBackend({
         });
         report('settings', 'done');
         await startStage(installDir, ['gluetun', 'qbittorrent'], report);
-        return verifyStage(installDir, report);
+        const result = await verifyStage(installDir, report);
+        // The apps still hold the old sign-in.
+        report('connect', 'active');
+        const { rows: wiring } = await runWiring(await install.readInstall(installDir));
+        report('connect', 'done');
+        return { ...result, wiring };
       });
     },
 
@@ -918,6 +1049,7 @@ function createBackend({
 
     async getLogs({ service }) {
       const { installDir, services, settings: saved } = await requireInstall();
+      await rememberAppKeys(saved.configDir);
       if (!services.includes(service)) throw problem('INVALID_REQUEST', 'That app is not part of your setup.');
       // Reading the password first means it is also hidden from the log.
       if (service === 'qbittorrent') await temporaryPassword(installDir);
@@ -955,19 +1087,32 @@ function createBackend({
 
     async getAccumulation() {
       const found=await requireInstall();
-      return install.auditAccumulation({installDir:found.installDir,installerFolders:ui.installerFolders?.()??[],homedir});
+      return install.auditAccumulation(accumulation(found));
     },
     async cleanAccumulation() {
       const found=await requireInstall();
-      return exclusive('cleanAccumulation',async()=>install.cleanAccumulation({installDir:found.installDir,installerFolders:ui.installerFolders?.()??[],homedir}));
+      const { items } = await install.auditAccumulation(accumulation(found));
+      const removable = items.filter((i) => !i.keep);
+      if (!removable.length) return { removed: [], freedBytes: 0, kept: items };
+      if (!await confirmed({
+        message: `Delete ${removable.length} old ${removable.length === 1 ? 'item' : 'items'}?`,
+        detail: `These are deleted for good:\n${removable.slice(0, 15).map((i) => i.path).join('\n')}${removable.length > 15 ? `\nand ${removable.length - 15} more` : ''}`,
+        confirmLabel: 'Delete',
+      })) return { cancelled: true };
+      return exclusive('cleanAccumulation', () => install.cleanAccumulation({ ...accumulation(found), only: removable.map((i) => i.path) }));
     },
     async checkAppUpdate() {
       const latest = await fetchLatest({ fetchImpl, platform, arch });
       const available = latest !== null && compareVersions(latest.version, appVersion) > 0;
-      return { current: appVersion, latest: latest?.version ?? null, available, canInstall: available && latest.asset !== null };
+      return { current: appVersion, latest: latest?.version ?? null, available, canInstall: available && isInstallable(latest.asset) };
     },
 
     async installAppUpdate() {
+      if (!await confirmed({
+        message: 'Download and install a new version of Stack Setup?',
+        detail: 'It comes from this project’s releases on GitHub and is checked against the checksum published there. It is not signed, so nothing else proves who made it.',
+        confirmLabel: 'Download and install',
+      })) return { cancelled: true };
       const result = await exclusive('installAppUpdate', async () => {
         const latest = await fetchLatest({ fetchImpl, platform, arch });
         if (!latest?.asset || compareVersions(latest.version, appVersion) <= 0) {
@@ -980,9 +1125,11 @@ function createBackend({
           onProgress: (percent) => emit('app-update:progress', { percent }),
         });
         assertNotCancelled();
-        // In-place update: record it first, with the app settings, so a
-        // failed update rolls back cleanly on the next start. The setup
+        // In-place update: record it first, with the app settings, so
+        // settings damaged by a failed update can be put back. The setup
         // folder, .env, downloads and media are never touched.
+        // Checked once more as it is on disk, right before it runs.
+        await assertDownload({ asset: latest.asset, file });
         beginPendingUpdate({ folder: updatesDir, from: appVersion, to: latest.version, settings: settings.get(), file });
         if (platform === 'linux' && runningFile) {
           const replaced = replaceAppImage({ downloaded: file, running: runningFile });
@@ -1017,6 +1164,11 @@ function createBackend({
       if (!backupDir) return { cancelled: true };
       // Refuse a folder that is not a backup before anything stops.
       await install.restorePlan({ installDir: found.installDir, backupDir, homedir });
+      if (!await confirmed({
+        message: 'Restore these settings?',
+        detail: `All apps stop, and the settings of every app are replaced by the ones in:\n${backupDir}\nYour current settings are backed up first.`,
+        confirmLabel: 'Restore',
+      })) return { cancelled: true };
       return exclusive('restoreBackup', async (report) => {
         report('backup', 'active');
         report('backup', 'done', { detail: 'Current settings are copied first, so this can be undone.' });
@@ -1051,6 +1203,12 @@ function createBackend({
 
     async uninstall({ keepData }) {
       const { installDir } = await requireInstall();
+      if (!await confirmed({
+        message: keepData ? 'Uninstall the apps?' : 'Uninstall and delete everything?',
+        detail: keepData ? `The apps are stopped and removed from:\n${installDir}\nYour downloads and settings stay.`
+          : `Your downloads, media library and settings are deleted for good from:\n${installDir}\nThis cannot be undone.`,
+        confirmLabel: keepData ? 'Uninstall' : 'Delete everything',
+      })) return { cancelled: true };
       return exclusive('uninstall', async (report) => {
         const options = { installDir, deleteData: !keepData, homedir };
         report('stop', 'active');
@@ -1101,7 +1259,7 @@ function createBackend({
       let data;
       if (name === 'setDemo') {
         if (operation || demo.isBusy()) throw problem('BUSY', 'Another change has not finished yet.');
-        if (!forcedDemo) settings.update({ demo: input.on });
+        if (!forcedDemo) demoOn = input.on;
         demo.reset();
         demoMode = isDemo();
         data = { demo: demoMode };

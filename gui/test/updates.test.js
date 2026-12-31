@@ -7,7 +7,10 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { assetNames, compareVersions, isDownloadHop, isReleaseAssetUrl, parseRelease, pendingUpdateState } = require('../src/core/updates');
-const { beginPendingUpdate, clearOldDownloads, downloadUpdate, fetchLatest, replaceAppImage, settlePendingUpdate } = require('../src/main/updates');
+const { EventEmitter } = require('node:events');
+const {
+  MAX_DOWNLOAD_BYTES, assertDownload, beginPendingUpdate, clearOldDownloads, downloadUpdate, fetchLatest, isInstallable, removePreviousAppImage, replaceAppImage, settlePendingUpdate, startDetached,
+} = require('../src/main/updates');
 
 const release = (version, names) => ({
   tag_name: `v${version}`,
@@ -98,10 +101,15 @@ test('in-place update settles clean, or rolls settings back', () => {
   fs.writeFileSync(installer, 'new');
   fs.writeFileSync(settingsFile, '{"installDir":"/kept"}');
   beginPendingUpdate({ folder, from: '1.0.10', to: '1.1.0', settings: { installDir: '/kept', demo: false, provider: 'mullvad' }, file: installer });
-  // Update did not take: old version starts, settings restored, no clutter.
-  fs.writeFileSync(settingsFile, '{"installDir":"/changed"}');
+  // Update did not take: old version starts, damaged settings restored, no clutter.
+  fs.writeFileSync(settingsFile, '{"installDir":');
   assert.equal(settlePendingUpdate({ folder, currentVersion: '1.0.10', settingsFile }).state, 'rolled-back');
   assert.match(fs.readFileSync(settingsFile, 'utf8'), /\/kept/);
+  // Settings changed since the update was started are newer than the copy.
+  beginPendingUpdate({ folder, from: '1.0.10', to: '1.1.0', settings: { installDir: '/kept' }, file: installer });
+  fs.writeFileSync(settingsFile, '{"installDir":"/changed"}');
+  assert.equal(settlePendingUpdate({ folder, currentVersion: '1.0.10', settingsFile }).state, 'rolled-back');
+  assert.match(fs.readFileSync(settingsFile, 'utf8'), /\/changed/);
   assert.deepEqual(fs.readdirSync(folder).sort(), ['Stack-Setup-1.1.0-x64.exe', 'settings.json']);
   // Update took: record, snapshot and downloaded installer all cleared.
   beginPendingUpdate({ folder, from: '1.0.10', to: '1.1.0', settings: { installDir: '/kept' }, file: installer });
@@ -119,6 +127,8 @@ test('AppImage replaces in place and rolls back on failure', () => {
   const replaced = replaceAppImage({ downloaded, running });
   assert.equal(fs.readFileSync(running, 'utf8'), 'new');
   assert.equal(fs.readFileSync(replaced.previous, 'utf8'), 'old');
+  removePreviousAppImage({ running });
+  assert.equal(fs.existsSync(replaced.previous), false);
   assert.throws(() => replaceAppImage({ downloaded: path.join(folder, 'missing.AppImage'), running }));
   assert.equal(fs.readFileSync(running, 'utf8'), 'new'); // old app put back
   fs.rmSync(folder, { recursive: true, force: true });
@@ -131,4 +141,61 @@ test('installer update mode skips quarantine and clean-install scans', () => {
   const main = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   assert.match(main, /STACKSETUPUPDATE/);
   assert.match(main, /settlePendingUpdate/);
+});
+
+const ASSET_URL = 'https://github.com/torrentsec/torrent-vpn-stack/releases/download/v1.0.8/Stack-Setup-1.0.8-x64.exe';
+const assetFor = (body, more = {}) => ({
+  name: 'Stack-Setup-1.0.8-x64.exe', url: ASSET_URL, size: body.length, sha256: crypto.createHash('sha256').update(body).digest('hex'), ...more,
+});
+
+test('an update without a published checksum or size is never downloaded', async (t) => {
+  const { tempDir } = require('./helpers');
+  const folder = tempDir(t);
+  const body = Buffer.from('new!');
+  let fetched = 0;
+  const fetchImpl = async () => { fetched += 1; return new Response(body, { status: 200 }); };
+  for (const more of [{ sha256: null }, { sha256: 'abc' }, { size: null }, { size: 0 }, { size: MAX_DOWNLOAD_BYTES + 1 }]) {
+    const asset = assetFor(body, more);
+    assert.equal(isInstallable(asset), false, JSON.stringify(more));
+    await assert.rejects(downloadUpdate({ asset, folder, fetchImpl }), (e) => e.code === 'UPDATE_DOWNLOAD_FAILED');
+  }
+  assert.equal(fetched, 0);
+  assert.equal(isInstallable(null), false);
+  assert.equal(isInstallable(assetFor(body)), true);
+});
+
+test('a bad download is deleted and the earlier one is kept', async (t) => {
+  const { tempDir } = require('./helpers');
+  const folder = tempDir(t);
+  const old = path.join(folder, 'Stack-Setup-1.0.7-x64.exe');
+  fs.writeFileSync(old, 'old');
+  const body = Buffer.from('new!');
+  for (const sent of ['bad!', 'new!!', 'new']) {
+    await assert.rejects(downloadUpdate({ asset: assetFor(body), folder, fetchImpl: async () => new Response(sent, { status: 200 }) }));
+    assert.deepEqual(fs.readdirSync(folder), ['Stack-Setup-1.0.7-x64.exe'], sent);
+  }
+});
+
+test('a download that changed on disk is not run', async (t) => {
+  const { tempDir } = require('./helpers');
+  const file = path.join(tempDir(t), 'Stack-Setup-1.0.8-x64.exe');
+  const asset = assetFor(Buffer.from('new!'));
+  fs.writeFileSync(file, 'new!');
+  await assertDownload({ asset, file });
+  fs.writeFileSync(file, 'evil');
+  await assert.rejects(assertDownload({ asset, file }), (e) => e.code === 'UPDATE_DOWNLOAD_FAILED');
+  assert.equal(fs.existsSync(file), false);
+  const backend = fs.readFileSync(path.join(__dirname, '../src/main/backend.js'), 'utf8');
+  assert.ok(backend.indexOf('await assertDownload(') < backend.indexOf('replaceAppImage({ downloaded'), 'checked before it replaces or opens anything');
+});
+
+test('an installer that does not start is noticed', async () => {
+  const child = (event) => () => {
+    const c = Object.assign(new EventEmitter(), { unref() {} });
+    setImmediate(() => c.emit(event, new Error('EACCES')));
+    return c;
+  };
+  assert.equal(await startDetached('x', [], child('spawn')), true);
+  assert.equal(await startDetached('x', [], child('error')), false);
+  assert.equal(await startDetached('x', [], () => { throw new Error('bad'); }), false);
 });

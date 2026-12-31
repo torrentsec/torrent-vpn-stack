@@ -11,6 +11,9 @@ on:
       - 'compose.seedbox.yaml'
       - 'services/**'
       - 'scripts/**'
+      - 'media-gateway/**'
+      - 'config-templates/**'
+      - 'docs/**'
       - '.env.example'
       - '.github/workflows/gui.yml'
   pull_request:
@@ -20,6 +23,9 @@ on:
       - 'compose.seedbox.yaml'
       - 'services/**'
       - 'scripts/**'
+      - 'media-gateway/**'
+      - 'config-templates/**'
+      - 'docs/**'
       - '.env.example'
       - '.github/workflows/gui.yml'
   workflow_dispatch:

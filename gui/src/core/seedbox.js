@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const net = require('node:net');
 
 // Seedbox providers, ranked by fit for this stack: SSH sign-in with a key,
 // qBittorrent, and a qBittorrent address Sonarr and Radarr can reach from home.
@@ -74,7 +75,8 @@ const SEEDBOX_PROVIDERS = Object.freeze([
 const getSeedboxProvider = (id) => SEEDBOX_PROVIDERS.find((p) => p.id === id) || null;
 
 const HOST = /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/;
-const USER = /^[A-Za-z0-9._-]+$/;
+// Never a leading "-": ssh would read the name as an option.
+const USER = /^[A-Za-z0-9._][A-Za-z0-9._-]*$/;
 
 /** Problems with seedbox form details, as {field, message} in plain words. */
 function validateSeedbox(details = {}) {
@@ -132,6 +134,35 @@ function cleanupLimits(env = {}) {
   // Rounded up: a torrent stopped even a second early would stay just short of
   // the limit for ever. toFixed hides floating-point noise.
   return { ratio, seedDays, seedingMinutes: Math.ceil(Number((seedDays * 1440).toFixed(6))) };
+}
+
+const NOT_PUBLIC = new net.BlockList();
+for (const [address, bits] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
+  ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4],
+]) NOT_PUBLIC.addSubnet(address, bits, 'ipv4');
+for (const [address, bits] of [['::', 127], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8]]) NOT_PUBLIC.addSubnet(address, bits, 'ipv6');
+
+/** True for an IP address on the internet, false for this computer or a home network. */
+function isPublicAddress(address) {
+  const kind = net.isIP(address);
+  // BlockList also applies the IPv4 ranges to ::ffff: addresses.
+  return kind !== 0 && !NOT_PUBLIC.check(address, kind === 6 ? 'ipv6' : 'ipv4');
+}
+
+/** The host keys in known_hosts text that belong to one server, as {type, blob, fingerprint}. */
+function hostKeys(text, { host, port } = {}) {
+  const label = Number(port) === 22 || !port ? [host, `[${host}]:22`] : [`[${host}]:${port}`];
+  const wanted = label.map((l) => String(l).toLowerCase());
+  const keys = new Map();
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const [names, type, blob] = line.trim().split(/\s+/);
+    if (!blob || names.startsWith('#') || names.startsWith('@')) continue;
+    if (!names.toLowerCase().split(',').some((n) => wanted.includes(n))) continue;
+    const hash = crypto.createHash('sha256').update(Buffer.from(blob, 'base64')).digest('base64').replace(/=+$/, '');
+    keys.set(`${type} ${blob}`, { type, blob, fingerprint: `SHA256:${hash}` });
+  }
+  return [...keys.values()];
 }
 
 /** Split a qBittorrent web address into the fields Sonarr and Radarr ask for. */
@@ -311,6 +342,8 @@ module.exports = {
   validateSeedbox,
   cleanupLimits,
   parseQbtUrl,
+  isPublicAddress,
+  hostKeys,
   deriveHttpBase,
   hasSeparateHttpPassword,
   rememberedSignIn,
