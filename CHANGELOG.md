@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+- **Seedbox: deleting torrents is now a choice of its own, off by default.**
+  Until now, remembering the qBittorrent password also let finished torrents be
+  deleted from the seedbox. **If you want that to go on,** tick "Delete finished
+  torrents from the seedbox" in Connect my apps, or set
+  `SEEDBOX_TORRENT_CLEANUP=on`.
+- Seedbox: before anything is deleted there, every file must be listed as it was
+  copied, still be here with the right size, and have been here for 48 hours
+  (`SEEDBOX_CLEANUP_GRACE_HOURS`), so that it can be imported first.
+  `SEEDBOX_VERIFY_HASH=on` also checks a hash. The ledger gained a time of
+  copying; older versions cannot read it and would copy everything again.
+- Seedbox: a torrent folder appears only once all of its files are here
+  (`SEEDBOX_HOLD_PARTIAL`), stuck copies are ended (`SEEDBOX_STALL_SECONDS`), and
+  files that keep failing wait longer between tries.
+- Seedbox: a failed HTTPS copy is remembered at once by the other copies, never
+  opens more than two SFTP sessions, and pauses HTTPS if it keeps failing.
+- Seedbox: the app shows a failed or outdated check instead of "Copying works",
+  with the time of the last success, and the healthcheck notices a hung service.
+- Seedbox: `SEEDBOX_STAGING_CLEANUP_DAYS` (off by default) clears local copies on
+  another drive once the library has the same file.
+- Seedbox: `http://` addresses are refused, links and clashing names are not
+  followed or overwritten, `SEEDBOX_LOG_NAMES=off` keeps names out of the log, and
+  the password no longer shows in the container's process list.
+- Seedbox: the copy service uses this computer's DNS instead of always 1.1.1.1
+  and 9.9.9.9. **If it cannot find your seedbox reliably,** set
+  `SEEDBOX_DNS=1.1.1.1`.
+- `.env` is made private to you by `scripts/setup.sh` and on every save, without
+  leaving a `.env.bak`. Logs also hide passwords, tokens and cookies printed by
+  other programs, and Docker commands that hang are stopped.
+
 - Byparr: new optional search helper (`byparr` profile, internal only,
   1.5 GB / 1024 PID cap, 1 GB shared memory), a drop-in FlareSolverr
   replacement with the same `/v1` API on port 8191. The TV-and-films

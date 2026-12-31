@@ -8,7 +8,7 @@ const path = require('node:path');
 const env = require('../src/core/env');
 const install = require('../src/core/install');
 const {
-  SEEDBOX_PROVIDERS, cleanupLimits, deriveHttpBase, generateSeedboxKey, parsePullStatus, parseQbtUrl, validateSeedbox,
+  SEEDBOX_PROVIDERS, cleanupLimits, deriveHttpBase, describePull, generateSeedboxKey, parsePullStatus, parseQbtUrl, validateSeedbox,
 } = require('../src/core/seedbox');
 const { assessProtection } = require('../src/main/protection');
 const { REPO_ROOT, tempDir } = require('./helpers');
@@ -154,7 +154,7 @@ test('pull status is parsed without inventing a result', () => {
   assert.deepEqual(parsePullStatus([
     'last_run=2026-12-27T18:00:00Z', 'result=ok', 'files_pulled=2', 'total_pulled=42', 'last_error=',
   ].join('\n')), {
-    lastRun: '2026-12-27T18:00:00Z', result: 'ok', filesPulled: 2, totalPulled: 42, lastError: '',
+    lastRun: '2026-12-27T18:00:00Z', lastSuccess: '2026-12-27T18:00:00Z', interval: 300, result: 'ok', filesPulled: 2, totalPulled: 42, lastError: '',
   });
   assert.equal(parsePullStatus('result=ok\n'), null);
   assert.equal(parsePullStatus('not a status file'), null);
@@ -226,12 +226,20 @@ test('seedbox install writes templates, key and identity, and never claims VPN p
   let verification = await install.verifyInstall({ docker, installDir, attempts: 1, sleepImpl: async () => {} });
   assert.equal(verification.verdict, 'seedbox-unverified');
   fs.writeFileSync(path.join(installDir, 'config/seedbox-pull/status'), [
-    'last_run=2026-12-27T18:00:00Z', 'result=ok', 'files_pulled=1', 'total_pulled=3', 'last_error=', '',
+    `last_run=${new Date().toISOString()}`, 'result=ok', 'files_pulled=1', 'total_pulled=3', 'last_error=', '',
   ].join('\n'));
   verification = await install.verifyInstall({ docker, installDir, attempts: 1, sleepImpl: async () => {} });
   assert.equal(verification.verdict, 'seedbox-running');
   const protection = assessProtection(verification);
   assert.match(protection.headline, /downloads happen on your seedbox/);
+  // Files copied before do not hide that it is broken now.
+  fs.writeFileSync(path.join(installDir, 'config/seedbox-pull/ledger.tsv'), 'tv/a.mkv\t1\t1\n');
+  fs.writeFileSync(path.join(installDir, 'config/seedbox-pull/status'), [
+    `last_run=${new Date().toISOString()}`, 'result=error', 'files_pulled=0', 'total_pulled=1', 'last_error=key refused', '',
+  ].join('\n'));
+  verification = await install.verifyInstall({ docker, installDir, attempts: 1, sleepImpl: async () => {} });
+  assert.equal(verification.verdict, 'seedbox-unverified');
+  assert.match(verification.checks.find((c) => c.id === 'seedbox-pull').detail, /key refused/);
   // Status file stale/error mid-copy, but a partial file proves copying.
   fs.writeFileSync(path.join(installDir, 'config/seedbox-pull/status'), [
     'last_run=2026-12-27T18:00:00Z', 'result=error', 'files_pulled=0', 'total_pulled=0', 'last_error=EOF', '',
@@ -292,4 +300,33 @@ test('seedbox: HTTPS copy base is derived from the qBittorrent address', () => {
   assert.equal(deriveHttpBase('https://tree.seedhost.eu/desyser/qbittorrent', '../etc'), '');
   assert.equal(deriveHttpBase('not a url', 'desyser'), '');
   assert.equal(deriveHttpBase('', 'desyser'), '');
+});
+
+test('only a copy that is moving outweighs a failed check, and old results are not success', () => {
+  const now = Date.parse('2026-12-31T12:00:00Z');
+  const status = (more = {}) => ({
+    lastRun: '2026-12-31T11:58:00Z', lastSuccess: '2026-12-31T11:58:00Z', interval: 300, result: 'ok', totalPulled: 3, lastError: '', ...more,
+  });
+  const live = { copying: false, ledgerFiles: 3 };
+  assert.deepEqual([describePull(status(), live, now).state, describePull(null, live, now).state], ['ok', 'none']);
+
+  const broken = status({ result: 'error', lastError: 'The key was refused', lastSuccess: '2026-12-28T11:00:00Z' });
+  const failed = describePull(broken, live, now);
+  assert.deepEqual([failed.state, failed.ok], ['failed', false]);
+  assert.match(failed.detail, /The key was refused\. Last success: 3 days ago\. 3 files/);
+  assert.equal(describePull(broken, { ...live, copying: true }, now).state, 'copying');
+  assert.match(describePull({ ...broken, lastSuccess: '' }, live, now).detail, /No check has succeeded yet/);
+
+  const old = { lastRun: '2026-12-31T10:00:00Z', lastSuccess: '2026-12-31T10:00:00Z' };
+  assert.deepEqual([describePull(status(old), live, now).state, describePull(status(old), live, now).ok], ['stale', false]);
+  assert.match(describePull(status(old), live, now).detail, /Last success: 2 hours ago/);
+  assert.equal(describePull(status({ ...old, interval: 7200 }), live, now).state, 'ok', 'a long interval is allowed for');
+});
+
+test('deleting torrents has a checkbox of its own that says what it does', () => {
+  const html = fs.readFileSync(path.join(REPO_ROOT, 'gui/src/renderer/index.html'), 'utf8');
+  const box = /<input type="checkbox" id="wiring-torrent-cleanup"[^>]*>/.exec(html)[0];
+  assert.doesNotMatch(box, /checked/);
+  assert.match(/id="wiring-torrent-cleanup-hint">(.*?)<\/p>/.exec(html)[1], /permanently deleted .*together with its files/);
+  assert.match(/id="wiring-qbt-remember-hint">(.*?)<\/p>/.exec(html)[1], /does not delete anything/);
 });

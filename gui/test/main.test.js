@@ -144,11 +144,11 @@ test('connect my apps accepts the exact renderer payload with remember ticked', 
   // allowlist omitted it, so every Connect submit failed "Unexpected request".
   assert.deepEqual(
     VALIDATORS.wireApps({ seedboxQbtPassword: 'secret', rememberSeedboxQbtPassword: true }),
-    { seedboxQbtPassword: 'secret', rememberSeedboxQbtPassword: true, seedboxHttpUsername: '', seedboxHttpPassword: '' },
+    { seedboxQbtPassword: 'secret', rememberSeedboxQbtPassword: true, seedboxHttpUsername: '', seedboxHttpPassword: '', seedboxTorrentCleanup: null },
   );
   assert.deepEqual(
     VALIDATORS.wireApps({ seedboxQbtPassword: '', rememberSeedboxQbtPassword: false, seedboxHttpUsername: ' files ', seedboxHttpPassword: ' pw ' }),
-    { seedboxQbtPassword: '', rememberSeedboxQbtPassword: false, seedboxHttpUsername: 'files', seedboxHttpPassword: ' pw ' },
+    { seedboxQbtPassword: '', rememberSeedboxQbtPassword: false, seedboxHttpUsername: 'files', seedboxHttpPassword: ' pw ', seedboxTorrentCleanup: null },
   );
   assert.throws(() => VALIDATORS.wireApps({ seedboxHttpPassword: 'a\nB=1' }));
   assert.throws(() => VALIDATORS.wireApps({ seedboxQbtPassword: 'x', rememberSeedboxQbtPassword: 'yes' }));
@@ -611,7 +611,7 @@ function seedboxDocker() {
         (named.length ? named : all).forEach((id) => on.add(id));
         const status = path.join(dir, 'config/seedbox-pull/status');
         fs.mkdirSync(path.dirname(status), { recursive: true });
-        fs.writeFileSync(status, 'last_run=2026-12-27T18:00:00Z\nresult=ok\nfiles_pulled=2\ntotal_pulled=42\nlast_error=\n');
+        fs.writeFileSync(status, `last_run=${new Date().toISOString()}\nresult=ok\nfiles_pulled=2\ntotal_pulled=42\nlast_error=\n`);
       }
       if (args[0] === 'down') (named.length ? named : [...on]).forEach((id) => on.delete(id));
       if (args[0] === 'pull') all.forEach((id) => onLine?.(` ${id} Pulled `, 'stderr'));
@@ -849,6 +849,7 @@ test('a downloads password needs a username, and an https address to be used', a
   edit(/^SEEDBOX_QBT_URL=.*$/m, 'SEEDBOX_QBT_URL=http://tree.seedhost.eu/desyser/qbittorrent');
   const data = await connectSeedhost(s, { seedboxHttpPassword: 'files-pass-1' });
   assert.equal(s.env().SEEDBOX_HTTP_PASSWORD, 'files-pass-1');
+  assert.ok(data.wiring.some((r) => r.status === 'failed' && /must start with https/.test(r.detail)), JSON.stringify(data.wiring));
   assert.ok(data.wiring.some((r) => r.status === 'manual' && /could not be worked out/.test(r.detail)), JSON.stringify(data.wiring));
 
   edit(/^SEEDBOX_QBT_USERNAME=.*$/m, 'SEEDBOX_QBT_USERNAME=');
@@ -886,4 +887,39 @@ test('demo seedbox mode is labelled sample data and never claims protection', as
   assert.equal((await s.call('changeVpn', { vpn: DETAILS.protonvpn() })).ok, false);
   assert.equal(s.docker.calls.length, 0);
   assert.deepEqual(fs.readdirSync(s.homedir), []);
+});
+
+test('torrents are deleted from the seedbox only after a choice of its own', async (t) => {
+  const s = await seedhostInstall(t);
+  const envFile = path.join(s.installDir, '.env');
+  const cleanup = () => s.env().SEEDBOX_TORRENT_CLEANUP;
+  const connect = async (more) => ok(await s.call('wireApps', { seedboxQbtPassword: '', rememberSeedboxQbtPassword: false, ...more }));
+  assert.equal(cleanup(), 'off');
+  if (process.platform !== 'win32') fs.chmodSync(envFile, 0o644);
+  await connect({ seedboxQbtPassword: 'qbt-pass-1', rememberSeedboxQbtPassword: true });
+  assert.equal(cleanup(), 'off', 'remembering the password is not consent');
+  if (process.platform !== 'win32') assert.equal(fs.statSync(envFile).mode & 0o777, 0o600, 'an older .env becomes private');
+
+  const ups = () => s.docker.commands().filter((c) => c === 'up -d seedbox-pull').length;
+  const on = await connect({ seedboxTorrentCleanup: true });
+  assert.equal(cleanup(), 'on');
+  assert.equal(on.seedbox.torrentCleanup, true);
+  assert.equal(ups(), 1, 'the copy service gets the new setting');
+  await connect({ seedboxTorrentCleanup: true });
+  await connect({});
+  assert.deepEqual([cleanup(), ups()], ['on', 1], 'left alone when unchanged or not mentioned');
+  await connect({ seedboxTorrentCleanup: false });
+  assert.deepEqual([cleanup(), ups()], ['off', 2]);
+});
+
+test('torrent cleanup is refused without a saved password', async (t) => {
+  const s = await seedhostInstall(t);
+  const before = fs.readFileSync(path.join(s.installDir, '.env'), 'utf8');
+  for (const more of [{}, { seedboxQbtPassword: 'used once' }]) {
+    const refused = await s.call('wireApps', { rememberSeedboxQbtPassword: false, ...more, seedboxTorrentCleanup: true });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.error.field, 'seedboxTorrentCleanup');
+  }
+  assert.equal(fs.readFileSync(path.join(s.installDir, '.env'), 'utf8'), before);
+  assert.throws(() => VALIDATORS.wireApps({ seedboxTorrentCleanup: 'yes' }));
 });

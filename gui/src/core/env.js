@@ -20,12 +20,20 @@ const ENV_KEYS = Object.freeze([
   { key: 'SEEDBOX_PULL_INTERVAL', comment: 'Seconds between checks for finished files.' },
   { key: 'SEEDBOX_BW_LIMIT', comment: 'Optional copy speed limit, for example 10M. Empty means no limit. Split fairly across parallel copies.' },
   { key: 'SEEDBOX_PULL_PARALLEL', comment: 'Files copied home at once, 1-4. Default 2; SFTP-only copies are capped at 2.' },
+  { key: 'SEEDBOX_STALL_SECONDS', comment: 'A copy that hardly moves for this many seconds is ended and tried again.' },
+  { key: 'SEEDBOX_HOLD_PARTIAL', comment: 'on = a torrent folder appears here only once all of its files are copied. off = file by file.' },
+  { key: 'SEEDBOX_LOG_NAMES', comment: 'off = leave file and torrent names out of the copy log.' },
+  { key: 'SEEDBOX_DNS', comment: 'Optional DNS server for the copy service, for example 1.1.1.1. Empty means the one this computer uses.' },
   { key: 'SEEDBOX_REMOTE_CLEANUP_DAYS', comment: 'Delete copied files from the seedbox after this many days, even if still seeding. Empty means off.' },
-  { key: 'SEEDBOX_CLEANUP_RATIO', comment: 'A stopped torrent is deleted from the seedbox at this ratio or after this many days of seeding, whichever comes first, once every file is copied home.' },
+  { key: 'SEEDBOX_TORRENT_CLEANUP', comment: 'on = DELETE stopped torrents and their files from the seedbox at this ratio or after this many days of seeding, whichever comes first, once every file is copied home. off = never.' },
+  { key: 'SEEDBOX_CLEANUP_RATIO' },
   { key: 'SEEDBOX_CLEANUP_SEED_DAYS' },
+  { key: 'SEEDBOX_CLEANUP_GRACE_HOURS', comment: 'Hours a copy must have been here before the original may be deleted, so that it can be imported first. on = also check the copy against its hash.' },
+  { key: 'SEEDBOX_VERIFY_HASH' },
+  { key: 'SEEDBOX_STAGING_CLEANUP_DAYS', comment: 'Delete the local copy in data/torrents after this many days, if the library holds a second full copy of it. Empty means off.' },
   { key: 'SEEDBOX_QBT_URL', comment: 'The seedbox qBittorrent address and user, for connecting the apps and for torrent cleanup.' },
   { key: 'SEEDBOX_QBT_USERNAME' },
-  { key: 'SEEDBOX_QBT_PASSWORD', comment: 'Only filled when you tick remember in Connect my apps. Torrent cleanup needs it. Anyone who can read this file can sign in to the seedbox qBittorrent.' },
+  { key: 'SEEDBOX_QBT_PASSWORD', comment: 'Only filled when you tick remember in Connect my apps. Torrent cleanup needs it, but it does not turn that on. Anyone who can read this file can sign in to the seedbox qBittorrent.' },
   { key: 'SEEDBOX_HTTP_BASE', comment: 'Optional segmented HTTPS copy home (basic auth, range requests). All three HTTP settings must be set, otherwise copies use SFTP.' },
   { key: 'SEEDBOX_HTTP_USER' },
   { key: 'SEEDBOX_HTTP_PASSWORD', comment: 'The qBittorrent password, unless your seedbox has a different one for downloads. Anyone who can read this file can download from the seedbox over HTTPS.' },
@@ -189,9 +197,17 @@ function defaultsForPlatform({ platform = process.platform, uid, gid, timeZone }
     SEEDBOX_PULL_INTERVAL: '300',
     SEEDBOX_BW_LIMIT: '',
     SEEDBOX_PULL_PARALLEL: '2',
+    SEEDBOX_STALL_SECONDS: '600',
+    SEEDBOX_HOLD_PARTIAL: 'on',
+    SEEDBOX_LOG_NAMES: 'on',
+    SEEDBOX_DNS: '',
     SEEDBOX_REMOTE_CLEANUP_DAYS: '',
+    SEEDBOX_TORRENT_CLEANUP: 'off',
     SEEDBOX_CLEANUP_RATIO: '1.5',
     SEEDBOX_CLEANUP_SEED_DAYS: '3.5',
+    SEEDBOX_CLEANUP_GRACE_HOURS: '48',
+    SEEDBOX_VERIFY_HASH: 'off',
+    SEEDBOX_STAGING_CLEANUP_DAYS: '',
     SEEDBOX_QBT_URL: '',
     SEEDBOX_QBT_USERNAME: '',
     SEEDBOX_HTTP_BASE: '',
@@ -325,6 +341,12 @@ const SECRET_PATTERN = new RegExp(
   'gi',
 );
 
+// Sign-in details other programs print: request headers, names such as password=
+// or "token": in web addresses and JSON, and https://user:password@host.
+const HEADER_PATTERN = /((?:authorization|cookie|x-api-key)\\?["']?[^\S\r\n]*[:=,][^\S\r\n]*)("(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|[^\r\n"']+)/gi;
+const NAMED_PATTERN = /((?:password|passwd|passphrase|api[_-]?key|token|secret)\\?["']?[^\S\r\n]*[=:][^\S\r\n]*)("(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|[^\s&,;"'}\]]+)/gi;
+const ADDRESS_PATTERN = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@"']*:)[^\s/@"']+(?=@)/gi;
+
 /** Remove secrets from text before it is shown, logged or exported. */
 function redactSecrets(text, secretValues = []) {
   let result = String(text ?? '');
@@ -334,7 +356,8 @@ function redactSecrets(text, secretValues = []) {
     .filter((s) => typeof s === 'string' && s.length >= 4)
     .sort((a, b) => b.length - a.length);
   for (const secret of secrets) result = result.split(secret).join(REDACTED);
-  return result.replace(SECRET_PATTERN, `$1${REDACTED}`);
+  return [SECRET_PATTERN, HEADER_PATTERN, ADDRESS_PATTERN].reduce((t, pattern) => t.replace(pattern, `$1${REDACTED}`), result)
+    .replace(NAMED_PATTERN, (all, name, value) => (value.startsWith('[hidden') ? all : `${name}${REDACTED}`));
 }
 
 module.exports = {

@@ -10,6 +10,14 @@ const { ENV_KEYS } = require('./env');
 const MIN_COMPOSE_VERSION = '2.24.0';
 const ALLOWED_SUBCOMMANDS = Object.freeze(['up', 'down', 'ps', 'pull', 'logs', 'restart', 'config']);
 const CHECK_TIMEOUT_MS = 15_000;
+// Longest a command may take. A stuck Docker must not leave the app waiting for
+// ever, but starting waits for health checks and stopping for a clean shutdown.
+const MINUTE = 60_000;
+const COMPOSE_TIMEOUT_MS = Object.freeze({
+  ps: MINUTE, logs: MINUTE, config: MINUTE, down: 15 * MINUTE, restart: 15 * MINUTE, up: 30 * MINUTE,
+});
+// Downloads take as long as they take, so a pull only has to keep reporting.
+const PULL_SILENCE_MS = 15 * MINUTE;
 // Followed logs can run for days, so only the most recent output is kept.
 const MAX_CAPTURE = 5_000_000;
 
@@ -49,6 +57,8 @@ function createDockerClient({
   execFileImpl = childProcess.execFile,
   spawnImpl = childProcess.spawn,
   env = dockerEnv(),
+  composeTimeouts = COMPOSE_TIMEOUT_MS,
+  pullSilenceMs = PULL_SILENCE_MS,
 } = {}) {
   /** Never rejects: resolves {ok, stdout, stderr, error}. */
   function run(args) {
@@ -94,7 +104,7 @@ function createDockerClient({
 
   /**
    * Run `docker compose <args>` in installDir. Resolves {ok, code, stdout,
-   * stderr} for any exit code; rejects if it cannot start or is aborted.
+   * stderr} for any exit code; rejects if it cannot start, is aborted or hangs.
    */
   async function compose(installDir, args, { onLine, signal } = {}) {
     if (!Array.isArray(args) || !args.every((a) => typeof a === 'string')) {
@@ -108,6 +118,18 @@ function createDockerClient({
         cwd: installDir, env, signal, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
       });
       const captured = { stdout: '', stderr: '' };
+      const following = args[0] === 'logs' && args.some((a) => a === '-f' || a === '--follow');
+      const limit = args[0] === 'pull' ? pullSilenceMs : composeTimeouts[args[0]];
+      let timer = null;
+      const startTimer = () => {
+        clearTimeout(timer);
+        if (!limit || following) return;
+        timer = setTimeout(() => {
+          child.kill?.();
+          reject(new Error(`docker compose ${args[0]} did not finish in time, so it was stopped`));
+        }, limit);
+      };
+      startTimer();
       const flushers = ['stdout', 'stderr'].map((name) => {
         let pending = '';
         const emit = (line) => {
@@ -117,6 +139,7 @@ function createDockerClient({
         };
         child[name].setEncoding('utf8');
         child[name].on('data', (chunk) => {
+          if (args[0] === 'pull') startTimer();
           captured[name] = (captured[name] + chunk).slice(-MAX_CAPTURE);
           const lines = (pending + chunk).split('\n');
           pending = lines.pop();
@@ -125,6 +148,7 @@ function createDockerClient({
         return () => emit(pending);
       });
       child.on('error', (error) => {
+        clearTimeout(timer);
         // Node also reports ENOENT for "docker" when the folder is missing.
         if (error.code === 'ENOENT' && !fs.existsSync(installDir)) {
           reject(new Error(`The install folder does not exist: ${installDir}`));
@@ -133,6 +157,7 @@ function createDockerClient({
         }
       });
       child.on('close', (code) => {
+        clearTimeout(timer);
         flushers.forEach((flush) => flush());
         resolve({ ok: code === 0, code, ...captured });
       });

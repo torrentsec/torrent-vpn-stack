@@ -474,3 +474,15 @@ test('live pull status reflects partials and ledger over a stale status file', a
   const live = await livePullStatus(configDir, dataDir);
   assert.deepEqual(live, { copying: true, copyingBytes: 4321, partialCount: 1, ledgerFiles: 2 });
 });
+
+test('a partial file left behind does not count as copying', async (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'data/torrents/tv/.seedbox-pull.hold/Show/S01/.seedbox-pull.partial-1-1');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, 'abc');
+  const copying = async () => (await install.livePullStatus(path.join(dir, 'config'), path.join(dir, 'data'))).copying;
+  assert.equal(await copying(), true);
+  const old = new Date(Date.now() - 3600e3);
+  fs.utimesSync(file, old, old);
+  assert.equal(await copying(), false);
+});

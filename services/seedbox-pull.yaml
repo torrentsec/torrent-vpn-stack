@@ -4,15 +4,14 @@
 # on. What it does and when is described in scripts/seedbox-pull.sh.
 services:
   seedbox-pull:
-    extends: { file: services/_base.yaml, service: base }
+    # Uses this computer's own DNS. If that cannot find the seedbox reliably, set
+    # SEEDBOX_DNS to a server such as 1.1.1.1; it then sees every lookup made here.
+    extends: { file: services/_base.yaml, service: "base${SEEDBOX_DNS:+-seedbox-dns}" }
     image: rclone/rclone:1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134 # pinned by digest; bumped with Stack Setup releases
     container_name: seedbox-pull
     # Your user, so Sonarr and Radarr can hardlink the files. It must also be
     # able to read the SSH key.
     user: ${PUID:-1000}:${PGID:-1000}
-    # Router/AdGuard DNS intermittently fails external lookups; seedbox
-    # hostname resolution must not depend on it.
-    dns: [1.1.1.1, 9.9.9.9]
     entrypoint: [/bin/sh, /usr/local/bin/seedbox-pull.sh]
     environment:
       UMASK: ${UMASK:-002}
@@ -24,15 +23,30 @@ services:
       SEEDBOX_BW_LIMIT: ${SEEDBOX_BW_LIMIT:-}
       # Files copied at once (default 2, cap 4; SFTP-only cap 2).
       SEEDBOX_PULL_PARALLEL: ${SEEDBOX_PULL_PARALLEL:-2}
-      # Deletes pulled files by age, even if still seeding. Empty means off.
+      # Seconds without real progress after which a copy is ended and retried.
+      SEEDBOX_STALL_SECONDS: ${SEEDBOX_STALL_SECONDS:-600}
+      # Show a torrent folder only once all of its files are here. off = one by one.
+      SEEDBOX_HOLD_PARTIAL: ${SEEDBOX_HOLD_PARTIAL:-on}
+      # off = leave file and torrent names out of this container's log.
+      SEEDBOX_LOG_NAMES: ${SEEDBOX_LOG_NAMES:-on}
+      # Deletes pulled files from the seedbox by age, even if still seeding.
+      # Empty means off.
       SEEDBOX_REMOTE_CLEANUP_DAYS: ${SEEDBOX_REMOTE_CLEANUP_DAYS:-}
-      # A stopped torrent is deleted at this ratio or after this many days of
-      # seeding, whichever comes first, once every file is copied home. See
-      # docs/seedbox.md.
+      # Only "on" lets stopped torrents be deleted from the seedbox, at this ratio
+      # or after this many days of seeding, whichever comes first, once every
+      # file is copied home. See docs/seedbox.md.
+      SEEDBOX_TORRENT_CLEANUP: ${SEEDBOX_TORRENT_CLEANUP:-off}
       SEEDBOX_CLEANUP_RATIO: ${SEEDBOX_CLEANUP_RATIO:-1.5}
       SEEDBOX_CLEANUP_SEED_DAYS: ${SEEDBOX_CLEANUP_SEED_DAYS:-3.5}
+      # Before either deletes anything: hours a copy must have been here, and
+      # whether to check its hash again.
+      SEEDBOX_CLEANUP_GRACE_HOURS: ${SEEDBOX_CLEANUP_GRACE_HOURS:-48}
+      SEEDBOX_VERIFY_HASH: ${SEEDBOX_VERIFY_HASH:-off}
+      # Deletes local copies this many days old that the library holds as a
+      # second full copy. Empty means off.
+      SEEDBOX_STAGING_CLEANUP_DAYS: ${SEEDBOX_STAGING_CLEANUP_DAYS:-}
       # Sign-in for torrent cleanup. The password is only present when it was
-      # remembered in Connect my apps; without it no torrent is deleted.
+      # remembered in Connect my apps. On its own it deletes nothing.
       SEEDBOX_QBT_URL: ${SEEDBOX_QBT_URL:-}
       SEEDBOX_QBT_USERNAME: ${SEEDBOX_QBT_USERNAME:-}
       SEEDBOX_QBT_PASSWORD: ${SEEDBOX_QBT_PASSWORD:-}
@@ -48,6 +62,8 @@ services:
       # on unused paths outside /data. See services/radarr.yaml.
       - ${MOVIES_DATA_DIR:-${DATA_DIR:-./data}}/torrents/movies:/${MOVIES_DATA_DIR:+data/}torrents/movies
       - ${TV_DATA_DIR:-${DATA_DIR:-./data}}/torrents/tv:/${TV_DATA_DIR:+data/}torrents/tv
+      # Read only, to see what has been imported (SEEDBOX_STAGING_CLEANUP_DAYS).
+      - ${DATA_DIR:-./data}/media:/library:ro
       # Ledger, known_hosts and status.
       - ${CONFIG_DIR:-./config}/seedbox-pull:/state
       - ./scripts/seedbox-pull.sh:/usr/local/bin/seedbox-pull.sh:ro
@@ -60,9 +76,9 @@ services:
         bind:
           create_host_path: false
     healthcheck:
-      # The pull loop is PID 1 and its state folder must stay writable.
-      # A long copy is healthy, so this does not check copy progress.
-      test: [CMD-SHELL, "grep -q seedbox-pull /proc/1/cmdline && test -w /state"]
+      # The pull loop is PID 1, its state folder must stay writable, and it keeps
+      # promising a next sign of life. A long copy is healthy while it moves.
+      test: [CMD-SHELL, "grep -q seedbox-pull /proc/1/cmdline && test -w /state && test \"$$(cat /state/heartbeat)\" -ge \"$$(date +%s)\""]
       interval: 60s
       timeout: 5s
       start_period: 30s

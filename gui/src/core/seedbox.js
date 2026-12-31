@@ -258,11 +258,51 @@ function parsePullStatus(text = '') {
   if (!values.last_run) return null;
   return {
     lastRun: values.last_run,
+    lastSuccess: values.last_success || (values.result === 'ok' ? values.last_run : ''),
+    interval: Number(values.interval) || 300,
     result: values.result || '',
     filesPulled: Number(values.files_pulled) || 0,
     totalPulled: Number(values.total_pulled) || 0,
     lastError: values.last_error || '',
   };
+}
+
+/** "5 minutes ago", from a time in the status file. Empty if there is none. */
+function agoWords(time, now = Date.now()) {
+  const seconds = Math.max(0, (now - Date.parse(time)) / 1000);
+  if (!Number.isFinite(seconds)) return '';
+  const [count, unit] = seconds < 3600 ? [seconds / 60, 'minute'] : seconds < 172800 ? [seconds / 3600, 'hour'] : [seconds / 86400, 'day'];
+  const whole = Math.floor(count);
+  if (whole < 1) return 'just now';
+  return `${whole} ${unit}${whole === 1 ? '' : 's'} ago`;
+}
+
+/**
+ * What may be said about copying from the seedbox. Files copied in the past
+ * prove nothing about now: only a copy that is moving at this moment outweighs a
+ * failed check, and an old result does not count as success.
+ * state: copying, ok, failed, stale or none.
+ */
+function describePull(status, live = null, now = Date.now()) {
+  const copied = live?.ledgerFiles ?? status?.totalPulled ?? 0;
+  const files = `${copied} ${copied === 1 ? 'file' : 'files'} copied so far.`;
+  const success = agoWords(status?.lastSuccess, now);
+  const since = success ? `Last success: ${success}.` : 'No check has succeeded yet.';
+  if (live?.copying) return { state: 'copying', ok: true, text: 'Copying now', detail: `Copying home from your seedbox now. ${files}` };
+  if (!status?.lastRun) {
+    return { state: 'none', ok: false, text: 'Not confirmed', detail: 'No successful check yet. The first one can take a few minutes.' };
+  }
+  if (status.result !== 'ok') {
+    return {
+      state: 'failed', ok: false, text: 'Not working',
+      detail: `The last check failed: ${status.lastError || 'no reason was given'}${/[.!?]$/.test(status.lastError) ? '' : '.'} ${since} ${files}`,
+    };
+  }
+  const limit = Math.max(3 * (status.interval || 300), 1800) * 1000;
+  if (!(now - Date.parse(status.lastRun) <= limit)) {
+    return { state: 'stale', ok: false, text: 'Not confirmed', detail: `No check has finished lately. ${since} ${files}` };
+  }
+  return { state: 'ok', ok: true, text: 'Copying works', detail: `Last checked ${agoWords(status.lastRun, now)}. ${files}` };
 }
 
 module.exports = {
@@ -276,4 +316,5 @@ module.exports = {
   rememberedSignIn,
   generateSeedboxKey,
   parsePullStatus,
+  describePull,
 };

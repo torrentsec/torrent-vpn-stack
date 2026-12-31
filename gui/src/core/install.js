@@ -13,7 +13,7 @@ const {
   DEFAULT_PROVIDER, portCheck, portVerdict, providerFromEnv, validateProviderChoices, validateProviderEnv, warningsForChoices,
 } = require('./providers');
 const { parseComposePs } = require('./docker');
-const { cleanupLimits, hasSeparateHttpPassword, parsePullStatus, validateSeedbox } = require('./seedbox');
+const { cleanupLimits, describePull, hasSeparateHttpPassword, parsePullStatus, validateSeedbox } = require('./seedbox');
 const { overrideStagingDirs, overrideMounts } = require('./staging');
 
 // Same layout as scripts/setup.sh.
@@ -83,6 +83,19 @@ async function readMarker(dir, fsImpl = fsp) {
 }
 
 const readEnvText = (dir, fsImpl = fsp) => unlessMissing(fsImpl.readFile(path.join(dir, '.env'), 'utf8'), '');
+
+/**
+ * Write then rename: the secrets are never readable by others, also when the
+ * old file was, and a crash cannot leave a half-written .env.
+ */
+async function writeEnvText(dir, text, fsImpl = fsp) {
+  const envFile = path.join(dir, '.env');
+  const temporary = `${envFile}.tmp`;
+  await fsImpl.rm(temporary, { force: true });
+  await fsImpl.writeFile(temporary, text, { mode: 0o600, flag: 'wx' });
+  await fsImpl.chmod(temporary, 0o600).catch(() => {}); // not every drive supports modes
+  await fsImpl.rename(temporary, envFile);
+}
 
 /** Work out what an install involves without touching the disk. */
 function planInstall(choices = {}) {
@@ -155,28 +168,33 @@ function storageDirs(dir, env) {
   };
 }
 
+// A partial file that has not grown for this long was left behind, not copied.
+const ACTIVE_PARTIAL_MS = 10 * 60 * 1000;
+
 /**
  * Live seedbox-pull evidence: partial files being written right now and
  * files already in the ledger. The status file is only written at the end
  * of a cycle, so mid-copy it can be hours stale with an old error; this is
  * what the dashboard should believe.
  */
-async function livePullStatus(configDir, dataDir, stagingDirs = []) {
+async function livePullStatus(configDir, dataDir, stagingDirs = [], now = Date.now()) {
   const ledger = await unlessMissing(
     fs.promises.readFile(path.join(configDir, 'seedbox-pull', 'ledger.tsv'), 'utf8'), '');
   const ledgerFiles = ledger.split('\n').filter((line) => line.trim()).length;
   let partialCount = 0;
   let copyingBytes = 0;
   const walk = async (dir, depth) => {
-    if (depth > 4) return;
+    if (depth > 6) return;
     let entries;
     try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return; }
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) await walk(full, depth + 1);
       else if (entry.name.startsWith('.seedbox-pull.partial-')) {
+        const stat = await fs.promises.stat(full).catch(() => null);
+        if (!stat || now - stat.mtimeMs > ACTIVE_PARTIAL_MS) continue;
         partialCount += 1;
-        copyingBytes += (await fs.promises.stat(full).catch(() => ({ size: 0 }))).size;
+        copyingBytes += stat.size;
       }
     }
   };
@@ -262,14 +280,7 @@ async function writeInstall({
     await fsImpl.rm(overrideFile, { force: true }).catch(() => {});
   }
 
-  // Write then rename: the secrets are never readable by others, and a crash
-  // cannot leave a half-written .env.
-  const envFile = path.join(dir, '.env');
-  const temporary = `${envFile}.tmp`;
-  await fsImpl.rm(temporary, { force: true });
-  await fsImpl.writeFile(temporary, nextEnvText, { mode: 0o600, flag: 'wx' });
-  await fsImpl.chmod(temporary, 0o600).catch(() => {}); // not every drive supports modes
-  await fsImpl.rename(temporary, envFile);
+  await writeEnvText(dir, nextEnvText, fsImpl);
 
   const { configDir, dataDir, stagingDirs } = storageDirs(dir, env);
   const folders = [
@@ -348,7 +359,8 @@ async function readInstall(installDir) {
     : null;
   if (mode === 'seedbox') {
     const live = await livePullStatus(configDir, dataDir, stagingDirs);
-    pullStatus = { ...(pullStatus ?? { lastRun: null, result: '', filesPulled: 0, totalPulled: 0, lastError: '' }), live };
+    const view = describePull(pullStatus, live);
+    pullStatus = { ...(pullStatus ?? { lastRun: null, result: '', filesPulled: 0, totalPulled: 0, lastError: '' }), live, view };
   }
   return {
     installDir: dir,
@@ -369,6 +381,7 @@ async function readInstall(installDir) {
         remoteDir: env.SEEDBOX_REMOTE_DIR || '', qbtUrl: env.SEEDBOX_QBT_URL || '',
         qbtUsername: env.SEEDBOX_QBT_USERNAME || '',
         qbtPasswordRemembered: Boolean(env.SEEDBOX_QBT_PASSWORD),
+        torrentCleanup: env.SEEDBOX_TORRENT_CLEANUP === 'on',
         httpBase: env.SEEDBOX_HTTP_BASE || '', httpUser: env.SEEDBOX_HTTP_USER || '',
         httpPasswordSeparate: hasSeparateHttpPassword(env),
         httpStreams: Math.min(16, Number(env.SEEDBOX_HTTP_STREAMS) || 16),
@@ -421,13 +434,6 @@ async function isReachable(url, fetchImpl) {
   }
 }
 
-/** Direct evidence copying works: a partial file, or ledger entries. */
-async function pullEvidence(configDir, dataDir, stagingDirs) {
-  const live = await livePullStatus(configDir, dataDir, stagingDirs);
-  if (live.copying) return 'copying';
-  return live.ledgerFiles ? 'copied' : null;
-}
-
 /**
  * Check a seedbox install. The verdict is never "protected": downloads happen
  * on the seedbox, and files are copied here over an encrypted SSH connection.
@@ -449,28 +455,17 @@ async function verifySeedboxInstall({ docker, installDir, sleepImpl, attempts })
     const status = parsePullStatus(await unlessMissing(
       fs.promises.readFile(path.join(configDir, 'seedbox-pull', 'status'), 'utf8'), '',
     ));
-    // The status file is only written at the end of a copy cycle, so a
-    // long copy (or a cycle that hit a transient error) leaves it stale
-    // or 'error' while copying is plainly working. A partial file being
-    // written, or a ledger with copied files, is direct evidence.
-    const evidence = running('seedbox-pull') ? await pullEvidence(configDir, dataDir, stagingDirs) : null;
-    const pullOk = running('seedbox-pull') && (status?.result === 'ok' || Boolean(evidence));
+    const pull = running('seedbox-pull')
+      ? describePull(status, await livePullStatus(configDir, dataDir, stagingDirs))
+      : { ok: false, detail: 'The copy service is not running.' };
+    const pullOk = pull.ok;
     const checks = [
       {
         id: 'services', label: 'Apps are running', ok: missing.length === 0,
         detail: missing.length ? `Not running yet: ${missing.join(', ')}.` : 'Every app you chose is running.',
       },
       {
-        id: 'seedbox-pull', label: 'Copying from your seedbox works', ok: pullOk,
-        detail: pullOk
-          ? evidence === 'copying'
-            ? 'Copying home from your seedbox now.'
-            : evidence === 'copied'
-              ? 'Files have been copied home from your seedbox.'
-              : `Last checked ${status.lastRun}. ${status.totalPulled} files copied so far.`
-          : status?.lastError
-            ? `The last check failed: ${status.lastError}`
-            : 'No successful check yet. The first one can take a few minutes.',
+        id: 'seedbox-pull', label: 'Copying from your seedbox works', ok: pullOk, detail: pull.detail,
       },
     ];
     result = {
@@ -861,6 +856,7 @@ module.exports = {
   verifyInstall,
   livePullStatus,
   writeInstall,
+  writeEnvText,
   refreshStackFiles,
   auditAccumulation,
   cleanAccumulation,

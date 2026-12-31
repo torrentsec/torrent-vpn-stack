@@ -73,7 +73,7 @@ const normName = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' '
  */
 function mapContainerPath(containerPath, mounts = []) {
   const target = String(containerPath ?? '').replace(/\\/g, '/');
-  if (!target.startsWith('/')) return null;
+  if (!target.startsWith('/') || target.split('/').includes('..')) return null;
   let best = null;
   for (const mount of mounts) {
     const t = String(mount.target ?? '').replace(/\/+$/, '') || '/';
@@ -347,7 +347,7 @@ async function partialFiles(dataDir, stagingDirs, fsImpl) {
   if (!dataDir) return [];
   const found = [];
   const walk = async (dir, depth) => {
-    if (depth > 4) return;
+    if (depth > 6) return;
     let entries;
     try {
       entries = await fsImpl.readdir(dir, { withFileTypes: true });

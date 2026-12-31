@@ -421,11 +421,13 @@ including the root folders, stays the same.
 | Sonarr/Radarr/Lidarr | Settings → Download Clients → qBittorrent | The seedbox's qBittorrent host, port, username and password. Turn on **Use SSL** if its address starts with `https`, and put any path after the host in **URL Base**. Category `tv` / `movies` / `music`. |
 | Sonarr/Radarr/Lidarr | Settings → Download Clients → Remote Path Mappings | **Host:** the same host as above. **Remote Path:** the completed folder as qBittorrent shows it, such as `/downloads/completed/`. **Local Path:** `/data/torrents/` |
 
-`SEEDBOX_QBT_URL` and `SEEDBOX_QBT_USERNAME` in `.env` note that address and
-user for the desktop app's wiring; `SEEDBOX_QBT_PASSWORD` is present only if
-you ticked Remember in Connect my apps. Compose does not use them; the pull
-service uses the derived `SEEDBOX_HTTP_*` settings. Use an `https` address,
-because the password is sent over the internet.
+`SEEDBOX_QBT_URL` and `SEEDBOX_QBT_USERNAME` in `.env` hold that address and
+user. The desktop app uses them to connect your apps, and the pull service uses
+them for [torrent cleanup](docs/seedbox.md) if you turn that on.
+`SEEDBOX_QBT_PASSWORD` is present only if you ticked Remember in Connect my apps
+or typed it there. Saving it deletes nothing by itself. The address must start
+with `https://`, because the password is sent over the internet; plain `http://`
+addresses are refused.
 
 ### How pulling works
 
@@ -450,13 +452,17 @@ because the password is sent over the internet.
   than re-entering passwords. Passwords containing `$`, `#`, quotes, spaces
   or backslashes are quoted safely in `.env` by the app.
   Listing and remote cleanup always stay on SFTP. If an HTTPS copy fails —
-  wrong password, no range support, different provider layout — that cycle
-  falls back to SFTP automatically and the log says so; nothing is lost, the
-  copy is just slower. Partial settings (some but not all three) leave HTTPS
+  wrong password, no range support, different provider layout — the rest of that
+  cycle uses SFTP and the log says so; nothing is lost, the copy is just slower.
+  If it fails again in the next cycle, HTTPS is left alone for ten minutes, then
+  longer each time up to six hours, so that a wrong password does not lock your
+  account. Restarting `seedbox-pull` tries it again at once. Only `https://`
+  addresses are used. Partial settings (some but not all three) leave HTTPS
   off. The password lives in `.env`, so treat that file as a secret.
 - **Smart copy scheduling.** Up to `SEEDBOX_PULL_PARALLEL` files copy at
-  once (default 2, max 4; SFTP-only is capped at 2 because providers limit
-  simultaneous SSH sessions, and SFTP always uses one stream per file).
+  once (default 2, max 4; SFTP is capped at 2, also when HTTPS copies fall back
+  to it, because providers limit simultaneous SSH sessions, and it always uses
+  one stream per file).
   Small files (under 16 MB) go first on a single stream; large files follow
   largest-first, so one huge file does not become the straggler. HTTPS
   streams adapt AIMD-style: start at 4, measure each large file's
@@ -477,27 +483,38 @@ because the password is sent over the internet.
   modification time changes on the seedbox. To pull one again yourself, delete
   its line from the ledger.
 - **Copied, not moved.** Files stay on the seedbox and keep seeding.
-- **Remote cleanup is off by default.** Nothing is deleted from the seedbox
-  unless you set `SEEDBOX_REMOTE_CLEANUP_DAYS`. Then files that were pulled *and*
-  were last modified more than that many days ago are deleted, **even if they are
-  still seeding**, so choose a number longer than you want to seed. Files that
-  were not pulled are never deleted.
-- **Delete after copy, once ratio is met (recommended pattern).** Set the
-  seedbox qBittorrent to stop seeding at your ratio limit (for example 1.5),
-  and only delete a torrent and its files when three things are all true:
-  ratio reached, torrent stopped/paused, and every file is recorded in
-  `ledger.tsv` (copied home). `SEEDBOX_REMOTE_CLEANUP_DAYS` is the simpler
-  built-in version — age-based, and it deletes even while seeding — so pick
-  a period longer than you want to seed, or leave it off and clean up by
-  ratio yourself.
+- **Whole torrents only.** When several files of one torrent folder
+  (`tv/Some Show/…`) are waiting, they are gathered in a hidden
+  `.seedbox-pull.hold` folder and appear together once all are here, so half a
+  season is never imported. `SEEDBOX_HOLD_PARTIAL=off` shows files one by one.
+  This works for torrents inside a category folder such as `tv` or `movies`.
+- **Stuck and failing copies.** A copy that hardly moves for ten minutes
+  (`SEEDBOX_STALL_SECONDS`) is ended and tried again. A file that keeps failing
+  waits longer each time, up to six hours, and the status keeps saying so.
+- **Nothing is deleted unless you turn it on.** There are three separate
+  settings, all off by default, described in [docs/seedbox.md](docs/seedbox.md):
+  - `SEEDBOX_TORRENT_CLEANUP=on`, or its own checkbox in Connect my apps,
+    deletes a stopped torrent **and its files** from the seedbox once it has
+    seeded enough and every file is home.
+  - `SEEDBOX_REMOTE_CLEANUP_DAYS` deletes pulled files from the seedbox by age,
+    **even if they are still seeding**, so choose a number longer than you want
+    to seed.
+  - `SEEDBOX_STAGING_CLEANUP_DAYS` deletes the copy in `data/torrents` on this
+    computer once your library holds an identical one.
+
+  Before anything is deleted from the seedbox, each file must have been here for
+  48 hours (`SEEDBOX_CLEANUP_GRACE_HOURS`) and still be here with the right size.
 - **Sonarr and Radarr may wait.** They see a download finish on the seedbox
   before it has been copied, and may warn that no files were found until it
   arrives.
 - **Local copies stay** in `data/torrents/`, even if an app removes the torrent
   from the seedbox. Imported files are hardlinks, so they use no extra space
-  until you delete the one in `data/media/`.
+  until you delete the one in `data/media/`. With downloads on
+  [separate drives](#downloads-on-separate-drives) they are full second copies;
+  `SEEDBOX_STAGING_CLEANUP_DAYS` can clear those.
 
-`config/seedbox-pull/status` shows the result of the last check.
+`config/seedbox-pull/status` shows the result of the last check and when copying
+last worked.
 
 ## Choosing services
 
@@ -736,8 +753,16 @@ All settings live in `.env`. The full list with comments is in
 | `SEEDBOX_KEY_FILE` | `./config/seedbox-pull/id_ed25519` | SSH private key on this computer, without a passphrase. |
 | `SEEDBOX_PULL_INTERVAL` | `300` | Seconds to wait between checks for new files. |
 | `SEEDBOX_BW_LIMIT` | *(empty)* | Speed limit in bytes per second, such as `10M`. Empty means no limit. |
+| `SEEDBOX_STALL_SECONDS` | `600` | A copy that hardly moves for this long is ended and tried again. |
+| `SEEDBOX_HOLD_PARTIAL` | `on` | Show a torrent folder only once all of its files are here. `off` = file by file. |
+| `SEEDBOX_LOG_NAMES` | `on` | `off` leaves file and torrent names out of the `seedbox-pull` log and status. Errors while listing the seedbox can still name a folder. |
+| `SEEDBOX_DNS` | *(empty)* | DNS server for `seedbox-pull` only, such as `1.1.1.1`. Empty means the one this computer uses. |
 | `SEEDBOX_REMOTE_CLEANUP_DAYS` | *(empty: off)* | Deletes pulled files from the seedbox once they are older than this many days. |
-| `SEEDBOX_QBT_URL` / `SEEDBOX_QBT_USERNAME` | *(empty)* | Your own note of the seedbox's qBittorrent sign-in. Not used by Compose. |
+| `SEEDBOX_TORRENT_CLEANUP` | `off` | `on` deletes stopped torrents and their files from the seedbox at `SEEDBOX_CLEANUP_RATIO` (`1.5`) or after `SEEDBOX_CLEANUP_SEED_DAYS` (`3.5`). See [docs/seedbox.md](docs/seedbox.md). |
+| `SEEDBOX_CLEANUP_GRACE_HOURS` | `48` | Hours a copy must have been here before either setting above deletes the original. |
+| `SEEDBOX_VERIFY_HASH` | `off` | `on` records a hash of each copy and checks it again before the original is deleted. |
+| `SEEDBOX_STAGING_CLEANUP_DAYS` | *(empty: off)* | Deletes local copies in `data/torrents` this many days old once `data/media` holds an identical second copy. |
+| `SEEDBOX_QBT_URL` / `SEEDBOX_QBT_USERNAME` / `SEEDBOX_QBT_PASSWORD` | *(empty)* | The seedbox's qBittorrent sign-in, for connecting the apps and for torrent cleanup. |
 | `SEEDBOX_HTTP_BASE` / `SEEDBOX_HTTP_USER` / `SEEDBOX_HTTP_PASSWORD` | *(empty)* | Optional segmented HTTPS copy home, e.g. `https://host/<user>/downloads`. All three or copies use SFTP; HTTPS failure falls back to SFTP. The user and password can differ from the qBittorrent ones. Passwords with `$`/`#` are single-quoted in `.env` by the app; quote them yourself if editing by hand. |
 | `SEEDBOX_HTTP_STREAMS` | `16` | Ceiling for adaptive HTTPS range streams, 1-16. Starts at 4. |
 | `SEEDBOX_PULL_PARALLEL` | `2` | Files copied home at once, 1-4. SFTP-only capped at 2. |
@@ -834,7 +859,7 @@ show correctly.
 | Seedbox copy fails part-way with `input/output error` at about 4 GB | The staging drive is FAT32, which caps files at 4 GB. Reformat it exFAT (Mac + Windows) or NTFS (Windows only), or move staging to another drive. See [Downloads on separate drives](#downloads-on-separate-drives). |
 | Seedbox HTTPS copies always 401 and fall back to SFTP, even with the right password | Update Stack Setup: before v1.0.5 the copier passed credentials rclone's http backend ignores. Also check whether your seedbox uses a separate downloads password (Connect my apps → **Downloads password (if different)**). |
 | Seedbox copy fails at the very end with `chtimes: operation not permitted` | Windows-mounted folders reject setting modification times. Current `seedbox-pull` passes `--local-no-set-modtime`; update the script/container. Note `--no-update-modtime` alone does not fix new copies. |
-| Seedbox copies intermittently fail to resolve the host | Router/AdGuard DNS can fail intermittently from containers. `seedbox-pull` pins `dns: [1.1.1.1, 9.9.9.9]`; keep that override. |
+| Seedbox copies intermittently fail to resolve the host | Router/AdGuard DNS can fail intermittently from containers. Set `SEEDBOX_DNS=1.1.1.1` in `.env`, then run `docker compose up -d`. That server then sees the names `seedbox-pull` looks up. |
 | Downloads land in the wrong folder / are not imported | Categories must match exactly: Sonarr/Radarr category names and save paths on the seedbox (`tv`/`movies` or your custom names), plus the remote path mapping host. Check all three. |
 | A Web UI is unreachable from another device | Set `BIND_ADDRESS=0.0.0.0` and run `docker compose up -d`. |
 

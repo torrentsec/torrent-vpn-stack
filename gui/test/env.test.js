@@ -179,3 +179,25 @@ test('a Plex claim token is optional, kept and hidden', () => {
   assert.equal(env.buildEnvValues({ services: ['plex'] }, { PLEX_CLAIM: 'claim-sample' }).PLEX_CLAIM, 'claim-sample');
   assert.ok(!env.redactSecrets('PLEX_CLAIM=claim-sample').includes('claim-sample'));
 });
+
+test('redactSecrets hides sign-in details other programs print', () => {
+  const text = [
+    'GET /x?user=me&password=hunter22&page=2', '{"username":"me","password":"hunter22","ok":true}', 'token: hunter22',
+    'Authorization: Basic aHVudGVyMjI=', '"Authorization":"Bearer hunter22","next":1', 'Set-Cookie: SID=hunter22; path=/',
+    'headers = Authorization,Basic aHVudGVyMjI=', 'https://me:hunter22@seedbox.example.com/x',
+  ].join('\n');
+  const result = env.redactSecrets(text);
+  assert.doesNotMatch(result, /hunter22|aHVudGVyMjI/);
+  for (const kept of ['page=2', '"ok":true', '"next":1', '@seedbox.example.com/x']) assert.ok(result.includes(kept), kept);
+  const plain = 'The password was refused. Authorization is needed at https://seedbox.example.com:443/x';
+  assert.equal(env.redactSecrets(plain), plain);
+});
+
+test('everything that deletes from the seedbox is off by default', () => {
+  const values = env.buildEnvValues({ mode: 'seedbox' }, { SEEDBOX_QBT_PASSWORD: 'saved' });
+  assert.deepEqual([values.SEEDBOX_TORRENT_CLEANUP, values.SEEDBOX_REMOTE_CLEANUP_DAYS, values.SEEDBOX_STAGING_CLEANUP_DAYS], ['off', '', '']);
+  assert.equal(values.SEEDBOX_CLEANUP_GRACE_HOURS, '48');
+  const yaml = fs.readFileSync(path.join(REPO_ROOT, 'services/seedbox-pull.yaml'), 'utf8');
+  assert.match(yaml, /SEEDBOX_TORRENT_CLEANUP: \$\{SEEDBOX_TORRENT_CLEANUP:-off\}/);
+  assert.doesNotMatch(yaml, /^\s+dns:/m, 'this computer\'s own DNS is used unless SEEDBOX_DNS is set');
+});

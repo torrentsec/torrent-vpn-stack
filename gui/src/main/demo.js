@@ -3,7 +3,7 @@
 const path = require('node:path');
 const { KEPT } = require('../core/cleaninstall');
 const { ALWAYS_ON, APP_VERSION, alwaysOnFor, getPreset, getService, serviceUrl } = require('../core/config');
-const { generateSeedboxKey, parseQbtUrl, validateSeedbox } = require('../core/seedbox');
+const { describePull, generateSeedboxKey, parseQbtUrl, validateSeedbox } = require('../core/seedbox');
 const { translateLogLines } = require('../core/errors');
 const { summariseHealth } = require('../core/health');
 const { DEMO_PORT, createMockBackend } = require('../core/mock');
@@ -59,11 +59,16 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
   const activeServices = () => [...alwaysOnFor(mode), ...choices.services];
   const allStopped = () => activeServices().every((id) => stopped.has(id));
 
+  const samplePull = () => {
+    const status = { lastRun: new Date().toISOString(), lastSuccess: new Date().toISOString(), interval: 300, result: 'ok', filesPulled: 2, totalPulled: 42, lastError: '' };
+    return { ...status, view: describePull(status) };
+  };
+
   function summary() {
     return {
       installDir,
       mode,
-      pullStatus: mode === 'seedbox' ? { lastRun: new Date().toISOString(), result: 'ok', filesPulled: 2, totalPulled: 42, lastError: '' } : null,
+      pullStatus: mode === 'seedbox' ? samplePull() : null,
       services: activeServices(),
       settings: {
         ...vpn,
@@ -84,7 +89,7 @@ function createDemoHandlers({ emit, ui, delayMs, homedir }) {
     if (mode === 'seedbox') {
       const verification = {
         verdict: 'seedbox-running', provider: null, pfType: 'seedbox',
-        pullStatus: { lastRun: new Date().toISOString(), result: 'ok', filesPulled: 2, totalPulled: 42, lastError: '' },
+        pullStatus: samplePull(),
         checks: [
           { id: 'services', label: 'Apps are running', ok: true, detail: 'Sample result.', isDemo: true },
           { id: 'seedbox-pull', label: 'Copying from your seedbox works', ok: true, detail: 'Sample result: 42 files copied so far.', isDemo: true },

@@ -655,7 +655,15 @@
               <input type="checkbox" id="wiring-qbt-remember" aria-describedby="wiring-qbt-remember-hint">
               <label for="wiring-qbt-remember">Remember it so I am not asked again</label>
             </div>
-            <p class="hint" id="wiring-qbt-remember-hint">Stored in the .env settings file on this computer. Anyone who can read that file could sign in to your seedbox qBittorrent. Remembering also turns on faster segmented HTTPS copies home, with SFTP as fallback. Unticked, it is used once and forgotten.</p>
+            <p class="hint" id="wiring-qbt-remember-hint">Stored in the .env settings file on this computer. Anyone who can read that file could sign in to your seedbox qBittorrent. Remembering also turns on faster segmented HTTPS copies home, with SFTP as fallback. It does not delete anything. Unticked, it is used once and forgotten.</p>
+          </div>
+          <div class="field">
+            <div class="check-row">
+              <input type="checkbox" id="wiring-torrent-cleanup" aria-describedby="wiring-torrent-cleanup-hint wiring-torrent-cleanup-error">
+              <label for="wiring-torrent-cleanup">Delete finished torrents from the seedbox</label>
+            </div>
+            <p class="hint" id="wiring-torrent-cleanup-hint">Off unless you tick it. When on, a stopped torrent is permanently deleted from your seedbox <strong>together with its files</strong>, once it has seeded enough (ratio 1.5 or 3.5 days, unless you changed that) and every file has been here for 48 hours. That includes torrents you stop by hand. Needs the remembered password above.</p>
+            <p class="field-error" id="wiring-torrent-cleanup-error" hidden></p>
           </div>
           <div class="field">
             <label for="wiring-http-username">Downloads username (if different)</label>

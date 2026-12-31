@@ -1015,6 +1015,8 @@
     const qbtUser = dashboard?.settings?.seedbox?.qbtUsername || state.install?.settings?.seedbox?.qbtUsername;
     if (qbtUser) $('wiring-qbt-username').textContent = qbtUser;
     setFieldError($('wiring-http-username'));
+    setFieldError($('wiring-torrent-cleanup'));
+    $('wiring-torrent-cleanup').checked = Boolean(settings.seedbox?.torrentCleanup);
     showSavedDownloadsSignIn(settings.seedbox);
     $('wiring-message').replaceChildren();
   }
@@ -1030,18 +1032,21 @@
     const button = $('start-wiring');
     setBusy(button, true, 'Connecting…');
     setFieldError($('wiring-http-username'));
+    setFieldError($('wiring-torrent-cleanup'));
     const result = await ask('wireApps', {
       seedboxQbtPassword: $('wiring-qbt-password').value,
       rememberSeedboxQbtPassword: $('wiring-qbt-remember').checked,
       seedboxHttpUsername: $('wiring-http-username').value,
       seedboxHttpPassword: $('wiring-http-password').value,
+      ...($('wiring-seedbox-password').hidden ? {} : { seedboxTorrentCleanup: $('wiring-torrent-cleanup').checked }),
     });
     setBusy(button, false);
-    if (!result.ok && result.error.field === 'seedboxHttpUsername') {
-      // Keep what was typed: only the username needs putting right.
+    const wrong = { seedboxHttpUsername: 'wiring-http-username', seedboxTorrentCleanup: 'wiring-torrent-cleanup' }[result.ok ? '' : result.error.field];
+    if (wrong) {
+      // Keep what was typed: only this field needs putting right.
       $('wiring-message').replaceChildren();
-      setFieldError($('wiring-http-username'), result.error.whatHappened);
-      $('wiring-http-username').focus();
+      setFieldError($(wrong), result.error.whatHappened);
+      $(wrong).focus();
       return;
     }
     $('wiring-qbt-password').value = '';
@@ -1443,27 +1448,12 @@
 
   /** Draws the seedbox rows and returns one line about them for Home. */
   function renderDashboardSeedbox({ seedbox, pullStatus, isDemo }) {
-    const status = pullStatus;
-    const live = status?.live;
-    const copied = live?.ledgerFiles ?? status?.totalPulled ?? 0;
-    let rowStatus = 'unconfirmed';
-    let detail = 'No copy check has finished yet.';
-    let text = 'Not confirmed';
-    if (live?.copying) {
-      // A partial file being written beats a stale status file and its
-      // old error: copying is plainly working right now.
-      rowStatus = 'passed';
-      detail = `Copying home now: ${formatBytes(live.copyingBytes)} copied so far in the current file. ${copied} files copied so far.`;
-      text = 'Copying now';
-    } else if (live?.ledgerFiles > 0 || status?.result === 'ok') {
-      rowStatus = 'passed';
-      detail = status?.lastRun && status.result === 'ok'
-        ? `Last checked ${status.lastRun}. ${copied} files copied so far.`
-        : `${copied} files copied home so far.`;
-      text = 'Copying works';
-    } else if (status) {
-      detail = `Last checked ${status.lastRun}. ${copied} files copied so far.${status.lastError ? ` Last problem: ${status.lastError}` : ''}`;
-    }
+    // The main process decides what may be claimed; see describePull.
+    const live = pullStatus?.live;
+    const view = pullStatus?.view ?? { state: 'none', text: 'Not confirmed', detail: 'No copy check has finished yet.' };
+    const rowStatus = { copying: 'passed', ok: 'passed', failed: 'failed' }[view.state] ?? 'unconfirmed';
+    const detail = live?.copying ? `${view.detail} ${formatBytes(live.copyingBytes)} of the current file is here.` : view.detail;
+    const { text } = view;
     replace($('seedbox-rows'), [
       statusRow({
         status: rowStatus,

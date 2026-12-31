@@ -342,7 +342,7 @@ function createBackend({
         });
         if (Object.keys(remembered).length) {
           try {
-            await fs.promises.writeFile(envFile, serializeEnv(remembered, existing), { mode: 0o600 });
+            await install.writeEnvText(found.installDir, serializeEnv(remembered, existing));
           } catch (error) {
             // Never claim remembered when the file was not written.
             log(`Could not save the remembered seedbox password: ${error.message}`);
@@ -359,6 +359,13 @@ function createBackend({
         Object.assign(env, remembered);
       }
       if (seedboxQbtPassword) env.SEEDBOX_QBT_PASSWORD = seedboxQbtPassword;
+      if (found.mode === 'seedbox' && env.SEEDBOX_QBT_URL && parseQbtUrl(env.SEEDBOX_QBT_URL)?.protocol !== 'https:') {
+        // Only possible in a settings file edited by hand. The password would
+        // cross the internet unprotected, so the address is not used at all.
+        notes.push({ app: 'qbittorrent', action: 'Seedbox address', status: 'failed',
+          detail: 'The qBittorrent address of your seedbox must start with https://. Correct it on the Connection page, then run Connect my apps again.' });
+        env.SEEDBOX_QBT_URL = '';
+      }
       if (found.mode !== 'seedbox' && !env.QBT_PASSWORD) {
         // First run: the temporary password from the logs signs in once, so
         // folders and categories can be set before a permanent one exists.
@@ -384,6 +391,30 @@ function createBackend({
       log(`Connecting your apps failed: ${cause}`);
       return [{ app: 'qbittorrent', action: 'Connect your apps', status: 'failed',
         detail: `Connecting did not finish: ${cause} Run it again from the Apps page.` }];
+    }
+  }
+
+  /**
+   * Turn the deletion of seeded torrents on or off, and pass it on to the copy
+   * service at once: until that restarts, it goes on by the old setting.
+   */
+  async function setTorrentCleanup(found, on) {
+    const row = (status, detail) => ({ app: 'qbittorrent', action: 'Delete finished torrents from the seedbox', status, detail });
+    try {
+      const existing = await fs.promises.readFile(path.join(found.installDir, '.env'), 'utf8');
+      if (on && !parseEnv(existing).SEEDBOX_QBT_PASSWORD) {
+        return row('failed', 'This stays off, because it needs the saved qBittorrent password.');
+      }
+      await install.writeEnvText(found.installDir, serializeEnv({ SEEDBOX_TORRENT_CLEANUP: on ? 'on' : 'off' }, existing));
+      const ps = await docker.compose(found.installDir, ['ps', '--all', '--format', 'json']);
+      const running = !ps.ok || parseComposePs(ps.stdout).some((e) => e.service === 'seedbox-pull' && e.state === 'running');
+      if (running) await compose(found.installDir, ['up', '-d', 'seedbox-pull']);
+      return row('done', on
+        ? 'On. Stopped torrents that have seeded enough are deleted from the seedbox with their files, once they have been copied here and kept for the waiting time.'
+        : 'Off. No torrent is deleted from the seedbox.');
+    } catch (error) {
+      log(`Changing torrent cleanup failed: ${error.message}`);
+      return row('failed', `The setting could not be passed on to the copy service (${redactSecrets(error.message, secrets())}). Until it restarts, it goes on as before. Run Connect my apps again.`);
     }
   }
 
@@ -783,10 +814,16 @@ function createBackend({
       if (request.seedboxHttpPassword && !(request.seedboxHttpUsername || qbtUsername || user)) {
         throw problem('INVALID_CHOICES', 'Enter the downloads username that goes with the downloads password.', { field: 'seedboxHttpUsername' });
       }
+      const { torrentCleanup, qbtPasswordRemembered } = found.settings.seedbox;
+      const cleanup = found.mode === 'seedbox' ? request.seedboxTorrentCleanup : null;
+      if (cleanup && !qbtPasswordRemembered && !(request.rememberSeedboxQbtPassword && request.seedboxQbtPassword)) {
+        throw problem('INVALID_CHOICES', 'Deleting finished torrents needs the qBittorrent password. Enter it and tick Remember, or leave this off.', { field: 'seedboxTorrentCleanup' });
+      }
       return exclusive('wireApps', async (report) => {
         report('connect', 'active');
         const stackFiles=await install.refreshStackFiles({installDir:found.installDir,templateDir,homedir,now:clock()}).catch(()=>null);
         const wiring = await runWiring(found, request);
+        if (typeof cleanup === 'boolean' && cleanup !== torrentCleanup) wiring.push(await setTorrentCleanup(found, cleanup));
         if(stackFiles?.lines.length) wiring.unshift({app:'Stack Setup',action:'Setup files',status:'manual',detail:stackFiles.lines.join(' ')});
         report('connect', 'done');
         // What is saved now, so the page can say so. Never the passwords.

@@ -5,6 +5,10 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# .env holds passwords and VPN keys, so nobody else may read it, not even for the
+# moment it takes to write it. Folders made further down keep the usual umask.
+usual_umask="$(umask)"
+umask 077
 if [[ ! -f .env ]]; then
   cp .env.example .env
   echo "Created .env from .env.example"
@@ -18,9 +22,24 @@ env_get() {
 # Generate the Gluetun API key if it is still empty.
 if [[ -z "$(env_get GSP_GTN_API_KEY)" ]]; then
   key="$(head -c 48 /dev/urandom | base64 | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-32)"
-  sed -i.bak "s/^GSP_GTN_API_KEY=.*/GSP_GTN_API_KEY=${key}/" .env && rm -f .env.bak
+  new_env="$(mktemp .env.XXXXXX)"
+  trap 'rm -f "$new_env"' EXIT
+  KEY="$key" awk '/^GSP_GTN_API_KEY=/ { print "GSP_GTN_API_KEY=" ENVIRON["KEY"]; done = 1; next } { print }
+    END { if (!done) print "GSP_GTN_API_KEY=" ENVIRON["KEY"] }' .env > "$new_env"
+  mv -f "$new_env" .env
   echo "Generated GSP_GTN_API_KEY"
 fi
+umask "$usual_umask"
+
+# Also for files from before. Under sudo, .env stays readable for the person who
+# runs Docker Compose. .env.bak was left behind if an older version was cut short.
+for secret_file in .env .env.bak; do
+  [[ -f "$secret_file" ]] || continue
+  chmod 600 "$secret_file" || echo "Note: could not make $secret_file private. Other people on this computer may be able to read it."
+  if [[ $EUID -eq 0 && -n "${SUDO_UID:-}" && "$(stat -c '%u' "$secret_file" 2>/dev/null || stat -f '%u' "$secret_file")" == 0 ]]; then
+    chown "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$secret_file"
+  fi
+done
 
 config_dir="$(env_get CONFIG_DIR)"; config_dir="${config_dir:-./config}"
 data_dir="$(env_get DATA_DIR)";     data_dir="${data_dir:-./data}"

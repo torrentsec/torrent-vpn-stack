@@ -30,6 +30,10 @@ services:
       # Only containers carrying this label are touched by the optional
       # autoheal module.
       autoheal: "true"
+  # The same, with a DNS server of its own. Used by seedbox-pull if SEEDBOX_DNS is set.
+  base-seedbox-dns:
+    extends: base
+    dns: ["${SEEDBOX_DNS:-1.1.1.1}"]
   # LinuxServer.io images: run as your user so files stay editable.
   lsio:
     extends: base

@@ -154,3 +154,29 @@ test('isPortFree', async () => {
 test('freeDiskSpace works for folders that do not exist yet', async (t) => {
   assert.ok(await docker.freeDiskSpace(path.join(tempDir(t), 'a/b')) > 0);
 });
+
+test('a compose command that hangs is stopped, but a pull that reports goes on', async () => {
+  const start = (script) => {
+    const killed = [];
+    const spawnImpl = () => {
+      const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), kill: () => killed.push(true) });
+      setImmediate(() => script(child));
+      return child;
+    };
+    return { killed, client: docker.createDockerClient({ spawnImpl, composeTimeouts: { ps: 80 }, pullSilenceMs: 200 }) };
+  };
+  const stuck = start(() => {});
+  await assert.rejects(stuck.client.compose('/some/dir', ['ps']), /ps did not finish in time/);
+  assert.equal(stuck.killed.length, 1);
+  await assert.rejects(start(() => {}).client.compose('/some/dir', ['pull']), /pull did not finish in time/);
+
+  const busy = start((child) => {
+    let lines = 0;
+    const timer = setInterval(() => {
+      child.stderr.write('layer\n');
+      if ((lines += 1) === 8) { clearInterval(timer); child.emit('close', 0); }
+    }, 50);
+  });
+  assert.equal((await busy.client.compose('/some/dir', ['pull'])).ok, true);
+  assert.equal(busy.killed.length, 0);
+});

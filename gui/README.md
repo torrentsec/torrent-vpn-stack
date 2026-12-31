@@ -181,6 +181,10 @@ each app and adds the remote path mapping from the completed folder to
 `/data/torrents/`. It asks for the seedbox qBittorrent password and stores it, in
 `.env`, only if you tick **Remember**, which also turns on faster HTTPS copies.
 
+Remembering the password deletes nothing. **Delete finished torrents from the
+seedbox** is a separate choice, off unless you tick it. See
+[Cleaning up in seedbox mode](../docs/seedbox.md) for exactly what it deletes.
+
 Some seedboxes, such as Seedhost, can have a different sign-in for HTTPS
 downloads. If yours does, fill in **Downloads password (if different)**, and
 **Downloads username (if different)** if that is not your qBittorrent username.

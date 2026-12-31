@@ -407,6 +407,7 @@ test('container paths map through mounts, longest target wins', () => {
   assert.equal(mapContainerPath('/data/media/movies', mounts),
     path.join('/data-host', 'media', 'movies'));
   assert.equal(mapContainerPath('/elsewhere', mounts), null);
+  assert.equal(mapContainerPath('/movies/../../etc/passwd', mounts), null, 'never out of the mounted folder');
   const parsed = parseOverrideVolumeMounts([
     'services:', '  radarr:', '    volumes:',
     '      - D:/Movies:/movies',
