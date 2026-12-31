@@ -35,7 +35,7 @@ include:
   - { path: services/autoheal.yaml, project_directory: . }
 
 # Who can reach whom. Containers only see the ones they share a network with, so
-# the apps without a sign-in of their own (Byparr, FlareSolverr) or that face
+# the apps without a sign-in of their own (Byparr) or that face
 # people (Seerr, Jellyfin, Plex) cannot reach qBittorrent or Gluetun. Which app is
 # on which network is in its services/ file; the README explains why.
 networks:

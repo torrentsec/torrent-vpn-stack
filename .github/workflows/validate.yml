@@ -76,7 +76,7 @@ jobs:
       - name: Helpers and players cannot reach the download side
         run: |
           docker compose --profile '*' config --format json > stack.json
-          for app in byparr flaresolverr seerr jellyfin plex; do
+          for app in byparr seerr jellyfin plex; do
             jq -e --arg app "$app" '.services as $s | ($s[$app].networks | keys) as $own
               | all("gluetun", "lidarr", "bazarr", "sabnzbd"; . as $other
                 | ($s[$other].networks | keys) as $theirs | ($own - ($own - $theirs)) == [])' stack.json

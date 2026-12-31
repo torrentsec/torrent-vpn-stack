@@ -7,7 +7,7 @@ may need something from you.
 
 ### Containers and VPN
 
-- **Apps are on separate networks.** Byparr and FlareSolverr only reach Prowlarr;
+- **Apps are on separate networks.** Byparr only reaches Prowlarr;
   Jellyfin and Plex only reach Seerr; Seerr only reaches Sonarr, Radarr and the
   players. If Sonarr or Radarr tell Plex or Jellyfin about new files, or you added a
   service of your own, see "Changing a service" in the README.

@@ -57,7 +57,7 @@ test('helpers, players and requests cannot reach what they have no business with
     }
     const guarded = ['gluetun', 'qbittorrent', 'sonarr', 'radarr', 'lidarr', 'prowlarr', 'bazarr', 'sabnzbd', 'media-gateway'].filter((n) => all[n]);
     const allowed = {
-      byparr: ['prowlarr'], flaresolverr: ['prowlarr'], seerr: ['sonarr', 'radarr'], jellyfin: [], plex: [], autoheal: [], watchtower: [],
+      byparr: ['prowlarr'], seerr: ['sonarr', 'radarr'], jellyfin: [], plex: [], autoheal: [], watchtower: [],
     };
     for (const [from, reachable] of Object.entries(allowed)) {
       assert.deepEqual(guarded.filter((to) => canReach(all, from, to)), reachable, `${entry}: ${from}`);
@@ -69,7 +69,7 @@ test('apps that work together still share a network', options, () => {
   const pairs = [
     ['sonarr', 'gluetun'], ['radarr', 'gluetun'], ['lidarr', 'gluetun'], ['prowlarr', 'gluetun'],
     ['sonarr', 'sabnzbd'], ['radarr', 'sabnzbd'], ['lidarr', 'sabnzbd'],
-    ['prowlarr', 'sonarr'], ['prowlarr', 'radarr'], ['prowlarr', 'lidarr'], ['prowlarr', 'byparr'], ['prowlarr', 'flaresolverr'],
+    ['prowlarr', 'sonarr'], ['prowlarr', 'radarr'], ['prowlarr', 'lidarr'], ['prowlarr', 'byparr'],
     ['bazarr', 'sonarr'], ['bazarr', 'radarr'], ['recyclarr', 'sonarr'], ['recyclarr', 'radarr'],
     ['seerr', 'sonarr'], ['seerr', 'radarr'], ['seerr', 'jellyfin'], ['seerr', 'plex'],
     ...['radarr', 'sonarr', 'prowlarr', 'bazarr'].map((app) => ['media-gateway', app]),
@@ -139,7 +139,7 @@ test('only what needs the library can write to it', options, () => {
   for (const name of ['sonarr', 'radarr', 'lidarr']) assert.deepEqual(mounts(name), [':/data'], `${name}: one mount, or imports are copies`);
   for (const name of ['qbittorrent', 'sabnzbd']) assert.deepEqual(mounts(name), ['/torrents:/data/torrents'], name);
   for (const name of ['jellyfin', 'plex']) assert.deepEqual(mounts(name), ['/media:/data/media:ro'], name);
-  for (const name of ['seerr', 'prowlarr', 'byparr', 'flaresolverr']) {
+  for (const name of ['seerr', 'prowlarr', 'byparr']) {
     assert.deepEqual((all[name].volumes ?? []).filter((v) => v.includes('DATA_DIR')), [], name);
   }
 });
