@@ -28,6 +28,8 @@ const TEMPLATE_FILES = Object.freeze([
   ...SERVICES.map((s) => `services/${s.id}.yaml`),
   'scripts/seedbox-pull.sh',
 ]);
+// Written by earlier versions; uninstall still has to clean these up.
+const RETIRED_FILES = Object.freeze(['services/flaresolverr.yaml']);
 
 const fsp = fs.promises;
 
@@ -722,7 +724,7 @@ async function uninstallPlan({ installDir, deleteData = false, homedir = os.home
   const personal = [configDir, dataDir, ...stagingDirs, path.join(dir, '.env')];
   const candidates = [
     ...(deleteData ? personal : []),
-    ...TEMPLATE_FILES.map((f) => path.join(dir, f)),
+    ...[...TEMPLATE_FILES, ...RETIRED_FILES].map((f) => path.join(dir, f)),
     path.join(dir, MARKER_FILENAME), // last, so an interrupted uninstall can be retried
   ];
 

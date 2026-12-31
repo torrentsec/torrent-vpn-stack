@@ -1,9 +1,8 @@
 # Byparr: solves Cloudflare challenges for indexers that need it.
-# Drop-in FlareSolverr replacement (same /v1 API, port 8191, Camoufox).
-# In Prowlarr add it under Settings > Indexers > Indexer Proxies as a
-# FlareSolverr proxy at http://byparr:8191, then tag indexers for it.
+# In Prowlarr add it under Settings > Indexers > Indexer Proxies at
+# http://byparr:8191, then tag indexers for it. Prowlarr calls this proxy
+# type "FlareSolverr"; Byparr speaks the same API.
 # Toggle: add "byparr" (or "all") to COMPOSE_PROFILES in .env.
-# Run Byparr or FlareSolverr, not both: they do the same job.
 services:
   byparr:
     extends: { file: services/_base.yaml, service: base }

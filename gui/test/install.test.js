@@ -83,6 +83,24 @@ test('running again keeps secrets, additions and the creation date', async (t) =
   assert.equal(parseEnv(read(envFile)).WIREGUARD_PRIVATE_KEY, replacement);
 });
 
+test('a leftover flaresolverr profile and service file from an older version are harmless', async (t) => {
+  const { installDir, write } = await setUp(t);
+  const envFile = path.join(installDir, '.env');
+  fs.writeFileSync(envFile, read(envFile).replace(/^COMPOSE_PROFILES=.*$/m, 'COMPOSE_PROFILES=prowlarr,flaresolverr,sonarr'));
+  fs.writeFileSync(path.join(installDir, 'services/flaresolverr.yaml'), 'services: {}\n');
+  assert.equal(parseEnv(read(envFile)).COMPOSE_PROFILES, 'prowlarr,flaresolverr,sonarr');
+
+  const expected = ['qbittorrent', 'gluetun', 'prowlarr', 'sonarr'];
+  assert.deepEqual((await install.readInstall(installDir)).services, expected);
+  // Changing another setting still works, and so does choosing the replacement.
+  assert.deepEqual((await write({ qbtPort: 9090 })).marker.services, expected);
+  await write({ services: ['prowlarr', 'byparr', 'sonarr'] });
+  assert.equal(parseEnv(read(envFile)).COMPOSE_PROFILES, 'prowlarr,byparr,sonarr');
+
+  await install.uninstall({ installDir, deleteData: false });
+  assert.ok(!exists(installDir, 'services'));
+});
+
 test('writeInstall refuses bad keys, unsafe folders and other projects', async (t) => {
   const dir = tempDir(t);
   const attempt = (installDir, choices, homedir) => install.writeInstall({ installDir, templateDir: REPO_ROOT, choices, homedir });

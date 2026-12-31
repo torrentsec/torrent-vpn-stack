@@ -5,14 +5,19 @@
 - Byparr: new optional search helper (`byparr` profile, internal only,
   1.5 GB / 1024 PID cap, 1 GB shared memory), a drop-in FlareSolverr
   replacement with the same `/v1` API on port 8191. The TV-and-films
-  preset and `all` now use Byparr; FlareSolverr stays available as a
-  fallback. In Prowlarr, point the FlareSolverr indexer proxy at
-  `http://byparr:8191`. Run one helper, not both.
-  **Upgrading with `COMPOSE_PROFILES=all`:** `all` no longer starts
-  FlareSolverr, so change the proxy URL in Prowlarr from
-  `http://flaresolverr:8191` to `http://byparr:8191`, or indexers that
-  need it will stop working. To keep FlareSolverr instead, replace `all`
-  with a list of your services that includes `flaresolverr`.
+  preset and `all` now use Byparr.
+
+- **Removed FlareSolverr.** Byparr is now the only Cloudflare search
+  helper. If you used FlareSolverr:
+  1. If `COMPOSE_PROFILES` in `.env` lists `flaresolverr`, replace it with
+     `byparr` (or turn on Search helper in the desktop app). `all` already
+     includes Byparr. A leftover `flaresolverr` entry is ignored, so no
+     search helper runs until you change it.
+  2. Run `docker compose up -d --remove-orphans` to start Byparr and remove
+     the old container.
+  3. In Prowlarr, change the FlareSolverr proxy address from
+     `http://flaresolverr:8191` to `http://byparr:8191`, or indexers that
+     need it will stop working.
 
 - Media gateway: optional headless container (`media-gateway` profile,
   127.0.0.1:8770) exposing a narrow, sanitised, per-person-token API over

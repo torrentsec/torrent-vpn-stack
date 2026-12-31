@@ -16,7 +16,6 @@ include:
   - { path: services/seedbox-pull.yaml, project_directory: . }
   # Indexers
   - { path: services/prowlarr.yaml, project_directory: . }
-  - { path: services/flaresolverr.yaml, project_directory: . }
   - { path: services/byparr.yaml, project_directory: . }
   # Library managers
   - { path: services/sonarr.yaml, project_directory: . }
