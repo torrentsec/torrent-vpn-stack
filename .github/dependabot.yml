@@ -11,10 +11,11 @@ updates:
     schedule:
       interval: monthly
   # Dependabot only reads files named compose.yaml, not services/*.yaml, so it
-  # updates a list of the images. To accept its pull request, run
+  # updates a list of the images. The list is outside .github/ because Dependabot may
+  # only change workflow files there. To accept its pull request, run
   # `node gui/scripts/image-pins.js --write` on that branch, which copies the new
   # digests into services/. A test fails until then.
   - package-ecosystem: docker-compose
-    directory: /.github/images
+    directory: /ci/images
     schedule:
       interval: monthly

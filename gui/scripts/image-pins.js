@@ -1,6 +1,6 @@
 'use strict';
 
-// Keeps .github/images/compose.yaml, the list Dependabot updates, and the files
+// Keeps ci/images/compose.yaml, the list Dependabot updates, and the files
 // that really use those images the same. Without an option it only compares.
 //   node scripts/image-pins.js --write   copy digests from the list into the files
 //   node scripts/image-pins.js --list    make the list again from the files
@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '../..');
-const LIST = '.github/images/compose.yaml';
+const LIST = 'ci/images/compose.yaml';
 // The port-sync add-on is an image too, but not on an "image:" line.
 const MOD_FILES = Object.freeze(['services/qbittorrent.yaml', 'gui/src/core/providers.js', '.env.example']);
 const PINNED = /([a-z0-9][a-z0-9./-]*\/[a-z0-9./-]+|[a-z0-9-]+):([\w.-]+)@(sha256:[0-9a-f]{64})/g;

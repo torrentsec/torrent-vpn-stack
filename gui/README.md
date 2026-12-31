@@ -500,7 +500,7 @@ node node_modules/electron/install.js   # downloads Electron, for the commands b
 npm start                        # open the app
 STACK_SETUP_DEMO=1 npm start     # always in demo mode; or: npm start -- --demo
 node scripts/make-icon.js        # redraw build/icon.png
-node scripts/image-pins.js --write   # after a Dependabot change to .github/images/
+node scripts/image-pins.js --write   # after a Dependabot change to ci/images/
 ```
 
 In the demo, any screen can be opened by its address, for example `#/downloads`.
@@ -549,7 +549,7 @@ workflows. Changing any of those starts `gui.yml` too.
 
 Actions are pinned by commit and images by digest. Dependabot proposes updates
 once a month. It cannot read `services/`, so for images it changes
-`.github/images/compose.yaml`; run `node scripts/image-pins.js --write` on its branch
+`ci/images/compose.yaml`; run `node scripts/image-pins.js --write` on its branch
 to copy the new digests to where they are used.
 
 ### Architecture

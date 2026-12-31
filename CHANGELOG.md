@@ -40,6 +40,9 @@ may need something from you.
 - Build jobs can only read the repository, packages may not run install scripts, and
   workflow actions are pinned by commit. Dependabot also covers npm packages and
   container images.
+- The list of images that Dependabot updates moved from `.github/images/` to
+  `ci/images/`. Its image updates failed because it may not change that file in
+  `.github/`.
 - The release notes and limitations describe the current version.
 
 ### Seedbox, sign-in and the desktop app

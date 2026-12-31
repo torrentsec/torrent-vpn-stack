@@ -1105,7 +1105,7 @@ media-gateway/          agent API over the apps (requests, queue, subtitles)
 gui/docs/UX.md          design rules behind the app, and which are not fully met
 .github/workflows/      Validate (Compose, every VPN provider, seedbox) and
                         Desktop app (tests, Linux AppImage), Release (installers)
-.github/images/         list of the pinned images, for Dependabot
+ci/images/              list of the pinned images, for Dependabot
 ```
 
 To add your own service, create `services/<name>.yaml` that

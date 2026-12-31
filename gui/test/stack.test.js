@@ -203,9 +203,9 @@ test('a release appears only when every installer is built', options, () => {
 test('changes to anything the app ships run its tests, and Dependabot covers it all', options, () => {
   const { on } = load('.github/workflows/gui.yml');
   for (const event of ['push', 'pull_request']) {
-    for (const p of ['gui/**', 'services/**', 'scripts/**', 'media-gateway/**', 'config-templates/**']) assert.ok(on[event].paths.includes(p), `${event} ${p}`);
+    for (const p of ['gui/**', 'services/**', 'scripts/**', 'media-gateway/**', 'config-templates/**', 'ci/**']) assert.ok(on[event].paths.includes(p), `${event} ${p}`);
   }
   assert.deepEqual(load('.github/dependabot.yml').updates.map((u) => [u['package-ecosystem'], u.directory]), [
-    ['github-actions', '/'], ['npm', '/gui'], ['docker-compose', '/.github/images'],
+    ['github-actions', '/'], ['npm', '/gui'], ['docker-compose', '/ci/images'],
   ]);
 });
