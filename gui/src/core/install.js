@@ -29,7 +29,7 @@ const DATA_FOLDERS = Object.freeze([
 const TEMPLATE_FILES = Object.freeze([
   'compose.yaml', 'compose.seedbox.yaml', 'services/_base.yaml',
   ...SERVICES.map((s) => `services/${s.id}.yaml`),
-  'scripts/leak-probe.sh', 'scripts/seedbox-pull.sh', 'media-gateway/server.js',
+  'scripts/leak-probe.sh', 'scripts/seedbox-pull.sh', 'scripts/staging-cleanup.sh', 'media-gateway/server.js',
 ]);
 // Written by earlier versions; uninstall still has to clean these up.
 const RETIRED_FILES = Object.freeze(['services/flaresolverr.yaml']);

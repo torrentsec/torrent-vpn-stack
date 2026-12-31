@@ -170,6 +170,66 @@ test('seedbox: a file in the ledger is skipped until its size or time changes', 
   assert.equal(s.sh('new_files "$FAKE/ledger" "$FAKE/in"').split('\n').length, 5, 'an empty ledger skips nothing');
 });
 
+test('seedbox: a path listed twice is kept once, at its newest time', options, (t) => {
+  const s = setUp(t);
+  fs.writeFileSync(s.at('in'), '5\t10\ta.mkv\n5\t20\ta.mkv\n5\t15\ta.mkv\n5\t10\tb.mkv\n5\t10\tb.mkv\n');
+  assert.equal(s.sh('usable_files < "$FAKE/in"'), '5\t20\ta.mkv\n5\t10\tb.mkv\n');
+});
+
+test('seedbox: a file still changing on the seedbox is not pulled yet', options, (t) => {
+  const s = setUp(t);
+  // qBittorrent shows a downloading file at full size with a moving mtime.
+  s.remote('movies/film.mkv', 'abc', { mtime: now() });
+  s.remote('movies/settled.mkv', 'abc', { mtime: now() - 3600 });
+  s.remote('movies/wrong clock.mkv', 'abc', { mtime: now() + 30 * DAY });
+  const out = s.sh('run_cycle');
+  assert.match(out, /1 file\(s\) changed on the seedbox less than 300 seconds ago/);
+  assert.deepEqual(fs.readdirSync(s.at('data/movies')).sort(), ['settled.mkv', 'wrong clock.mkv']);
+  assert.equal(s.status().result, 'ok', 'waiting is not a problem');
+
+  s.remote('movies/film.mkv', 'abc', { mtime: now() - 400 });
+  s.sh('run_cycle; run_cycle');
+  assert.equal(s.pulled('movies/film.mkv'), 'abc');
+  assert.equal(s.ledger().trim().split('\n').length, 3, 'no duplicate ledger lines');
+
+  // The wait can be turned off, and nonsense counts as the default.
+  for (const [value, seconds] of [['', '300'], ['0', '0'], ['60', '60'], ['abc', '300'], ['-1', '300']]) {
+    assert.equal(s.sh('min_age_seconds', { SEEDBOX_PULL_MIN_AGE_SECONDS: value }), seconds);
+  }
+  s.remote('movies/fresh.mkv', 'abc', { mtime: now() + 60 }); // its clock is ahead
+  s.sh('run_cycle', { SEEDBOX_PULL_MIN_AGE_SECONDS: '0' });
+  assert.equal(s.pulled('movies/fresh.mkv'), 'abc');
+});
+
+test('seedbox: a torrent folder waits for a file that is still changing', options, (t) => {
+  const s = setUp(t);
+  s.remote('tv/Show/e1.mkv', 'one', { mtime: now() - 3600 });
+  s.remote('tv/Show/e2.mkv', 'two', { mtime: now() });
+  s.sh('run_cycle; run_cycle');
+  assert.ok(!s.has('data/tv/Show'));
+  assert.equal(s.status().files_held, '1');
+  s.remote('tv/Show/e2.mkv', 'two', { mtime: now() - 400 });
+  s.sh('run_cycle');
+  assert.deepEqual(fs.readdirSync(s.at('data/tv/Show')), ['e1.mkv', 'e2.mkv']);
+});
+
+test('seedbox: only one copy loop can use a state folder', options, (t) => {
+  if (spawnSync('sh', ['-c', 'command -v flock']).status !== 0) { t.skip('no flock here'); return; }
+  const s = setUp(t);
+  const second = '(exec 9>&-; if take_lock; then echo free; else echo taken; fi)';
+  assert.equal(s.sh(`take_lock; ${second}`), 'taken\n');
+  assert.equal(s.sh(second), 'free\n', 'released when the first one ended');
+  // The real loop stops before it copies or cleans anything.
+  s.remote('tv/a.mkv', 'aaa');
+  const out = s.sh('take_lock; (exec 9>&-; unset SEEDBOX_PULL_LIB; sh "$SCRIPT"; echo "exit $?")');
+  assert.match(out, /Another seedbox-pull is already using/);
+  assert.match(out, /exit 1/);
+  assert.equal(s.calls(), '');
+  // Without locks on the drive, or a folder to put one in, copying goes on.
+  assert.match(s.sh('flock() { echo "flock: No locks available" >&2; return 1; }; take_lock && echo on'), /no file locks[^]*on\n$/);
+  assert.equal(s.sh('LOCK="$FAKE/none/lock"; take_lock && echo on'), 'on\n');
+});
+
 test('seedbox: cleanup picks only old files that were pulled as they are now', options, (t) => {
   const s = setUp(t);
   const time = 100 * DAY;
@@ -625,6 +685,109 @@ test('seedbox: a torrent stays unless every file is listed as pulled and intact 
   assert.deepEqual(s.deleted(), [hash('d')], out);
   assert.match(out, /Torrent a\. The copy of tv\/a\.mkv here is missing or has another size/);
   assert.match(out, /Torrent c\. Not every file/);
+});
+
+test('seedbox: a copy that is gone counts only if its import was confirmed', options, (t) => {
+  const s = setUp(t);
+  const letters = ['a', 'b', 'c', 'd', 'e', 'f', '1'];
+  for (const letter of letters) s.remote(`tv/${letter}.mkv`, 'abc');
+  s.torrents(letters.map((letter) => torrent(letter)));
+  s.pullAndAge(QBT);
+  for (const letter of letters) fs.rmSync(s.at(`data/tv/${letter}.mkv`));
+  fs.writeFileSync(s.at('data/tv/f.mkv'), 'something else');
+  const at = now() - HOUR;
+  fs.writeFileSync(s.at('data/.import-confirmed'), [
+    `tv/a.mkv\t3\t/data/media/a.mkv\t${at}`,
+    `tv/b.mkv\t4\t/data/media/b.mkv\t${at}`, // another size
+    // c is not there at all
+    `tv/d.mkv\t3\t/data/media/d.mkv\t${now() - 73 * HOUR}`, // an earlier copy
+    'tv/e.mkv\t3', `tv/e.mkv\t3\t\t${at}`, 'tv/e.mkv\t3\t/data/media/e.mkv\tsoon', // broken
+    `tv/e.mkv\t3\t/data/media/e.mkv\t${at}\tmore`, `xtv/e.mkv\t3\t/data/media/e.mkv\t${at}`, '', '\t\t\t',
+    `tv/f.mkv\t3\t/data/media/f.mkv\t${at}`, // here, but not intact
+    `tv/1.mkv\t3\t/data/media/1.mkv\t${at}`,
+  ].join('\n')); // the last line is complete but for its line break
+  const out = s.sh('run_cycle', QBT);
+  assert.deepEqual(s.deleted(), [hash('a'), hash('1')], out);
+  assert.match(out, /Torrent b\. The copy of tv\/b\.mkv here is missing/);
+});
+
+test('seedbox: cleanup by age accepts a confirmed import too, after the grace period', options, (t) => {
+  const s = setUp(t);
+  const env = { SEEDBOX_REMOTE_CLEANUP_DAYS: '30' };
+  for (const name of ['a', 'b']) s.remote(`tv/${name}.mkv`, 'abc');
+  s.pullAndAge({}, 47);
+  for (const name of ['a', 'b']) fs.rmSync(s.at(`data/tv/${name}.mkv`));
+  fs.writeFileSync(s.at('data/.import-confirmed'), `tv/a.mkv\t3\t/data/media/a.mkv\t${now()}\n`);
+  s.sh('run_cycle', env);
+  assert.deepEqual(fs.readdirSync(s.at('remote/tv')), ['a.mkv', 'b.mkv']);
+  s.age(49);
+  s.sh('run_cycle', env);
+  assert.deepEqual(fs.readdirSync(s.at('remote/tv')), ['b.mkv']);
+});
+
+test('seedbox: staging-cleanup.sh and seedbox-pull.sh understand each other', options, (t) => {
+  const s = setUp(t);
+  const name = 'Show "S01" \\1 é/a.mkv';
+  s.remote(`tv/${name}`, 'abc');
+  s.torrents([torrent('a', { files: [name] })]);
+  s.pullAndAge(QBT);
+  fs.mkdirSync(s.at('library'));
+  fs.writeFileSync(s.at('library/a.mkv'), 'abc');
+  const result = spawnSync('sh', [path.join(REPO_ROOT, 'scripts/staging-cleanup.sh')], {
+    encoding: 'utf8',
+    env: {
+      PATH: process.env.PATH,
+      STAGING_CLEANUP_ROOTS: s.at('data'),
+      STAGING_CLEANUP_REGISTRY: s.at('data/.import-confirmed'),
+      STAGING_CLEANUP_LOG: s.at('cleanup.log'),
+      sonarr_episodefile_sourcepath: s.at('data/tv', name),
+      sonarr_episodefile_path: s.at('library/a.mkv'),
+    },
+  });
+  assert.match(result.stdout, /deleted staging copy/);
+  assert.ok(!s.has('data/tv', name));
+  const out = s.sh('run_cycle', QBT);
+  assert.deepEqual(s.deleted(), [hash('a')], out);
+});
+
+test('seedbox: with hash checks on, a confirmed import is checked in the library', options, (t) => {
+  const s = setUp(t);
+  const env = { ...QBT, SEEDBOX_VERIFY_HASH: 'on', SEEDBOX_LIBRARY_ROOT: s.at('library') };
+  const letters = ['a', 'b', 'c'];
+  for (const letter of letters) s.remote(`tv/${letter}.mkv`, 'abc');
+  s.torrents(letters.map((letter) => torrent(letter)));
+  s.pullAndAge(env);
+  for (const letter of letters) fs.rmSync(s.at(`data/tv/${letter}.mkv`));
+  fs.writeFileSync(s.at('data/.import-confirmed'), letters.map((letter) => `tv/${letter}.mkv\t3\t/data/media/tv/${letter}.mkv\t${now()}\n`).join(''));
+  fs.mkdirSync(s.at('library/tv'), { recursive: true });
+  fs.writeFileSync(s.at('library/tv/a.mkv'), 'abc');
+  fs.writeFileSync(s.at('library/tv/b.mkv'), 'abX');
+  const out = s.sh('run_cycle', env);
+  assert.deepEqual(s.deleted(), [hash('a')], out);
+  assert.match(out, /Torrent b\. The copy of tv\/b\.mkv here has changed/);
+  assert.match(out, /Torrent c\. tv\/c\.mkv was imported, but the library file is no longer there/);
+});
+
+test('seedbox: old registry entries go once their file has left the seedbox', options, (t) => {
+  const s = setUp(t);
+  const registry = s.at('data/.import-confirmed');
+  s.remote('tv/there.mkv', 'abc');
+  const line = (name, days) => `tv/${name}.mkv\t3\t/data/media/${name}.mkv\t${now() - days * DAY}\n`;
+  const before = `${line('new', 89)}broken\n${line('old', 91)}${line('there', 91)}`;
+  fs.writeFileSync(registry, before);
+  s.sh('run_cycle', { FAKE_LSF_EXIT: '1' });
+  assert.equal(fs.readFileSync(registry, 'utf8'), before, 'not after an incomplete listing');
+  s.sh('run_cycle');
+  assert.equal(fs.readFileSync(registry, 'utf8'), line('new', 89) + line('there', 91));
+  assert.ok(!s.has('data/.import-confirmed.tmp'));
+});
+
+test('seedbox: a file on the seedbox can never become the registry', options, (t) => {
+  const s = setUp(t);
+  for (const name of ['.import-confirmed', '.Import-Confirmed', '.import-confirmed.tmp', '.import-confirmed.lock/x']) s.remote(name, 'fake');
+  s.remote('tv/.import-confirmed', 'harmless');
+  s.sh('run_cycle');
+  assert.deepEqual(fs.readdirSync(s.at('data')), ['tv']);
 });
 
 test('seedbox: with hash checks on, a copy that changed keeps its torrent', options, (t) => {

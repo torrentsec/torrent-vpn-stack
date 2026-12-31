@@ -56,6 +56,10 @@
         "to": "stack/scripts/seedbox-pull.sh"
       },
       {
+        "from": "../scripts/staging-cleanup.sh",
+        "to": "stack/scripts/staging-cleanup.sh"
+      },
+      {
         "from": "../media-gateway/server.js",
         "to": "stack/media-gateway/server.js"
       },

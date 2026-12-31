@@ -63,6 +63,13 @@ may need something from you.
   with the time of the last success, and the healthcheck notices a hung service.
 - Seedbox: `SEEDBOX_STAGING_CLEANUP_DAYS` (off by default) clears local copies on
   another drive once the library has the same file.
+- New `scripts/staging-cleanup.sh` does that right after each import, if you add it
+  in Sonarr and Radarr as a Custom Script. `STAGING_CLEANUP=off` stops it. It
+  notes each deleted copy in `data/torrents/.import-confirmed`
+  (`STAGING_CLEANUP_REGISTRY`), so seedbox cleanup still counts it as copied home.
+- Seedbox: a file is copied only once it has been unchanged for five minutes
+  (`SEEDBOX_PULL_MIN_AGE_SECONDS`), so one that is still downloading is not copied
+  twice, and only one copy loop can use a state folder at a time.
 - Seedbox: `http://` addresses are refused, links and clashing names are not
   followed or overwritten, `SEEDBOX_LOG_NAMES=off` keeps names out of the log, and
   the password no longer shows in the container's process list.

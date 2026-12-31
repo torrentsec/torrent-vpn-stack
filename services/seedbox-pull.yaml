@@ -24,6 +24,9 @@ services:
       SEEDBOX_USER: ${SEEDBOX_USER:-}
       SEEDBOX_REMOTE_DIR: ${SEEDBOX_REMOTE_DIR:-}
       SEEDBOX_PULL_INTERVAL: ${SEEDBOX_PULL_INTERVAL:-300}
+      # Seconds a file must be unchanged before it is copied, so that one still
+      # downloading on the seedbox is not copied twice. 0 = do not wait.
+      SEEDBOX_PULL_MIN_AGE_SECONDS: ${SEEDBOX_PULL_MIN_AGE_SECONDS:-300}
       SEEDBOX_BW_LIMIT: ${SEEDBOX_BW_LIMIT:-}
       # Files copied at once (default 2, cap 4; SFTP-only cap 2).
       SEEDBOX_PULL_PARALLEL: ${SEEDBOX_PULL_PARALLEL:-2}
@@ -49,6 +52,9 @@ services:
       # Deletes local copies this many days old that the library holds as a
       # second full copy. Empty means off.
       SEEDBOX_STAGING_CLEANUP_DAYS: ${SEEDBOX_STAGING_CLEANUP_DAYS:-}
+      # Written by scripts/staging-cleanup.sh in Sonarr and Radarr: copies that were
+      # deleted after their import. They still count as copied home.
+      STAGING_CLEANUP_REGISTRY: ${STAGING_CLEANUP_REGISTRY:-/data/torrents/.import-confirmed}
       # Sign-in for torrent cleanup. The password is only present when it was
       # remembered in Connect my apps. On its own it deletes nothing.
       SEEDBOX_QBT_URL: ${SEEDBOX_QBT_URL:-}
@@ -66,7 +72,8 @@ services:
       # on unused paths outside /data. See services/radarr.yaml.
       - ${MOVIES_DATA_DIR:-${DATA_DIR:-./data}}/torrents/movies:/${MOVIES_DATA_DIR:+data/}torrents/movies
       - ${TV_DATA_DIR:-${DATA_DIR:-./data}}/torrents/tv:/${TV_DATA_DIR:+data/}torrents/tv
-      # Read only, to see what has been imported (SEEDBOX_STAGING_CLEANUP_DAYS).
+      # Read only, to see what has been imported (SEEDBOX_STAGING_CLEANUP_DAYS,
+      # SEEDBOX_VERIFY_HASH).
       - ${DATA_DIR:-./data}/media:/library:ro
       # Ledger, known_hosts and status.
       - ${CONFIG_DIR:-./config}/seedbox-pull:/state

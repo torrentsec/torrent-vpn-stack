@@ -1,13 +1,15 @@
 # Cleaning up in seedbox mode
 
 `seedbox-pull` copies finished downloads home. **It deletes nothing unless you
-turn that on.** There are three separate settings, all off by default:
+turn that on.** There are three separate settings, all off by default, and a
+script you can add to Sonarr and Radarr:
 
 | Setting | Deletes | From |
 |---|---|---|
 | `SEEDBOX_TORRENT_CLEANUP=on` | Stopped torrents that have seeded enough, with their files | the seedbox |
 | `SEEDBOX_REMOTE_CLEANUP_DAYS` | Pulled files by age, even if still seeding | the seedbox |
 | `SEEDBOX_STAGING_CLEANUP_DAYS` | Copies your library already has | this computer |
+| [`scripts/staging-cleanup.sh`](#right-after-each-import), if added | Each copy right after its import | this computer |
 
 ## Torrent cleanup
 
@@ -25,7 +27,8 @@ are true:
 2. Its ratio is at least **1.5**, or it has seeded for at least **3.5 days**,
    whichever comes first.
 3. Every file in it has been copied home, is on the seedbox exactly as it was
-   copied, and is still here with the right size.
+   copied, and is still here with the right size, or was deleted here by one of
+   the two [cleanups of local copies](#local-copies-on-another-drive).
 4. Every file has been here for at least **48 hours**, so that Sonarr and Radarr
    have time to import it.
 
@@ -100,7 +103,7 @@ completely. A torrent stays when:
   download, or has changed since it was copied;
 - a copy here is missing or has another size. If you deleted it yourself after
   the import, delete the torrent yourself too. Copies cleared by
-  `SEEDBOX_STAGING_CLEANUP_DAYS` still count;
+  `SEEDBOX_STAGING_CLEANUP_DAYS` or `scripts/staging-cleanup.sh` still count;
 - it is saved outside `SEEDBOX_REMOTE_DIR`. That setting must be the full path
   as qBittorrent shows it, not one starting with `~`;
 - its list of files is empty, unreadable or has names with tabs or line breaks;
@@ -135,3 +138,50 @@ library does not have: samples, unpacked archives, or anything not imported. It
 looks every six hours. A library outside `DATA_DIR/media` is not seen unless you
 mount it under `/library` in `compose.override.yaml`, as in
 `- E:/films:/library/films:ro`.
+
+### Right after each import
+
+`scripts/staging-cleanup.sh` does this at once instead of after some days. It is
+mounted into Sonarr and Radarr, but does nothing until you add it in each app:
+
+1. Open **Settings → Connect → + → Custom Script**.
+2. Set the path to `/scripts/staging-cleanup.sh`.
+3. Tick **On Import** and **On Upgrade** only, then **Test** and **Save**.
+
+From then on, **each import deletes its copy in `torrents/`**, if:
+
+- the library file exists, is a separate file, and has exactly the same size.
+  Unlike the setting above, it does not compare the content;
+- the copy is inside `/data/torrents`, with no symbolic link on the way.
+
+Hardlinks are left alone. When no video is left in the release folder, its `.nfo`,
+`.txt` and image files go too, and then the folder if it is empty. Subtitles and
+anything else keep it. Folders directly in `torrents/`, such as `movies`, are
+never cleared. Problems never fail an import: the file is kept, and the reason is
+in `staging-cleanup.log` in the app's config folder.
+
+The ledger is not changed, so nothing is copied again.
+
+**Not for VPN mode.** With downloads on another drive, qBittorrent on this
+computer seeds from the copy that would be deleted.
+
+**Seedbox cleanup goes on working.** Just before it deletes a copy, the script
+adds a line to `torrents/.import-confirmed`: the path, the size, the library file
+and the time. If that fails, or a path has a tab or line break, the copy is kept.
+When a copy is gone, `SEEDBOX_TORRENT_CLEANUP` and `SEEDBOX_REMOTE_CLEANUP_DAYS`
+accept such a line instead, if:
+
+- its path and size are exactly those that were copied, and it is not older than
+  the copy. Broken lines are ignored;
+- with `SEEDBOX_VERIFY_HASH=on`, the library file named there still has the hash of
+  the copy. If it was renamed or replaced since, or is outside `DATA_DIR/media`,
+  the torrent stays.
+
+All other rules stay the same, including the 48 hours. Lines older than 90 days
+are removed once their file is no longer on the seedbox. Do not delete the file:
+torrents whose copies are gone would then stay on the seedbox.
+`STAGING_CLEANUP_REGISTRY` changes its place; it must be directly in
+`/data/torrents`, which all three containers share.
+
+`STAGING_CLEANUP=off` in `.env`, then `docker compose up -d --remove-orphans`,
+switches the script off without removing it from the apps.

@@ -21,7 +21,13 @@
 #   deleted once the library holds an identical file.
 # Before anything is deleted from the seedbox, the listing must be complete, and
 # every file must be listed there exactly as it was pulled, still be here with
-# the right size, and have been here for SEEDBOX_CLEANUP_GRACE_HOURS.
+# the right size, and have been pulled SEEDBOX_CLEANUP_GRACE_HOURS ago. A copy
+# that is gone counts only if clean_staging or scripts/staging-cleanup.sh
+# recorded that the library had the file when they deleted it.
+#
+# qBittorrent can show a file that is still downloading in the completed folder at
+# its full size, with only its modification time moving. So a file is copied only
+# once it has been unchanged for SEEDBOX_PULL_MIN_AGE_SECONDS (0 = do not wait).
 #
 # Set SEEDBOX_PULL_LIB=1 to source the functions without starting the loop.
 
@@ -35,6 +41,10 @@ HELD="$STATE_DIR/held.tsv"
 RETRIES="$STATE_DIR/retries.tsv"
 IMPORTED="$STATE_DIR/imported.tsv"
 BAD_COPIES="$STATE_DIR/bad-copies.tsv"
+LOCK="$STATE_DIR/.pull.lock"
+# Written by scripts/staging-cleanup.sh in the Sonarr and Radarr containers.
+REGISTRY="${STAGING_CLEANUP_REGISTRY:-$DATA_ROOT/.import-confirmed}"
+REGISTRY_SECONDS=7776000 # 90 days
 KNOWN_HOSTS="$STATE_DIR/known_hosts"
 STATUS="$STATE_DIR/status"
 HEARTBEAT="$STATE_DIR/heartbeat"
@@ -89,15 +99,21 @@ is_https() {
 # look new. Older ledgers stop after mtime; stamp_ledger adds the rest. If a path
 # is there more than once, the last line describes the copy that is here.
 
-# Drop unfinished files, and names that cannot be handled safely.
+# Drop unfinished files, and names that cannot be handled safely. A path that is
+# listed more than once is kept once, at its newest time. Nothing from the seedbox
+# may land on the registry of imports, in any spelling, or it could fake entries.
 # stdin: listing. stdout: listing.
 usable_files() {
-  LC_ALL=C awk -F '\t' '
+  RESERVED="${REGISTRY#"$DATA_ROOT"/}" LC_ALL=C awk -F '\t' '
+    BEGIN { reserved = tolower(ENVIRON["RESERVED"]) }
     NF != 3 || $1 !~ /^[0-9]+$/ || $2 !~ /^-?[0-9]+$/ || $3 == "" { next }
     $3 ~ /^\// || $3 ~ /(^|\/)\.\.?(\/|$)/ || $3 ~ /\/\// { next }
     $3 ~ /[[:cntrl:]]/ || $3 ~ /(^|\/)\.seedbox-pull\./ { next }
     $3 ~ /\.(part|partial|!qB)$/ { next }
-    { print }
+    index(tolower($3), reserved) == 1 { next }
+    !($3 in line) { order[++count] = $3 }
+    !($3 in line) || $2 + 0 >= mtime[$3] { line[$3] = $0; mtime[$3] = $2 + 0 }
+    END { for (i = 1; i <= count; i++) print line[order[i]] }
   '
 }
 
@@ -141,6 +157,25 @@ is_positive() {
     *[1-9]*) return 0 ;;
     *) return 1 ;;
   esac
+}
+
+# Seconds a remote file must have been unchanged before it is copied.
+min_age_seconds() {
+  case "${SEEDBOX_PULL_MIN_AGE_SECONDS:-}" in
+    '' | *[!0-9]*) printf '300' ;;
+    *) printf '%s' "$SEEDBOX_PULL_MIN_AGE_SECONDS" ;;
+  esac
+}
+
+# settled_files NOW MIN_AGE: the new files that have stopped changing. The others
+# stay on the list of new files, so the rest of their torrent folder waits for
+# them. A time more than a day ahead is wrong rather than recent, and would
+# otherwise keep a file waiting for ever.
+# stdin and stdout: path, size and mtime.
+settled_files() {
+  LC_ALL=C awk -F '\t' -v now="$1" -v min_age="$2" '
+    min_age + 0 == 0 || now - $3 >= min_age + 0 || $3 - now > 86400 { print }
+  '
 }
 
 # ── Files that keep failing ───────────────────────────────────────────
@@ -261,24 +296,74 @@ file_hash() {
   sha256sum < "$1" | cut -d ' ' -f 1
 }
 
+# confirmed_import PATH SIZE PULLED_AT: the library path of the newest registry
+# entry for exactly this path and size, made since the copy was pulled. Fails if
+# there is none. Lines that are not complete are ignored.
+confirmed_import() {
+  [ -f "$REGISTRY" ] && [ ! -L "$REGISTRY" ] || return 1
+  WANTED="$1$TAB$2" LC_ALL=C awk -F '\t' -v since="$3" '
+    NF == 4 && $1 "\t" $2 == ENVIRON["WANTED"] && $3 != "" && $4 ~ /^[0-9]+$/ &&
+      since ~ /^[0-9]+$/ && $4 + 0 >= since + 0 { library = $3 }
+    END { if (library == "") exit 1; print library }
+  ' "$REGISTRY"
+}
+
+# prune_registry NOW: drop registry entries older than 90 days, and broken lines.
+# An old entry stays while its file is still on the seedbox, because it is what
+# lets that file be deleted. Needs a complete listing.
+prune_registry() {
+  [ -f "$REGISTRY" ] && [ ! -L "$REGISTRY" ] || return 0
+  # Fails if every line can stay.
+  registry_kept() {
+    LC_ALL=C awk -F '\t' -v now="$1" -v keep="$REGISTRY_SECONDS" '
+      source == "listing" { remote[$3 "\t" $1] = 1; next }
+      NF == 4 && $2 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ &&
+        (now - $4 <= keep || ($1 "\t" $2) in remote) { print; next }
+      { dropped = 1 }
+      END { exit dropped ? 0 : 1 }
+    ' source=listing "$STATE_DIR/listing" source=registry "$REGISTRY"
+  }
+  registry_kept "$1" > /dev/null || return 0
+  # The same lock as in staging-cleanup.sh, so that no new entry is lost. If it is
+  # taken, the next cycle tries again. A message means this drive has no locks.
+  (
+    exec 8>> "$REGISTRY.lock" || exit 1
+    if ! lock_error="$(flock -n 8 2>&1)" && [ -z "$lock_error" ]; then exit 0; fi
+    registry_kept "$1" > "$REGISTRY.tmp" && mv -f "$REGISTRY.tmp" "$REGISTRY"
+  ) 2>/dev/null || log "Old entries could not be removed from $REGISTRY."
+}
+
 # home_copy_ok PATH SIZE MTIME PULLED_AT SHA256: true only if the copy that was
-# pulled is still here and intact, or was cleared away by clean_staging after the
-# library was found to hold the same file. Sets home_problem otherwise.
+# pulled is still here and intact, or was deleted after the library was found to
+# hold the file: by clean_staging, or by staging-cleanup.sh. The latter compared
+# only sizes, so with hash checks on the library file is checked instead.
+# Sets home_problem otherwise.
 home_copy_ok() {
   copy_line="$1$TAB$2$TAB$3$TAB$4"
   if [ -f "$IMPORTED" ] && grep -Fxq -- "$copy_line" "$IMPORTED"; then return 0; fi
   home_problem="The copy of $(shown "$1") here is missing or has another size."
-  if has_symlink "$1" || ! file_has_size "$DATA_ROOT/$1" "$2"; then return 1; fi
+  if has_symlink "$1"; then return 1; fi
+  home_file="$DATA_ROOT/$1"
+  if [ ! -e "$home_file" ]; then
+    home_library="$(confirmed_import "$1" "$2" "$4")" || return 1
+    home_file="$LIBRARY_ROOT/${home_library#/data/media/}"
+  elif ! file_has_size "$home_file" "$2"; then
+    return 1
+  fi
   [ "${SEEDBOX_VERIFY_HASH:-off}" = on ] || return 0
   if [ -z "$5" ]; then
     home_problem="$(shown "$1") was copied before SEEDBOX_VERIFY_HASH was on, so it cannot be checked."
+    return 1
+  fi
+  if ! file_has_size "$home_file" "$2"; then
+    home_problem="$(shown "$1") was imported, but the library file is no longer there to check its hash."
     return 1
   fi
   home_problem="The copy of $(shown "$1") here has changed since it was pulled."
   # A copy that failed once is not read again every cycle.
   if [ -f "$BAD_COPIES" ] && grep -Fxq -- "$copy_line" "$BAD_COPIES"; then return 1; fi
   beat 7200
-  if [ "$(file_hash "$DATA_ROOT/$1")" != "$5" ]; then
+  if [ "$(file_hash "$home_file")" != "$5" ]; then
     printf '%s\n' "$copy_line" >> "$BAD_COPIES"
     return 1
   fi
@@ -863,6 +948,8 @@ pull_file() {
     fail "Could not pull $label: this drive ignores capital letters, and a file whose name differs only in those is already there"
     return 1
   fi
+  # Taken before the file appears, so that no import can seem older than the copy.
+  arrived="$(date +%s)"
   if ! mv -f "$temp_file" "$destination"; then
     rm -f "$temp_file"
     fail "Could not pull $label: it could not be renamed into place.$(windows_note "$1")"
@@ -873,7 +960,7 @@ pull_file() {
     fail "Could not pull $label: the drive did not keep it under its own name.$(windows_note "$1")"
     return 1
   fi
-  report "ok$TAB$copied$TAB$streams$TAB$took$TAB$1$TAB$2$TAB$3$TAB$5$TAB$hash"
+  report "ok$TAB$copied$TAB$streams$TAB$took$TAB$1$TAB$2$TAB$3$TAB$5$TAB$arrived$TAB$hash"
   if [ "$5" = 1 ]; then log "Pulled $label. It is held back until the rest of its folder is here."; else log "Pulled $label"; fi
 }
 
@@ -886,14 +973,14 @@ merge_result() {
     cat "$RESULTS_DIR/$1.job" >> "$STATE_DIR/failed"
     return
   fi
-  IFS="$TAB" read -r status transport streams seconds field5 field6 field7 hold hash < "$result_file"
+  IFS="$TAB" read -r status transport streams seconds field5 field6 field7 hold arrived hash < "$result_file"
   if [ "$status" != ok ]; then
     problem "$field5"
     cat "$RESULTS_DIR/$1.job" >> "$STATE_DIR/failed"
     return
   fi
   if [ "$hold" = 1 ]; then list="$HELD"; else list="$LEDGER"; fi
-  if printf '%s\t%s\t%s\t%s%s\n' "$field5" "$field6" "$field7" "$(date +%s)" "${hash:+$TAB$hash}" >> "$list"; then
+  if printf '%s\t%s\t%s\t%s%s\n' "$field5" "$field6" "$field7" "$arrived" "${hash:+$TAB$hash}" >> "$list"; then
     files_pulled=$((files_pulled + 1))
     if [ "$hold" = 1 ]; then reveal_ready; fi
   else
@@ -935,6 +1022,7 @@ reveal_group() {
       source=lost "$STATE_DIR/lost" source=held "$HELD" > "$HELD.tmp" && mv -f "$HELD.tmp" "$HELD"
     return 1
   fi
+  arrived="$(date +%s)"
   if [ -d "$group_from" ] && [ ! -e "$group_to" ]; then mv "$group_from" "$group_to"; fi
   while IFS="$TAB" read -r path size mtime at hash; do
     from="$DATA_ROOT/$(held_path "$path")"
@@ -945,7 +1033,7 @@ reveal_group() {
         return 1
       fi
     fi
-    printf '%s\t%s\t%s\t%s%s\n' "$path" "$size" "$mtime" "$(date +%s)" "${hash:+$TAB$hash}" >> "$STATE_DIR/revealed"
+    printf '%s\t%s\t%s\t%s%s\n' "$path" "$size" "$mtime" "$arrived" "${hash:+$TAB$hash}" >> "$STATE_DIR/revealed"
   done < "$STATE_DIR/reveal"
   if ! cat "$STATE_DIR/revealed" >> "$LEDGER" ||
     ! held_lines "$1" not > "$HELD.tmp" || ! mv -f "$HELD.tmp" "$HELD"; then
@@ -1265,14 +1353,20 @@ pull_all() {
 
   # After a partial listing, still pull what was found, but delete nothing.
   : > "$STATE_DIR/failed"
+  checked="$(date +%s)"
   if ! usable_files < "$STATE_DIR/listing.raw" > "$STATE_DIR/listing" ||
     ! new_files "$LEDGER" "$STATE_DIR/listing" "$HELD" > "$STATE_DIR/new" ||
-    ! due_files "$RETRIES" "$STATE_DIR/new" "$(date +%s)" > "$STATE_DIR/due.all" ||
+    ! settled_files "$checked" "$(min_age_seconds)" < "$STATE_DIR/new" > "$STATE_DIR/settled" ||
+    ! due_files "$RETRIES" "$STATE_DIR/settled" "$checked" > "$STATE_DIR/due.all" ||
     ! plan_holds "$STATE_DIR/new" "$HELD" "$STATE_DIR/due.all" > "$STATE_DIR/due"; then
     problem "The list of files could not be written. Check free disk space."
     return 1
   fi
-  waiting="$(($(wc -l < "$STATE_DIR/new") - $(wc -l < "$STATE_DIR/due")))"
+  settling="$(($(wc -l < "$STATE_DIR/new") - $(wc -l < "$STATE_DIR/settled")))"
+  if [ "$settling" -gt 0 ]; then
+    log "$settling file(s) changed on the seedbox less than $(min_age_seconds) seconds ago and are left for a later check."
+  fi
+  waiting="$(($(wc -l < "$STATE_DIR/settled") - $(wc -l < "$STATE_DIR/due")))"
   if [ "$waiting" -gt 0 ]; then
     problem "$waiting file(s) failed several times and wait for another try. Earlier lines in this log say why."
   fi
@@ -1283,6 +1377,7 @@ pull_all() {
   if [ "$listed" = yes ]; then
     clean_remote
     clean_torrents
+    prune_registry "$(date +%s)"
   fi
   clean_staging
 }
@@ -1323,7 +1418,7 @@ run_cycle() {
   http_disabled=""
   if http_enabled && http_paused "$(date +%s)"; then http_disabled=1; fi
   pull_all
-  for scratch in listing.raw listing new due.all due queue failed ready reveal revealed lost cleanup copies \
+  for scratch in listing.raw listing new settled due.all due queue failed ready reveal revealed lost cleanup copies \
     torrents.json torrents files.json files staged library twins; do
     rm -f "${STATE_DIR:?}/$scratch"
   done
@@ -1341,9 +1436,28 @@ stop() {
   exit 0
 }
 
+# take_lock: one copy loop per state folder, because two would copy everything
+# twice. The system releases the lock when the process ends, so a killed container
+# leaves nothing behind. Fails only if another loop really holds it: some network
+# drives have no locks, and copying must go on there.
+take_lock() {
+  command -v flock > /dev/null 2>&1 || return 0
+  # Tried in a subshell first: a failing exec would end the script.
+  mkdir -p "$STATE_DIR" 2>/dev/null
+  ( : >> "$LOCK" ) 2>/dev/null || return 0
+  exec 9>> "$LOCK"
+  if lock_error="$(flock -n 9 2>&1)"; then return 0; fi
+  [ -n "$lock_error" ] || return 1
+  log "This drive has no file locks, so make sure that only one seedbox-pull uses it."
+}
+
 main() {
   umask "${UMASK:-002}"
   trap stop TERM INT
+  if ! take_lock; then
+    log "ERROR: Another seedbox-pull is already using this state folder. Stopping."
+    exit 1
+  fi
   configure_rclone
   # New settings always come with a restart, so HTTPS gets a fresh chance.
   rm -f "$HTTP_PAUSE"

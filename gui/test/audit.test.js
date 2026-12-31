@@ -49,7 +49,7 @@ test('every file a service mounts from the repository is shipped with the app', 
   for (const file of fs.readdirSync(path.join(REPO_ROOT, 'services'))) {
     for (const [, source] of read('services', file).matchAll(/^\s+(?:- |source: )\.\/([^:\s]+)/gm)) mounted.add(source);
   }
-  assert.deepEqual([...mounted].sort(), ['media-gateway', 'scripts/leak-probe.sh', 'scripts/seedbox-pull.sh']);
+  assert.deepEqual([...mounted].sort(), ['media-gateway', 'scripts/leak-probe.sh', 'scripts/seedbox-pull.sh', 'scripts/staging-cleanup.sh']);
   const s = setUp(t);
   await s.write();
   for (const source of mounted) {

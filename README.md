@@ -486,7 +486,10 @@ addresses are refused.
   one at a time, so parallel copies cannot corrupt the ledger.
 - **Completed files only.** Every five minutes (`SEEDBOX_PULL_INTERVAL`) it looks
   in the completed folder. Files ending in `.part`, `.partial` or `.!qB` are
-  skipped. Subfolders are kept, so `completed/tv` arrives in `data/torrents/tv`.
+  skipped, and so is a file that changed in the last five minutes
+  (`SEEDBOX_PULL_MIN_AGE_SECONDS`): qBittorrent can show a file that is still
+  downloading there at its full size, and it would be copied twice.
+  Subfolders are kept, so `completed/tv` arrives in `data/torrents/tv`.
 - **Each file is pulled once.** Pulled files are recorded in
   `config/seedbox-pull/ledger.tsv`. You can delete a local copy after it has been
   imported and it won't come back. A file is pulled again only if its size or
@@ -513,7 +516,8 @@ addresses are refused.
     computer once your library holds an identical one.
 
   Before anything is deleted from the seedbox, each file must have been here for
-  48 hours (`SEEDBOX_CLEANUP_GRACE_HOURS`) and still be here with the right size.
+  48 hours (`SEEDBOX_CLEANUP_GRACE_HOURS`) and still be here with the right size,
+  or have been deleted by one of the two cleanups of local copies after its import.
 - **Sonarr and Radarr may wait.** They see a download finish on the seedbox
   before it has been copied, and may warn that no files were found until it
   arrives.
@@ -521,7 +525,10 @@ addresses are refused.
   from the seedbox. Imported files are hardlinks, so they use no extra space
   until you delete the one in `data/media/`. With downloads on
   [separate drives](#downloads-on-separate-drives) they are full second copies;
-  `SEEDBOX_STAGING_CLEANUP_DAYS` can clear those.
+  `SEEDBOX_STAGING_CLEANUP_DAYS` can clear those after some days, or
+  `scripts/staging-cleanup.sh` right after each import, once you add it in
+  Sonarr and Radarr. See
+  [docs/seedbox.md](docs/seedbox.md#right-after-each-import).
 
 `config/seedbox-pull/status` shows the result of the last check and when copying
 last worked.
@@ -845,6 +852,7 @@ All settings live in `.env`. The full list with comments is in
 | `SEEDBOX_REMOTE_DIR` | *(empty)* | The seedbox's folder of completed downloads, as seen over SFTP. |
 | `SEEDBOX_KEY_FILE` | `./config/seedbox-pull/id_ed25519` | SSH private key on this computer, without a passphrase. |
 | `SEEDBOX_PULL_INTERVAL` | `300` | Seconds to wait between checks for new files. |
+| `SEEDBOX_PULL_MIN_AGE_SECONDS` | `300` | A file must be unchanged this long before it is copied. `0` = do not wait. |
 | `SEEDBOX_BW_LIMIT` | *(empty)* | Speed limit in bytes per second, such as `10M`. Empty means no limit. |
 | `SEEDBOX_STALL_SECONDS` | `600` | A copy that hardly moves for this long is ended and tried again. |
 | `SEEDBOX_HOLD_PARTIAL` | `on` | Show a torrent folder only once all of its files are here. `off` = file by file. |
@@ -855,6 +863,8 @@ All settings live in `.env`. The full list with comments is in
 | `SEEDBOX_CLEANUP_GRACE_HOURS` | `48` | Hours a copy must have been here before either setting above deletes the original. |
 | `SEEDBOX_VERIFY_HASH` | `off` | `on` records a hash of each copy and checks it again before the original is deleted. |
 | `SEEDBOX_STAGING_CLEANUP_DAYS` | *(empty: off)* | Deletes local copies in `data/torrents` this many days old once `data/media` holds an identical second copy. |
+| `STAGING_CLEANUP` | `on` | `off` stops `scripts/staging-cleanup.sh` from deleting anything. `on` has no effect until you [add the script](docs/seedbox.md#right-after-each-import) in Sonarr or Radarr. |
+| `STAGING_CLEANUP_REGISTRY` | `/data/torrents/.import-confirmed` | Where that script notes each deleted copy, for seedbox cleanup. A path inside the containers, directly in `/data/torrents`. |
 | `SEEDBOX_QBT_URL` / `SEEDBOX_QBT_USERNAME` / `SEEDBOX_QBT_PASSWORD` | *(empty)* | The seedbox's qBittorrent sign-in, for connecting the apps and for torrent cleanup. |
 | `SEEDBOX_HTTP_BASE` / `SEEDBOX_HTTP_USER` / `SEEDBOX_HTTP_PASSWORD` | *(empty)* | Optional segmented HTTPS copy home, e.g. `https://host/<user>/downloads`. All three or copies use SFTP; HTTPS failure falls back to SFTP. The user and password can differ from the qBittorrent ones. Passwords with `$`/`#` are single-quoted in `.env` by the app; quote them yourself if editing by hand. |
 | `SEEDBOX_HTTP_STREAMS` | `16` | Ceiling for adaptive HTTPS range streams, 1-16. Starts at 4. |
@@ -1084,6 +1094,9 @@ services/_base.yaml     shared defaults (restart, limits, logging, TZ, PUID/PGID
 services/<name>.yaml    one file per service
 scripts/setup.sh        one-time setup (.env, API key, folders)
 scripts/seedbox-pull.sh copies finished downloads from a seedbox
+scripts/staging-cleanup.sh
+                        optional Sonarr/Radarr script: deletes the local copy
+                        after an import
 scripts/leak-test.sh    checks that nothing gets past the VPN
 scripts/leak-probe.sh   the part of that which runs inside the container
 .env.example            every setting, documented

@@ -9,8 +9,17 @@ services:
     profiles: [sonarr, all]
     ports:
       - ${BIND_ADDRESS:-127.0.0.1}:8989:8989
+    environment:
+      # off = the staging cleanup script below deletes nothing.
+      STAGING_CLEANUP: ${STAGING_CLEANUP:-on}
+      # Where it notes what it deleted, for seedbox-pull.
+      STAGING_CLEANUP_REGISTRY: ${STAGING_CLEANUP_REGISTRY:-/data/torrents/.import-confirmed}
     volumes:
       - ${CONFIG_DIR:-./config}/sonarr:/config
+      # Deletes the copy in torrents/ after an import, once you register it under
+      # Settings -> Connect -> Custom Script. See docs/seedbox.md. Not in
+      # /usr/local/bin: the apps refuse custom scripts from there.
+      - ./scripts/staging-cleanup.sh:/scripts/staging-cleanup.sh:ro
       # Whole data tree: one mount so imports are instant hardlinks, not copies.
       # Narrower mounts would break that: hardlinks do not cross two mounts.
       - ${DATA_DIR:-./data}:/data

@@ -325,7 +325,7 @@ The install folder is `stack-setup` in your home folder unless you chose another
 | `data/torrents/`, `data/media/` | Downloads and your library, unless you chose another folder |
 | `torrents/movies/`, `torrents/tv/` in another folder | Film or TV downloads, if you chose a separate folder for them during setup. They are copied into your library, not moved instantly. See [Downloads on separate drives](../README.md#downloads-on-separate-drives). |
 | `backups/` | Copies made before each update and each change of VPN provider |
-| `compose.yaml`, `compose.seedbox.yaml`, `services/`, `scripts/leak-probe.sh`, `scripts/seedbox-pull.sh`, `media-gateway/server.js` | Files Docker uses to run the apps |
+| `compose.yaml`, `compose.seedbox.yaml`, `services/`, `scripts/leak-probe.sh`, `scripts/seedbox-pull.sh`, `scripts/staging-cleanup.sh`, `media-gateway/server.js` | Files Docker uses to run the apps |
 | `.stack-setup.json` | Marks the folder as created by this app |
 
 Backups also contain your keys and passwords — in seedbox mode that includes the
@@ -527,7 +527,7 @@ npm run dist:linux    # Linux: AppImage
 
 `npm run dist` picks the current system. Nothing is uploaded. `compose.yaml`,
 `compose.seedbox.yaml`, `services/`, `scripts/leak-probe.sh`, `scripts/seedbox-pull.sh`,
-`media-gateway/server.js` and
+`scripts/staging-cleanup.sh`, `media-gateway/server.js` and
 `config-templates/` are bundled from the repository root, so there is only one copy.
 
 ### CI
