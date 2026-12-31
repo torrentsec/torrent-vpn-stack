@@ -24,7 +24,7 @@ services:
   radarr:
     image: lscr.io/linuxserver/radarr:latest@sha256:19c62708aa10459ab1a71261e0b3d4827f619a08a6b0d9b10deea854b587f25a
   sabnzbd:
-    image: lscr.io/linuxserver/sabnzbd:latest@sha256:361b58afad0cd626c467b70ee96380e8d06b7770146d5013271245fa3cc9590a
+    image: lscr.io/linuxserver/sabnzbd:latest@sha256:dfadf85afbfbc13e93454e6f281cfdfc0ede61f91430274c095d35905862466b
   sonarr:
     image: lscr.io/linuxserver/sonarr:latest@sha256:d6bac2bcea29983e4588289bfcea8264639a7f2fce5d2a71af2c4283c15e9293
   watchtower:
