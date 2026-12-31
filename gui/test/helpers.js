@@ -21,7 +21,23 @@ function tempDir(t) {
   return dir;
 }
 
-const sampleKey = () => crypto.randomBytes(32).toString('base64');
+/**
+ * Put a stat that takes only the options of macOS and BSD in a folder, which
+ * must come first in PATH. It asks the real one, so that has to be GNU or BusyBox.
+ */
+function bsdStat(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'stat'), `#!/bin/sh
+[ "$1" = -f ] || { echo 'stat: illegal option' >&2; exit 1; }
+format="$(printf %s "$2" | sed 's/%z/%s/g; s/%N/%n/g')"
+shift 2
+PATH="\${PATH#*:}"
+exec stat -c "$format" "$@"
+`, { mode: 0o755 });
+  return dir;
+}
+
+const sampleKey =() => crypto.randomBytes(32).toString('base64');
 
 /** Just enough of a page for ui.js and vpn.js to build elements in. */
 function fakeDocument() {
@@ -38,4 +54,4 @@ function fakeDocument() {
   return { createElement, createElementNS: (_ns, tag) => createElement(tag), getElementById: () => null };
 }
 
-module.exports = { ALL_PROFILE_MEMORY_GB, fakeDocument, REPO_ROOT, SEEDBOX_SERVICE, sampleKey, tempDir };
+module.exports = { ALL_PROFILE_MEMORY_GB, bsdStat, fakeDocument, REPO_ROOT, SEEDBOX_SERVICE, sampleKey, tempDir };

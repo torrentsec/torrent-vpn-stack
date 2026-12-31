@@ -9,10 +9,11 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { buildEnvValues } = require('../src/core/env');
-const { REPO_ROOT, tempDir } = require('./helpers');
+const { REPO_ROOT, bsdStat, tempDir } = require('./helpers');
 
 const SCRIPT = path.join(REPO_ROOT, 'scripts/staging-cleanup.sh');
 const options = { skip: process.platform === 'win32' };
+const linuxOnly = { skip: process.platform !== 'linux' };
 
 function setUp(t) {
   const root = tempDir(t);
@@ -155,6 +156,20 @@ test('staging cleanup: links are never followed, and the only copy is never dele
   kept(`${s.at('data/torrents')}/movies/../movies/Film/Film.mkv`, library, /unsafe path/);
   kept(source, `${s.at('media')}/./movies/Film.mkv`, /unsafe path/);
   for (const roots of ['/', ':', '//:']) kept(source, library, /outside/, { STAGING_CLEANUP_ROOTS: roots });
+});
+
+test('staging cleanup: works with the stat of macOS and BSD', linuxOnly, (t) => {
+  const s = setUp(t);
+  const env = { PATH: `${bsdStat(s.at('bin'))}${path.delimiter}${process.env.PATH}` };
+  const run = (source, library) => s.run({ ...env, radarr_moviefile_sourcepath: source, radarr_moviefile_path: library });
+
+  const source = s.write('data/torrents/movies/Film/Film.mkv', 'film');
+  assert.match(run(source, s.write('media/movies/Other.mkv', 'other size')), /sizes differ \(staging 4, library 10\)/);
+  fs.symlinkSync(s.at('data/torrents/movies'), s.at('media/alias'));
+  assert.match(run(source, s.at('media/alias/Film/Film.mkv')), /hardlinked/);
+  assert.ok(fs.existsSync(source));
+  assert.match(run(source, s.write('media/movies/Film.mkv', 'film')), /deleted staging copy \(4 bytes/);
+  assert.ok(!fs.existsSync(source));
 });
 
 test('staging cleanup: a category folder of any name is never cleared', options, (t) => {

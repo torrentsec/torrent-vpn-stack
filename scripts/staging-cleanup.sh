@@ -59,6 +59,15 @@ record_import() {
   ) 2>/dev/null
 }
 
+# file_stat GNU_FORMAT BSD_FORMAT FILE: GNU and BusyBox stat take -c, macOS and
+# BSD stat take -f. Chosen by a test, not by trying one after the other, because
+# GNU stat takes -f too, with another meaning.
+if stat -c %s / > /dev/null 2>&1; then
+  file_stat() { stat -c "$1" "$3" 2>/dev/null; }
+else
+  file_stat() { stat -f "$2" "$3" 2>/dev/null; }
+fi
+
 # The Test button in Settings -> Connect.
 case "${radarr_eventtype:-}${sonarr_eventtype:-}" in
   Test) log "test ok"; exit 0 ;;
@@ -138,14 +147,14 @@ fi
 
 # Both names can lead to one file: a hardlink, or a library folder that is
 # itself a link into staging, where deleting would destroy the only copy.
-if [ "$(stat -c %d:%i "$source_path" 2>/dev/null)" = "$(stat -c %d:%i "$library_path" 2>/dev/null)" ] ||
+if [ "$(file_stat %d:%i %d:%i "$source_path")" = "$(file_stat %d:%i %d:%i "$library_path")" ] ||
   [ -n "$(find "$source_path" -links +1 2>/dev/null)" ]; then
   log "kept: hardlinked, so it takes no extra space: $source_path"
   exit 0
 fi
 
-source_size="$(stat -c %s "$source_path" 2>/dev/null)"
-library_size="$(stat -c %s "$library_path" 2>/dev/null)"
+source_size="$(file_stat %s %z "$source_path")"
+library_size="$(file_stat %s %z "$library_path")"
 if [ -z "$source_size" ] || [ "$source_size" != "$library_size" ]; then
   log "kept: sizes differ (staging $source_size, library $library_size): $source_path"
   exit 0

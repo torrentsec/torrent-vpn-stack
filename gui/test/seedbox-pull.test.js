@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const { REPO_ROOT, tempDir } = require('./helpers');
+const { REPO_ROOT, bsdStat, tempDir } = require('./helpers');
 
 const SCRIPT = path.join(REPO_ROOT, 'scripts/seedbox-pull.sh');
 // The script only ever runs in a Linux container.
@@ -959,6 +959,18 @@ test('seedbox: local copies are cleared only when asked, old, and really in the 
   s.sh('run_cycle', { ...env, SEEDBOX_TORRENT_CLEANUP: 'on' });
   assert.deepEqual(s.deleted(), [hash('a')]);
   assert.deepEqual(here(), all.slice(1));
+});
+
+test('seedbox: local copies are cleared with the stat of macOS and BSD', { skip: process.platform !== 'linux' }, (t) => {
+  const s = setUp(t);
+  bsdStat(s.at('bin'));
+  s.remote('tv/in.mkv', 'in the library');
+  const env = { SEEDBOX_LIBRARY_ROOT: s.at('library') };
+  s.pullAndAge(env);
+  fs.mkdirSync(s.at('library'));
+  fs.writeFileSync(s.at('library/S01 E01.mkv'), 'in the library');
+  s.sh('run_cycle', { ...env, SEEDBOX_STAGING_CLEANUP_DAYS: '1' });
+  assert.ok(!fs.existsSync(s.at('data/tv/in.mkv')));
 });
 
 test('seedbox: symbolic links, clashing and unsafe names are refused', options, (t) => {

@@ -1178,7 +1178,13 @@ clean_staging() {
           !((path "\t" last[path]) in gone)) print path "\t" last[path]
     }
   ' source=imported "$IMPORTED" source=ledger "$LEDGER" > "$STATE_DIR/staged" || return 1
-  find "$LIBRARY_ROOT" -type f -exec stat -c "%s$TAB%n" {} + > "$STATE_DIR/library" 2>/dev/null
+  # GNU and BusyBox stat take -c, macOS and BSD stat take -f.
+  if stat -c %s / > /dev/null 2>&1; then
+    set -- -c "%s$TAB%n"
+  else
+    set -- -f "%z$TAB%N"
+  fi
+  find "$LIBRARY_ROOT" -type f -exec stat "$@" {} + > "$STATE_DIR/library" 2>/dev/null
   while IFS="$TAB" read -r path size mtime at; do
     file="$DATA_ROOT/$path"
     if has_symlink "$path" || ! file_has_size "$file" "$size" ||
