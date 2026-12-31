@@ -48,6 +48,13 @@ test('previously unchecked services have healthchecks', () => {
   }
 });
 
+test('recyclarr gets its key, keeps its port to itself, and does not block other apps', () => {
+  const recyclarr = read('services/recyclarr.yaml');
+  // ":?" would stop Compose for everyone without the key, also with Recyclarr off.
+  assert.ok(recyclarr.includes('RECYCLARR_API_KEY: ${RECYCLARR_API_KEY:-}'));
+  assert.doesNotMatch(recyclarr, /^\s+(?:ports|RECYCLARR_AUTH_DISABLED|CRON_SCHEDULE):/m);
+});
+
 test('watchtower only reports updates, never recreates unattended', () => {
   const watchtower = read('services/watchtower.yaml');
   assert.ok(watchtower.includes('WATCHTOWER_MONITOR_ONLY: "true"'));

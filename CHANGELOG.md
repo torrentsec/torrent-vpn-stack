@@ -30,8 +30,14 @@ may need something from you.
   provider hands out the page's port.
 - Heavy apps give way when the processor is busy. The media gateway, Autoheal and
   `seedbox-pull` cannot change their own system files, and Autoheal has no network.
-- The media gateway runs on Node 24 instead of Node 20, which no longer gets
+- The media gateway runs on Node 26 instead of Node 20, which no longer gets
   security fixes.
+- **Recyclarr is version 9 instead of 8, and needs a key of its own.** It is now a
+  server that syncs every day at midnight. The desktop app adds `RECYCLARR_API_KEY`
+  to an existing `.env` by itself; **in the terminal, run `./scripts/setup.sh`**
+  before `docker compose up -d`. `recyclarr.yml` stays as it is, but Recyclarr stops
+  if that file is invalid, and ignores `CRON_SCHEDULE`. Its port is not published.
+- Newer images of SABnzbd, Lidarr and Prowlarr.
 
 ### Releases
 
@@ -44,6 +50,7 @@ may need something from you.
   `ci/images/`. Its image updates failed because it may not change that file in
   `.github/`.
 - The release notes and limitations describe the current version.
+- The tests also run on Node 26, and read YAML with js-yaml 5 instead of 4.
 
 ### Seedbox, sign-in and the desktop app
 

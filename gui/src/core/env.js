@@ -71,6 +71,7 @@ const ENV_KEYS = Object.freeze([
   { key: 'TV_DATA_DIR' },
   { key: 'PLEX_CLAIM', comment: 'Optional: links a new Plex server to your account on its first start. Normally empty.' },
   { key: 'WATCHTOWER_SCHEDULE', comment: 'When Watchtower looks for newer versions, if enabled (6-field cron). It only reports them.' },
+  { key: 'RECYCLARR_API_KEY', comment: 'Secret that guards the server inside Recyclarr, 32 characters or more. Generated for you.' },
   { key: 'MEDIA_GATEWAY_PORT', comment: 'Port for the agent media gateway, on this computer only.' },
   { key: 'MEDIA_GATEWAY_REQUESTER_DAILY_LIMIT', comment: 'Media gateway: requests each token may make in 24 hours, by role. 0 = no limit.' },
   { key: 'MEDIA_GATEWAY_ADMIN_DAILY_LIMIT' },
@@ -85,7 +86,7 @@ const ENV_KEYS = Object.freeze([
 
 const SECRET_KEYS = Object.freeze([
   'WIREGUARD_PRIVATE_KEY', 'WIREGUARD_PRESHARED_KEY', 'OPENVPN_PASSWORD', 'GSP_GTN_API_KEY', 'QBT_PASSWORD', 'PLEX_CLAIM', 'SEEDBOX_QBT_PASSWORD', 'SEEDBOX_HTTP_PASSWORD',
-  'PLEX_TOKEN', 'APPS_PASSWORD',
+  'PLEX_TOKEN', 'APPS_PASSWORD', 'RECYCLARR_API_KEY',
 ]);
 
 const LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=(.*)$/;
@@ -191,6 +192,9 @@ function generateApiKey() {
   return Array.from({ length: 32 }, () => ALPHANUMERIC[crypto.randomInt(ALPHANUMERIC.length)]).join('');
 }
 
+/** The key in these .env values, or a new one: Recyclarr 9 does not start with fewer than 32 characters. */
+const recyclarrApiKey = ({ RECYCLARR_API_KEY: key = '' }) => (key.length >= 32 ? key : generateApiKey());
+
 /**
  * Default .env values for this computer. Windows has no numeric user ids, and
  * containers should not run as root, so both cases fall back to 1000.
@@ -245,6 +249,7 @@ function defaultsForPlatform({ platform = process.platform, uid, gid, timeZone }
     TV_DATA_DIR: '',
     PLEX_CLAIM: '',
     WATCHTOWER_SCHEDULE: '0 0 4 * * *',
+    RECYCLARR_API_KEY: '',
     MEDIA_GATEWAY_PORT: '8770',
     MEDIA_GATEWAY_REQUESTER_DAILY_LIMIT: '10',
     MEDIA_GATEWAY_ADMIN_DAILY_LIMIT: '0',
@@ -355,6 +360,7 @@ function buildEnvValues(choices = {}, existing = {}, defaults = defaultsForPlatf
   const baseFile = values.DOWNLOAD_MODE === 'seedbox' ? 'compose.seedbox.yaml' : 'compose.yaml';
   values.COMPOSE_FILE = transcoding ? `${baseFile}:compose.transcoding.yaml` : (values.DOWNLOAD_MODE === 'seedbox' ? baseFile : '');
   if (!values.GSP_GTN_API_KEY) values.GSP_GTN_API_KEY = generateApiKey();
+  values.RECYCLARR_API_KEY = recyclarrApiKey(values);
   return values;
 }
 
@@ -394,6 +400,7 @@ module.exports = {
   serializeEnv,
   validateWireGuardKey,
   generateApiKey,
+  recyclarrApiKey,
   defaultsForPlatform,
   buildEnvValues,
   redactSecrets,

@@ -112,7 +112,7 @@ enforced in gateway code, not in agent prompts:
   could read the rest. Mounting single files would be narrower, but Docker makes
   a folder in place of a file that does not exist yet, which stops that app from
   starting.
-- Its image is Node 24, a supported long-term version, pinned by digest like every
+- Its image is Node 26, a supported long-term version, pinned by digest like every
   other image. The container cannot change its own files, only
   `config/media-gateway/data`.
 - `GET /healthz` answers `{"ok": true}` without a token, for the container's

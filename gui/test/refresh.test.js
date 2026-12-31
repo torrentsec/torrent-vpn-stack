@@ -45,6 +45,21 @@ test('accumulation audit lists sizes, clean keeps newest backup, never config/en
  assert.ok(fs.existsSync(path.join(s.installDir,'.env')));
 });
 
+test('an older .env gets the key Recyclarr 9 needs, once, and nothing else changes', async (t) => {
+  const s = await setup(t);
+  const file = path.join(s.installDir, '.env');
+  const older = fs.readFileSync(file, 'utf8').replace(/\n# [^\n]*\nRECYCLARR_API_KEY=.*\n/, '');
+  assert.doesNotMatch(older, /RECYCLARR/);
+  fs.writeFileSync(file, older);
+  const refresh = () => install.refreshStackFiles({ installDir: s.installDir, templateDir: REPO_ROOT, homedir: s.homedir });
+  assert.match((await refresh()).lines.join(' '), /key that Recyclarr needs/);
+  const text = fs.readFileSync(file, 'utf8');
+  assert.ok(text.startsWith(older.trimEnd()));
+  assert.match(text, /^RECYCLARR_API_KEY=[A-Za-z0-9]{32}$/m);
+  assert.deepEqual((await refresh()).lines, []);
+  assert.equal(fs.readFileSync(file, 'utf8'), text);
+});
+
 test('an add-on without a digest in .env is pinned, also when no file is old', async (t) => {
   const s = await setup(t);
   const file = path.join(s.installDir, '.env');

@@ -6,7 +6,7 @@
 #
 # Fill in the API keys (Sonarr/Radarr: Settings -> General -> API Key), or let
 # the desktop app's wiring fill them in. Delete a whole section if you do not
-# run that app. Template names are Recyclarr v8 names; if a sync fails with
+# run that app. Template names are Recyclarr v9 names; if a sync fails with
 # "Unable to find include template", regenerate this file's includes with
 # `recyclarr config create` inside the container and compare.
 

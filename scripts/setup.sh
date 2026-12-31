@@ -19,16 +19,21 @@ env_get() {
   sed -n "s/^$1=//p" .env | tail -n1 | sed -e 's/^["'\'']//' -e 's/["'\'']$//'
 }
 
-# Generate the Gluetun API key if it is still empty.
-if [[ -z "$(env_get GSP_GTN_API_KEY)" ]]; then
-  key="$(head -c 48 /dev/urandom | base64 | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-32)"
+# Generate a key in .env if it is empty or shorter than the app accepts.
+ensure_key() {
+  local name="$1" min_length="$2" value key
+  value="$(env_get "$name")"
+  ((${#value} < min_length)) || return 0
+  key="$(head -c 96 /dev/urandom | base64 | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-32)"
   new_env="$(mktemp .env.XXXXXX)"
   trap 'rm -f "$new_env"' EXIT
-  KEY="$key" awk '/^GSP_GTN_API_KEY=/ { print "GSP_GTN_API_KEY=" ENVIRON["KEY"]; done = 1; next } { print }
-    END { if (!done) print "GSP_GTN_API_KEY=" ENVIRON["KEY"] }' .env > "$new_env"
+  NAME="$name" KEY="$key" awk 'index($0, ENVIRON["NAME"] "=") == 1 { print ENVIRON["NAME"] "=" ENVIRON["KEY"]; done = 1; next } { print }
+    END { if (!done) print ENVIRON["NAME"] "=" ENVIRON["KEY"] }' .env > "$new_env"
   mv -f "$new_env" .env
-  echo "Generated GSP_GTN_API_KEY"
-fi
+  echo "Generated $name"
+}
+ensure_key GSP_GTN_API_KEY 1
+ensure_key RECYCLARR_API_KEY 32 # Recyclarr 9 does not start with a shorter one
 
 # The port-sync mod had no digest before v1.4.0, so it could change by itself.
 # Only that exact line is replaced, by the one in .env.example.

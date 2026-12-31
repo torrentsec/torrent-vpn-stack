@@ -197,9 +197,9 @@ cd torrent-vpn-stack
 ./scripts/setup.sh
 ```
 
-`setup.sh` creates `.env`, generates the Gluetun API key, and creates the
-`config/` and `data/` folders with the right owner. It never overwrites
-anything, so you can re-run it safely.
+`setup.sh` creates `.env`, generates the Gluetun and Recyclarr API keys, and creates
+the `config/` and `data/` folders with the right owner. It keeps your settings and
+files, so you can re-run it safely.
 
 1. **Get a WireGuard key.** Open
    <https://account.proton.me/u/0/vpn/WireGuard>, enable **NAT-PMP (Port
@@ -617,6 +617,11 @@ will be undone. `scripts/setup.sh` and the desktop app create
 `config/recyclarr/recyclarr.yml` from `config-templates/recyclarr.yml`; add your
 API keys there before enabling it.
 
+Recyclarr 9 is a server that syncs every day at midnight. It needs
+`RECYCLARR_API_KEY`, which `scripts/setup.sh` and the desktop app create, and its
+port is not published. It stops if `recyclarr.yml` is invalid; `docker logs recyclarr`
+says why. `CRON_SCHEDULE`, if you added it in an override, no longer does anything.
+
 Readarr isn't included because the project has been retired.
 
 ### Jellyfin or Plex
@@ -882,6 +887,7 @@ All settings live in `.env`. The full list with comments is in
 | `MOVIES_DATA_DIR` / `TV_DATA_DIR` | *(empty: use `DATA_DIR`)* | Optional roots for movie and TV [downloads on separate drives](#downloads-on-separate-drives). |
 | `PLEX_CLAIM` | *(empty)* | Optional. Links a new Plex server to your account on its first start. Stops working within minutes. See [Jellyfin or Plex](#jellyfin-or-plex). |
 | `WATCHTOWER_SCHEDULE` | `0 0 4 * * *` | When Watchtower checks for updates (6-field cron). Report-only; it does not apply them. |
+| `RECYCLARR_API_KEY` | *(empty)* | Guards Recyclarr's own server. 32 characters or more, or Recyclarr does not start. Created for you by `scripts/setup.sh` and the desktop app. |
 
 In VPN mode, if `GSP_GTN_API_KEY` is empty, Compose stops with an error that names it. Compose
 doesn't check the VPN sign-in, because each provider needs different values.
@@ -975,6 +981,7 @@ show correctly.
 | qBittorrent's port never updates | Check the port-sync messages in `docker logs qbittorrent`. A 401 from Gluetun means `GSP_GTN_API_KEY` doesn't match. A qBittorrent auth error means `QBT_USERNAME`/`QBT_PASSWORD` are missing or wrong. |
 | Sonarr or Radarr can't reach qBittorrent | Use host `gluetun`, not `qbittorrent`. |
 | qBittorrent is unhealthy, or its page stopped opening | Gluetun probably restarted on its own. Run `docker compose restart gluetun`, which restarts both. |
+| Recyclarr keeps restarting | Run `docker logs recyclarr`. Either `RECYCLARR_API_KEY` is missing or shorter than 32 characters (run `./scripts/setup.sh`, then `docker compose up -d`), or `config/recyclarr/recyclarr.yml` is invalid. |
 | One app can't find another by name | They may not share a network. See [How it fits together](#how-it-fits-together) and [Changing a service](#changing-a-service). |
 | `leak-test.sh` reports a leak | Stop qBittorrent (`docker compose stop qbittorrent`), undo changes to `services/gluetun.yaml` and `compose.yaml`, and test again. If this computer uses the same VPN itself, the same address is expected. |
 | Imports are copies, not hardlinks | `MOVIES_DATA_DIR` or `TV_DATA_DIR` is set, `DATA_DIR` spans more than one filesystem, or an app has a different mount. Use the paths in [Wiring](#wiring-the-apps-together). |
@@ -1029,9 +1036,9 @@ finish. The Windows installer also leaves a desktop
 shortcut (untick to opt out). Updating the app refreshes the supplied stack
 files (Compose files, `services/`, `media-gateway/` and two scripts) in your
 existing setup folder on launch, backing up replaced files first — config,
-`.env`, your `compose.override.yaml`, downloads and media are never touched.
-The one line it may change in `.env` is `PORT_SYNC_MOD`, if that still names the
-add-on without a digest.
+your `compose.override.yaml`, downloads and media are never touched.
+It may change two lines in `.env`: `PORT_SYNC_MOD`, if that still names the
+add-on without a digest, and `RECYCLARR_API_KEY`, if that is missing or too short.
 Stop/Start everything afterwards so containers pick up refreshed files.
 Help's rubbish-collection view lists what installs have accumulated (old
 installers, quarantine folders, backups, logs) with sizes for safe removal.

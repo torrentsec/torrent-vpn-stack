@@ -54,7 +54,21 @@ test('setup.sh repairs an older .env and keeps its values', options, (t) => {
   assert.equal(fs.readFileSync(s.at('.env'), 'utf8'), saved, 'running it again changes nothing');
 });
 
-const OLD_MOD = 'PORT_SYNC_MOD=ghcr.io/t-anc/gsp-qbittorent-gluetun-sync-port-mod:main';
+test('setup.sh makes a Recyclarr key, and replaces only one that is too short', options, (t) => {
+  const s = setUp(t);
+  s.run();
+  assert.match(s.env().RECYCLARR_API_KEY, /^[A-Za-z0-9]{32}$/);
+  assert.notEqual(s.env().RECYCLARR_API_KEY, s.env().GSP_GTN_API_KEY);
+  fs.writeFileSync(s.at('.env'), 'A=1\nRECYCLARR_API_KEY=short\nGSP_GTN_API_KEY=abc\n');
+  assert.match(s.run(), /Generated RECYCLARR_API_KEY/);
+  assert.match(fs.readFileSync(s.at('.env'), 'utf8'), /^A=1\nRECYCLARR_API_KEY=[A-Za-z0-9]{32}\nGSP_GTN_API_KEY=abc\n$/);
+  const own = 'x'.repeat(40);
+  fs.writeFileSync(s.at('.env'), `RECYCLARR_API_KEY='${own}'\n`);
+  assert.doesNotMatch(s.run(), /Generated RECYCLARR/);
+  assert.equal(s.env().RECYCLARR_API_KEY, own);
+});
+
+const OLD_MOD ='PORT_SYNC_MOD=ghcr.io/t-anc/gsp-qbittorent-gluetun-sync-port-mod:main';
 
 test('setup.sh pins the add-on in an older .env, and leaves a choice alone', options, (t) => {
   const s = setUp(t);

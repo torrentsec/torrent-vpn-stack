@@ -7,7 +7,7 @@ const {
   APP_NAME, APP_VERSION, FIRST_RUN_APPS, MARKER_FILENAME, SERVICES, ALWAYS_ON, alwaysOnFor, getService, isLoopback, normaliseSelection, parseProfiles, serviceUrl,
 } = require('./config');
 const {
-  buildEnvValues, defaultsForPlatform, parseEnv, serializeEnv, validateWireGuardKey,
+  buildEnvValues, defaultsForPlatform, parseEnv, recyclarrApiKey, serializeEnv, validateWireGuardKey,
 } = require('./env');
 const {
   DEFAULT_PROVIDER, PORT_SYNC_MOD, UNPINNED_PORT_SYNC_MOD, portCheck, portVerdict, providerFromEnv, validateProviderChoices, validateProviderEnv, warningsForChoices,
@@ -791,7 +791,8 @@ async function uninstall(options) {
 
 /**
  * Refresh bundled stack files; backup replaced, never config/media/override. In
- * .env only the add-on line this app wrote before it was pinned is changed.
+ * .env only two lines can change: the add-on this app wrote before it was pinned,
+ * and Recyclarr's key if there is none it accepts.
  */
 async function refreshStackFiles({installDir,templateDir,homedir=os.homedir(),now=new Date(),fsImpl=fsp}) {
   const dir=await safeInstallDir(installDir,homedir,fsImpl);
@@ -806,9 +807,18 @@ async function refreshStackFiles({installDir,templateDir,homedir=os.homedir(),no
     else if(!bundled.equals(await fsImpl.readFile(target))) work.push({file,source,target,state:'stale'});
   }
   const envText=await readEnvText(dir);
-  const pinned=parseEnv(envText).PORT_SYNC_MOD===UNPINNED_PORT_SYNC_MOD;
-  if(pinned) await writeEnvText(dir,serializeEnv({PORT_SYNC_MOD},envText),fsImpl);
-  const envLines=pinned?['Updated .env: the port-sync add-on is now a fixed, checked version.']:[];
+  const env=parseEnv(envText), envChanges={}, envLines=[];
+  if(env.PORT_SYNC_MOD===UNPINNED_PORT_SYNC_MOD){
+    envChanges.PORT_SYNC_MOD=PORT_SYNC_MOD;
+    envLines.push('Updated .env: the port-sync add-on is now a fixed, checked version.');
+  }
+  // Without a .env there is nothing to add to; an install writes the whole file.
+  const recyclarrKey=recyclarrApiKey(env);
+  if(envText.trim() && recyclarrKey!==env.RECYCLARR_API_KEY){
+    envChanges.RECYCLARR_API_KEY=recyclarrKey;
+    envLines.push('Updated .env: added the key that Recyclarr needs from version 9.');
+  }
+  if(envLines.length) await writeEnvText(dir,serializeEnv(envChanges,envText),fsImpl);
   if(!work.length) return {updated,restored,skipped,backupPath:null,lines:envLines};
   let backupPath=null;
   const stale=work.filter(w=>w.state==='stale');

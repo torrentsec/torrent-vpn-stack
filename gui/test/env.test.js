@@ -129,6 +129,15 @@ test('buildEnvValues keeps existing secrets unless replaced', () => {
   assert.match(env.buildEnvValues().GSP_GTN_API_KEY, /^\w{32}$/);
 });
 
+test('buildEnvValues makes a Recyclarr key, and replaces only one that is too short', () => {
+  const key = (existing) => env.buildEnvValues({}, existing).RECYCLARR_API_KEY;
+  for (const existing of [{}, { RECYCLARR_API_KEY: '' }, { RECYCLARR_API_KEY: 'x'.repeat(31) }]) assert.match(key(existing), /^[A-Za-z0-9]{32}$/);
+  assert.equal(key({ RECYCLARR_API_KEY: 'x'.repeat(32) }), 'x'.repeat(32));
+  const fresh = env.buildEnvValues();
+  assert.notEqual(fresh.RECYCLARR_API_KEY, fresh.GSP_GTN_API_KEY);
+  assert.ok(env.SECRET_KEYS.includes('RECYCLARR_API_KEY'), 'hidden in logs');
+});
+
 test('buildEnvValues handles services and optional fields', () => {
   assert.equal(env.buildEnvValues({}, { COMPOSE_PROFILES: 'all' }).COMPOSE_PROFILES, 'all');
   assert.equal(env.buildEnvValues({ services: [] }, { COMPOSE_PROFILES: 'all' }).COMPOSE_PROFILES, '');

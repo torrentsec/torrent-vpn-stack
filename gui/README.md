@@ -489,7 +489,7 @@ fully met.
 ### Commands
 
 The tests need Node.js. The ones that read the Compose files and workflows also need
-`npm install`, and are skipped without it. They are run on versions 22 and 24; version
+`npm install`, and are skipped without it. They are run on versions 22, 24 and 26; version
 20 may work but is not checked. Opening or packaging the app
 needs Node.js 22.12 or newer, because Electron does. Run everything from `gui/`:
 
@@ -534,7 +534,7 @@ npm run dist:linux    # Linux: AppImage
 
 [`gui.yml`](../.github/workflows/gui.yml) runs when something in `gui/`
 or in the files its tests read changes, or when started by hand. It runs the tests
-on Node.js 22 and 24, then builds a Linux AppImage and attaches it to the run.
+on Node.js 22, 24 and 26, then builds a Linux AppImage and attaches it to the run.
 
 [`release.yml`](../.github/workflows/release.yml) builds the Windows, macOS
 (Apple Silicon and Intel) and Linux installers. Pushing the tag of the version in
