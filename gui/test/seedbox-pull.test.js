@@ -773,12 +773,14 @@ test('seedbox: old registry entries go once their file has left the seedbox', op
   const registry = s.at('data/.import-confirmed');
   s.remote('tv/there.mkv', 'abc');
   const line = (name, days) => `tv/${name}.mkv\t3\t/data/media/${name}.mkv\t${now() - days * DAY}\n`;
-  const before = `${line('new', 89)}broken\n${line('old', 91)}${line('there', 91)}`;
+  // Built once: the clock may tick over while the script runs.
+  const [recent, old, there] = [line('new', 89), line('old', 91), line('there', 91)];
+  const before = `${recent}broken\n${old}${there}`;
   fs.writeFileSync(registry, before);
   s.sh('run_cycle', { FAKE_LSF_EXIT: '1' });
   assert.equal(fs.readFileSync(registry, 'utf8'), before, 'not after an incomplete listing');
   s.sh('run_cycle');
-  assert.equal(fs.readFileSync(registry, 'utf8'), line('new', 89) + line('there', 91));
+  assert.equal(fs.readFileSync(registry, 'utf8'), recent + there);
   assert.ok(!s.has('data/.import-confirmed.tmp'));
 });
 
