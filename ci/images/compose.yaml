@@ -18,7 +18,7 @@ services:
   lidarr:
     image: lscr.io/linuxserver/lidarr:latest@sha256:bf97a09d257a9b6545ffd6dc1d14ac9c1d87ad8a59e7ff18cc008ef20de9038a
   prowlarr:
-    image: lscr.io/linuxserver/prowlarr:latest@sha256:e89b1e7cabe90c1764742170febaaf01bb8feb2e59c1bbcdb76a3db20fd33c3f
+    image: lscr.io/linuxserver/prowlarr:latest@sha256:1e7ebf860496bf38d1fd2886a8589ec13b833f56f41e5a02f2ced826292673ae
   qbittorrent:
     image: lscr.io/linuxserver/qbittorrent:latest@sha256:5f60c84225b8798b5e5d80773b5f9788858062ae925984be76718bea912f32a7
   radarr:
