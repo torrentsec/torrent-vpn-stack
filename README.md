@@ -56,7 +56,7 @@ A modular Docker Compose stack with a desktop app to install and look after it:
   ProtonVPN and Private Internet Access, the forwarded port is synced into
   qBittorrent automatically. In seedbox mode, the always-on app here is the
   service that copies finished files home.
-- **Optional:** Prowlarr, FlareSolverr, Sonarr, Radarr, Lidarr, Bazarr,
+- **Optional:** Prowlarr, Byparr (or FlareSolverr), Sonarr, Radarr, Lidarr, Bazarr,
   Jellyfin, Plex, Seerr, SABnzbd (Usenet), Recyclarr, Autoheal and Watchtower.
 - **Two ways to set it up:** the [desktop app](#desktop-app-guided-setup),
   which guides you step by step without a terminal, or the
@@ -505,11 +505,12 @@ Each optional service is a [Compose profile](https://docs.docker.com/compose/how
 List the ones you want, comma-separated, in `.env`:
 
 ```ini
-COMPOSE_PROFILES=prowlarr,flaresolverr,sonarr,radarr,jellyfin,seerr
+COMPOSE_PROFILES=prowlarr,byparr,sonarr,radarr,jellyfin,seerr
 ```
 
-`COMPOSE_PROFILES=all` turns on everything except Plex, SABnzbd, Recyclarr,
-Autoheal and Watchtower. Each of those is opt-in for a reason: `all` already
+`COMPOSE_PROFILES=all` turns on everything except FlareSolverr, Plex, SABnzbd,
+Recyclarr, Autoheal and Watchtower. Each of those is opt-in for a reason: `all`
+already includes Byparr, which does the same job as FlareSolverr; it also
 includes Jellyfin and few people want two media servers (use `all,plex` for
 both); SABnzbd does nothing without a paid Usenet provider; Recyclarr
 overwrites quality profiles; Autoheal and Watchtower mount the Docker socket.
@@ -521,9 +522,9 @@ releases rather than whenever an upstream publishes. Containers drop all
 Linux capabilities (adding back only the few an image needs to start),
 cannot gain new privileges, get 60 seconds to shut down cleanly, and run
 under memory/PID guardrails sized to the job: 2 GB by default, 4 GB for
-qBittorrent, Jellyfin and Plex, 1.5 GB for FlareSolverr's headless
-browser, 1 GB for Bazarr and Prowlarr, and 256 MB for the Watchtower,
-Recyclarr and Autoheal sidecars (with matching PID caps), so a wedged
+qBittorrent, Jellyfin and Plex, 1.5 GB for Byparr and FlareSolverr
+(each runs a headless browser), 1 GB for Bazarr and Prowlarr, and 256 MB for
+the Watchtower, Recyclarr and Autoheal sidecars (with matching PID caps), so a wedged
 container cannot exhaust the host. Every service has a healthcheck, so
 Autoheal can restart a wedged one. Watchtower, if you enable it, only
 reports that a newer image exists — updating stays a deliberate Stack
@@ -534,7 +535,8 @@ is root-equivalent on the host; that is why both are opt-in.
 |----------------|----------------------------------------------------|--------|
 | *(always on)*  | **qBittorrent** behind **Gluetun**. In [seedbox mode](#seedbox-mode), **seedbox-pull** instead. | `:8080` (VPN mode) |
 | `prowlarr`     | Indexer manager. Feeds every *arr app.             | `:9696` |
-| `flaresolverr` | Gets past Cloudflare challenges for some indexers. | internal only |
+| `byparr`       | Gets past Cloudflare challenges for some indexers. Drop-in FlareSolverr replacement; run one, not both. | internal only |
+| `flaresolverr` | Older search helper, kept as a fallback. Not part of `all`. | internal only |
 | `sonarr`       | TV series                                          | `:8989` |
 | `radarr`       | Movies                                             | `:7878` |
 | `lidarr`       | Music                                              | `:8686` |
@@ -701,7 +703,7 @@ mode, see [Connect the apps](#connect-the-apps) for the qBittorrent settings.
 | Sonarr/Radarr/Lidarr | Download client → SABnzbd (if enabled) | Host `sabnzbd`, port `8080`, category `tv` / `movies` / `music` |
 | Sonarr/Radarr/Lidarr | Root folder                           | `/data/media/tv`, `/data/media/movies`, `/data/media/music` |
 | Prowlarr            | Settings → Apps → Sonarr, Radarr, …    | `http://sonarr:8989`, `http://radarr:7878`, … (Prowlarr server: `http://prowlarr:9696`) |
-| Prowlarr            | Settings → Indexers → FlareSolverr     | `http://flaresolverr:8191`, then tag the indexers that need it |
+| Prowlarr            | Settings → Indexers → FlareSolverr     | `http://byparr:8191` (or `http://flaresolverr:8191`), then tag the indexers that need it |
 | Bazarr              | Settings → Sonarr / Radarr             | Host `sonarr` / `radarr` |
 | Jellyfin or Plex    | Libraries                              | `/data/media/tv`, `/data/media/movies`, `/data/media/music` |
 | Seerr               | Jellyfin or Plex                       | `http://jellyfin:8096`, or host `plex` and port `32400` |
@@ -783,7 +785,7 @@ Torrentsome and Torrenttip, both Korean-language). Their domains rotate
 every few weeks — the number in the hostname increments — so when searches
 go quiet, check a current Korean ranking (search Naver for 토렌트 사이트 순위)
 and update the indexer's base URL in Prowlarr. These sites sit behind
-Cloudflare, so enable FlareSolverr and tag those indexers for it. Release
+Cloudflare, so enable Byparr and tag those indexers for it. Release
 names are often Korean-first; searching the Korean title usually works
 better than the English one.
 

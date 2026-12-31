@@ -48,8 +48,17 @@ const SERVICES = Object.freeze([
   {
     id: 'flaresolverr',
     appName: 'FlareSolverr',
+    plainName: 'Search helper (older)',
+    outcome: 'Fallback if Byparr does not work for a site. Run one, not both.',
+    port: null,
+    internal: true,
+    optional: true,
+  },
+  {
+    id: 'byparr',
+    appName: 'Byparr',
     plainName: 'Search helper',
-    outcome: 'Helps search work on sites that check for robots.',
+    outcome: 'Helps search work on sites that check for robots. Replaces FlareSolverr; run one, not both.',
     port: null,
     internal: true,
     optional: true,
@@ -173,14 +182,15 @@ const SEEDBOX_ALWAYS_ON = Object.freeze(['seedbox-pull']);
 const alwaysOnFor = (mode) => (mode === 'seedbox' ? SEEDBOX_ALWAYS_ON : ALWAYS_ON);
 const OPTIONAL = Object.freeze(SERVICES.filter((s) => s.optional).map((s) => s.id));
 // Same meaning as the "all" profile in the compose files: never the
-// Docker-socket apps, not plex (jellyfin already does that job), not sabnzbd
-// (useless without a paid Usenet provider) and not recyclarr (it overwrites
-// quality profiles).
-const ALL_PROFILE = Object.freeze(OPTIONAL.filter((id) => !['plex', 'sabnzbd', 'recyclarr', 'autoheal', 'watchtower', 'media-gateway'].includes(id)));
+// Docker-socket apps, not flaresolverr (byparr already does that job), not
+// plex (jellyfin already does that job), not sabnzbd (useless without a paid
+// Usenet provider), not recyclarr (it overwrites quality profiles) and not
+// media-gateway (only useful with a personal agent).
+const ALL_PROFILE = Object.freeze(OPTIONAL.filter((id) => !['plex', 'sabnzbd', 'recyclarr', 'autoheal', 'watchtower', 'media-gateway', 'flaresolverr'].includes(id)));
 
 const PRESETS = Object.freeze({
   'just-downloads': Object.freeze([]),
-  'tv-and-films': Object.freeze(['prowlarr', 'flaresolverr', 'sonarr', 'radarr', 'bazarr', 'jellyfin']),
+  'tv-and-films': Object.freeze(['prowlarr', 'byparr', 'sonarr', 'radarr', 'bazarr', 'jellyfin']),
   everything: ALL_PROFILE,
 });
 

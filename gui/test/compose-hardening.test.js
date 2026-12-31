@@ -32,6 +32,7 @@ test('lightweight services carry tighter memory/PID limits than the base', () =>
     bazarr: ['memory: 1G', 'pids: 512'],
     prowlarr: ['memory: 1G', 'pids: 512'],
     flaresolverr: ['memory: 1536M', 'pids: 1024'],
+    byparr: ['memory: 1536M', 'pids: 1024', 'shm_size: 1g'],
     watchtower: ['memory: 256M', 'pids: 256'],
     recyclarr: ['memory: 256M', 'pids: 256'],
     autoheal: ['memory: 256M', 'pids: 256'],
@@ -43,7 +44,7 @@ test('lightweight services carry tighter memory/PID limits than the base', () =>
 });
 
 test('previously unchecked services have healthchecks', () => {
-  for (const f of ['bazarr', 'flaresolverr', 'recyclarr', 'seedbox-pull']) {
+  for (const f of ['bazarr', 'flaresolverr', 'byparr', 'recyclarr', 'seedbox-pull']) {
     assert.ok(read(`services/${f}.yaml`).includes('healthcheck:'), f);
   }
 });
@@ -52,6 +53,19 @@ test('watchtower only reports updates, never recreates unattended', () => {
   const watchtower = read('services/watchtower.yaml');
   assert.ok(watchtower.includes('WATCHTOWER_MONITOR_ONLY: "true"'));
   assert.ok(!watchtower.includes('WATCHTOWER_CLEANUP'));
+});
+
+test('byparr is in the all profile and flaresolverr is opt-in only', () => {
+  assert.match(read('services/byparr.yaml'), /^    profiles: \[byparr, all\]\r?$/m);
+  assert.match(read('services/flaresolverr.yaml'), /^    profiles: \[flaresolverr\]\r?$/m);
+});
+
+test('both compose files include both search helpers', () => {
+  for (const f of ['compose.yaml', 'compose.seedbox.yaml']) {
+    for (const service of ['byparr', 'flaresolverr']) {
+      assert.ok(read(f).includes(`path: services/${service}.yaml`), `${f}: ${service}`);
+    }
+  }
 });
 
 test('flaresolverr config is a named volume', () => {

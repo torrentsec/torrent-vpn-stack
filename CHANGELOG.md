@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Byparr: new optional search helper (`byparr` profile, internal only,
+  1.5 GB / 1024 PID cap, 1 GB shared memory), a drop-in FlareSolverr
+  replacement with the same `/v1` API on port 8191. The TV-and-films
+  preset and `all` now use Byparr; FlareSolverr stays available as a
+  fallback. In Prowlarr, point the FlareSolverr indexer proxy at
+  `http://byparr:8191`. Run one helper, not both.
+  **Upgrading with `COMPOSE_PROFILES=all`:** `all` no longer starts
+  FlareSolverr, so change the proxy URL in Prowlarr from
+  `http://flaresolverr:8191` to `http://byparr:8191`, or indexers that
+  need it will stop working. To keep FlareSolverr instead, replace `all`
+  with a list of your services that includes `flaresolverr`.
+
 - Media gateway: optional headless container (`media-gateway` profile,
   127.0.0.1:8770) exposing a narrow, sanitised, per-person-token API over
   Radarr/Sonarr/Prowlarr/Bazarr/Plex for a personal agent — search,

@@ -54,10 +54,10 @@ test('core services are always on and only socket apps warn about Docker access'
 
 test('presets', () => {
   assert.deepEqual(config.getPreset('just-downloads'), []);
-  assert.deepEqual(config.getPreset('tv-and-films'), ['prowlarr', 'flaresolverr', 'sonarr', 'radarr', 'bazarr', 'jellyfin']);
+  assert.deepEqual(config.getPreset('tv-and-films'), ['prowlarr', 'byparr', 'sonarr', 'radarr', 'bazarr', 'jellyfin']);
   const everything = config.getPreset('everything');
   assert.ok(!everything.includes('watchtower'));
-  assert.deepEqual(config.OPTIONAL.filter((id) => !everything.includes(id)), ['media-gateway', 'plex', 'sabnzbd', 'recyclarr', 'autoheal', 'watchtower']);
+  assert.deepEqual(config.OPTIONAL.filter((id) => !everything.includes(id)), ['flaresolverr', 'media-gateway', 'plex', 'sabnzbd', 'recyclarr', 'autoheal', 'watchtower']);
   assert.throws(() => config.getPreset('constructor'));
 });
 
@@ -73,7 +73,7 @@ test('service addresses', () => {
   assert.equal(config.serviceUrl('sonarr'), 'http://127.0.0.1:8989');
   assert.equal(config.serviceUrl('qbittorrent', { qbtPort: 9090 }), 'http://127.0.0.1:9090');
   assert.equal(config.serviceUrl('plex'), 'http://127.0.0.1:32400/web');
-  for (const id of ['gluetun', 'flaresolverr', 'watchtower']) assert.equal(config.serviceUrl(id), null);
+  for (const id of ['gluetun', 'flaresolverr', 'byparr', 'watchtower']) assert.equal(config.serviceUrl(id), null);
 });
 
 test('Plex and Jellyfin are described even-handedly and can be combined freely', () => {

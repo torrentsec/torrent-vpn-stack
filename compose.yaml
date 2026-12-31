@@ -15,6 +15,7 @@ include:
   # Indexers
   - { path: services/prowlarr.yaml, project_directory: . }
   - { path: services/flaresolverr.yaml, project_directory: . }
+  - { path: services/byparr.yaml, project_directory: . }
   # Library managers
   - { path: services/sonarr.yaml, project_directory: . }
   - { path: services/radarr.yaml, project_directory: . }

@@ -1,12 +1,13 @@
 # FlareSolverr: solves Cloudflare challenges for indexers that need it.
 # In Prowlarr add it under Settings > Indexers as http://flaresolverr:8191.
-# Toggle: add "flaresolverr" (or "all") to COMPOSE_PROFILES in .env.
+# Toggle: add "flaresolverr" to COMPOSE_PROFILES in .env. Not in "all":
+# Byparr replaces it there. Run one helper, not both.
 services:
   flaresolverr:
     extends: { file: services/_base.yaml, service: base }
     image: ghcr.io/flaresolverr/flaresolverr:latest@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767 # pinned by digest; bumped with Stack Setup releases
     container_name: flaresolverr
-    profiles: [flaresolverr, all]
+    profiles: [flaresolverr]
     environment:
       LOG_LEVEL: info
     # Only Prowlarr needs it, over the internal network; no published port.
