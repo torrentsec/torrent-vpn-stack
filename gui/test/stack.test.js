@@ -154,7 +154,7 @@ test('the port-sync add-on is pinned by digest, the same everywhere', () => {
     }
   }
   assert.equal(found, 1);
-  assert.ok(read('.env.example').split('\n').includes(`PORT_SYNC_MOD=${PORT_SYNC_MOD}`));
+  assert.ok(read('.env.example').split(/\r?\n/).includes(`PORT_SYNC_MOD=${PORT_SYNC_MOD}`));
 });
 
 test('the image list for Dependabot matches what is used', () => {
