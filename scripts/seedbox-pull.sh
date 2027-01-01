@@ -158,7 +158,7 @@ cleanup_files() {
 
 # in_hr_seed PATH: true if any part of the path is named hr-seed.
 in_hr_seed() {
-  case "/$(printf '%s' "$1" | LC_ALL=C tr 'A-Z' 'a-z')/" in */hr-seed/*) return 0 ;; *) return 1 ;; esac
+  case "/$(printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]')/" in */hr-seed/*) return 0 ;; *) return 1 ;; esac
 }
 
 # unprotected_files NAMES LISTING: the listing without files that may belong to a
