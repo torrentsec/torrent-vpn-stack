@@ -1045,7 +1045,9 @@ Issues and pull requests are welcome, with the ad hoc maintenance note above
 in mind: replies come when I next pick this up, not to a schedule. Run the GUI tests with `cd gui && npm test`, and validate Compose
 changes against `.github/workflows/validate.yml`. Keep changes modular (one
 service per file under `services/`), plain-English in the GUI, and honest
-about what is untested. Never commit `.env`, keys or passwords.
+about what is untested. After a Dependabot change to `ci/images/`, run
+`node gui/scripts/image-pins.js --write` to copy the new digests into `services/`.
+Never commit `.env`, keys or passwords.
 
 ## Upgrading from older versions
 
