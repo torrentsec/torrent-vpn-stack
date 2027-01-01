@@ -20,6 +20,9 @@ Prevents hit and runs on private trackers after a wrong grab.
 - New instructions for a wrong grab in `docs/seedbox.md`: never cancel a torrent
   from a private tracker, take it out of the queue only, let it seed, and correct
   the profile before searching again.
+- Updated images: Recyclarr 9.4.0, Watchtower 1.27.0, and newer builds of the same
+  Jellyfin, qBittorrent and Bazarr versions. js-yaml, used only for development, is
+  now 5.6.2.
 
 ## 1.4.1
 
