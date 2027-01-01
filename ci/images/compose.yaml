@@ -28,7 +28,7 @@ services:
   sonarr:
     image: lscr.io/linuxserver/sonarr:latest@sha256:d6bac2bcea29983e4588289bfcea8264639a7f2fce5d2a71af2c4283c15e9293
   watchtower:
-    image: nickfedor/watchtower:latest@sha256:d73802645e00afd97d38318b2405879a1f6b44824f415bc72ffa03c06c8b1d05
+    image: nickfedor/watchtower:latest@sha256:76381e88c66cfd3b79ea0878b4728f47400273d07d001a0eba39d74c126fa4d0
   node:
     image: node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
   pms-docker:
