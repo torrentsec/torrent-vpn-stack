@@ -33,6 +33,10 @@ services:
       # each film or season that was just requested.
       GATEWAY_MIN_FREE_GB: ${MEDIA_GATEWAY_MIN_FREE_GB:-20}
       GATEWAY_RESERVE_GB: ${MEDIA_GATEWAY_RESERVE_GB:-10}
+      # Quality profile for new films and series, named exactly as in the app.
+      # If the app has no such profile, requests are refused; none is guessed.
+      RADARR_PROFILE: ${RADARR_PROFILE:-Ultra-HD}
+      SONARR_PROFILE: ${SONARR_PROFILE:-Ultra-HD}
       # Only for now-playing and library refresh.
       PLEX_TOKEN: ${PLEX_TOKEN:-}
     volumes:

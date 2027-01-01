@@ -1007,3 +1007,98 @@ test('seedbox: names can be left out of the log', options, (t) => {
   assert.match(out, /Pulled \(name hidden\)/);
   assert.doesNotMatch(out + fs.readFileSync(s.at('state/status'), 'utf8'), /Secret/);
 });
+
+// ── Torrents kept for a private tracker ───────────────────────────────
+
+const AGE = { ...QBT, SEEDBOX_TORRENT_CLEANUP: '', SEEDBOX_REMOTE_CLEANUP_DAYS: '30' };
+const FAKE_DELETE = FAKE_RCLONE.replace('seedbox:done/', 'seedbox:/home/me/done/');
+
+test('seedbox: an hr-seed folder is never pulled or deleted', options, (t) => {
+  const s = setUp(t);
+  fs.writeFileSync(s.at('in'), ['hr-seed/a.mkv', 'tv/HR-Seed/Show/a.mkv', 'tv/hr-seed', 'tv/hr-seeds/a.mkv', 'tv/my hr-seed.mkv'].map((name) => `5\t10\t${name}\n`).join(''));
+  assert.equal(s.sh('usable_files < "$FAKE/in"'), '5\t10\ttv/hr-seeds/a.mkv\n5\t10\ttv/my hr-seed.mkv\n');
+
+  // In the ledger and here, as if pulled by an older version, and long seeded.
+  s.remote('hr-seed/a.mkv', 'abc');
+  s.remote('tv/b.mkv', 'abc');
+  for (const name of ['hr-seed/a.mkv', 'tv/b.mkv']) {
+    fs.mkdirSync(path.dirname(s.at('data', name)), { recursive: true });
+    fs.writeFileSync(s.at('data', name), 'abc');
+  }
+  fs.writeFileSync(s.at('state/ledger.tsv'), ['hr-seed/a.mkv', 'tv/b.mkv'].map((name) => `${name}\t3\t1000\t${now() - 90 * DAY}\n`).join(''));
+  fs.mkdirSync(s.at('library'));
+  fs.writeFileSync(s.at('library/same.mkv'), 'abc');
+  s.sh('run_cycle', { SEEDBOX_REMOTE_CLEANUP_DAYS: '30' });
+  assert.ok(s.has('remote/hr-seed/a.mkv'));
+  assert.ok(!s.has('remote/tv/b.mkv'), 'others still go');
+  s.torrents([torrent('a', { category: '', save_path: '/home/me/done/hr-seed' })]);
+  s.sh('run_cycle', QBT);
+  assert.deepEqual(s.deleted(), []);
+  s.sh('run_cycle', { SEEDBOX_STAGING_CLEANUP_DAYS: '1', SEEDBOX_LIBRARY_ROOT: s.at('library') });
+  assert.ok(s.has('data/hr-seed/a.mkv'));
+  assert.ok(!s.has('data/tv/b.mkv'));
+  assert.doesNotMatch(s.calls(), /copyto|deletefile .*hr-seed/);
+
+  const calls = s.calls();
+  s.sh('run_cycle', { SEEDBOX_REMOTE_DIR: '/home/me/HR-seed/' });
+  assert.match(s.status().last_error, /SEEDBOX_REMOTE_DIR is inside a folder named hr-seed/);
+  assert.equal(s.calls(), calls, 'the seedbox is not even listed');
+});
+
+test('seedbox: a torrent marked hr-seed is never deleted, nor one that shares its files', options, (t) => {
+  const s = setUp(t);
+  for (const letter of ['a', 'b', 'c', 'd', 'e', 'f']) s.remote(`tv/${letter}.mkv`, 'abc');
+  s.torrents([
+    torrent('a', { category: 'HR-Seed' }),
+    torrent('b', { tags: 'radarr, hr-seed' }),
+    torrent('c', { category: 'hr-seed/films', state: 'uploading', ratio: 0, save_path: '/elsewhere' }),
+    torrent('d', { category: 'hr-seeds', tags: 'not hr-seed' }),
+    torrent('e'),
+    torrent('f', { files: ['f.mkv', 'c.mkv'] }), // cross-seeded with c
+  ]);
+  s.pullAndAge(QBT);
+  const out = s.sh('run_cycle', QBT);
+  assert.deepEqual(s.deleted(), [hash('d'), hash('e')], out);
+  for (const letter of ['a', 'b']) assert.match(out, new RegExp(`Kept on the seedbox: Torrent ${letter}\\. It is marked hr-seed`));
+  assert.match(out, /Torrent f\. Not every file .* or a torrent marked hr-seed has the same file/);
+  assert.deepEqual(fs.readdirSync(s.at('state')).sort(), ['heartbeat', 'held.tsv', 'known_hosts', 'ledger.tsv', 'retries.tsv', 'status'], 'nothing is left behind');
+});
+
+test('seedbox: cleanup by age spares torrents marked hr-seed, or deletes nothing', options, (t) => {
+  const s = setUp(t);
+  fs.writeFileSync(s.at('bin/rclone'), FAKE_DELETE, { mode: 0o755 });
+  for (const name of ['a.mkv', 'b.mkv', 'Show/e1.mkv']) s.remote(`tv/${name}`, 'abc');
+  const all = ['Show', 'a.mkv', 'b.mkv'];
+  const there = () => fs.readdirSync(s.at('remote/tv')).sort();
+  const marked = [torrent('a', { tags: 'hr-seed', state: 'uploading' }), torrent('c', { category: 'hr-seed', save_path: '/mnt/disk/tv', files: ['Show/e1.mkv'] }), torrent('b')];
+  s.torrents(marked);
+  s.pullAndAge(AGE);
+
+  // Whenever qBittorrent cannot say what is marked, everything stays.
+  const refuses = (env, error) => {
+    s.sh('run_cycle', { ...AGE, ...env });
+    assert.match(s.status().last_error, error);
+    assert.deepEqual(there(), all);
+  };
+  refuses({ FAKE_LOGIN_FAILS: '1' }, /did not accept the sign-in/);
+  refuses({ SEEDBOX_QBT_URL: 'http://seedbox.example.com/qbt' }, /must start with https/);
+  s.torrents([...marked, torrent('0', { category: undefined })]);
+  refuses({}, /readable list of torrents/);
+  s.torrents([...marked, torrent('1', { category: 'hr-seed', files: undefined })]);
+  refuses({}, /files of a torrent marked hr-seed could not be read/);
+
+  s.torrents(marked);
+  s.sh('run_cycle', AGE);
+  assert.deepEqual(there(), ['Show', 'a.mkv']);
+  assert.ok(s.has('remote/tv/Show/e1.mkv'));
+  assert.deepEqual(s.deleted(), []);
+});
+
+test('seedbox: files are matched to hr-seed torrents whichever folder each side starts from', options, (t) => {
+  const s = setUp(t);
+  fs.writeFileSync(s.at('names'), 'Show/e1.mkv\nfilm.mkv\n');
+  fs.writeFileSync(s.at('in'), ['tv/Show/e1.mkv', 'e1.mkv', 'movies/film.mkv', 'tv/e1.mkv', 'movies/my film.mkv', 'Show/e1.mkv.nfo'].map((name) => `5\t10\t${name}\n`).join(''));
+  assert.equal(s.sh('unprotected_files "$FAKE/names" "$FAKE/in"'), '5\t10\ttv/e1.mkv\n5\t10\tmovies/my film.mkv\n5\t10\tShow/e1.mkv.nfo\n');
+  fs.writeFileSync(s.at('names'), '');
+  assert.equal(s.sh('unprotected_files "$FAKE/names" "$FAKE/in"').trim().split('\n').length, 6);
+});

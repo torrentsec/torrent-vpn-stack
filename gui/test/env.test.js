@@ -145,6 +145,17 @@ test('buildEnvValues handles services and optional fields', () => {
   assert.equal(env.buildEnvValues({ serverCountries: ['Spain', 'France'] }).SERVER_COUNTRIES, 'Spain,France');
 });
 
+test('media gateway profiles default to Ultra-HD, and a chosen one is kept', () => {
+  const profiles = (values) => [values.RADARR_PROFILE, values.SONARR_PROFILE];
+  const example = env.parseEnv(fs.readFileSync(path.join(REPO_ROOT, '.env.example'), 'utf8'));
+  assert.deepEqual(profiles(example), ['Ultra-HD', 'Ultra-HD']);
+  assert.deepEqual(profiles(env.buildEnvValues()), ['Ultra-HD', 'Ultra-HD']);
+  const text = "RADARR_PROFILE='Remux + WEB 1080p'\n";
+  const saved = env.serializeEnv(env.buildEnvValues({ services: ['radarr'] }, env.parseEnv(text)), text);
+  assert.ok(saved.startsWith(text), 'the line is left as it was');
+  assert.deepEqual(profiles(env.parseEnv(saved)), ['Remux + WEB 1080p', 'Ultra-HD']);
+});
+
 test('seedbox cleanup limits have defaults and follow the choices', () => {
   const limits = (values) => [values.SEEDBOX_CLEANUP_RATIO, values.SEEDBOX_CLEANUP_SEED_DAYS];
   assert.deepEqual(limits(env.defaultsForPlatform()), ['1.5', '3.5']);

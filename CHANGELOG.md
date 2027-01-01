@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+Prevents hit and runs on private trackers after a wrong grab.
+
+- **The media gateway no longer guesses a quality profile.** Without a match it used
+  the last one in the list, and the setting for it never reached the container. Now
+  it uses only the profile named exactly in `RADARR_PROFILE` or `SONARR_PROFILE`,
+  and refuses the request before anything is added if there is none. **Both default
+  to `Ultra-HD`. If your profiles have other names, set these in `.env`, or requests
+  are refused.** The desktop app adds them to `.env` and keeps what you chose.
+- **`hr-seed` keeps a torrent out of reach.** `seedbox-pull` never pulls or deletes
+  anything in a folder of that name, and `scripts/staging-cleanup.sh` leaves it
+  alone. With the qBittorrent sign-in saved, torrents with that category or tag, and
+  files they share with others, are not deleted from the seedbox either.
+- **Cleanup by age (`SEEDBOX_REMOTE_CLEANUP_DAYS`) now asks qBittorrent first** if
+  the sign-in is saved. If qBittorrent does not answer, nothing is deleted from the
+  seedbox in that cycle.
+- New instructions for a wrong grab in `docs/seedbox.md`: never cancel a torrent
+  from a private tracker, take it out of the queue only, let it seed, and correct
+  the profile before searching again.
+
 ## 1.4.1
 
 - **Recyclarr syncs again.** Version 9 no longer has the include templates that our

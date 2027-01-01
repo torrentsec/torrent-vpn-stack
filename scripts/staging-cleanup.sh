@@ -140,6 +140,10 @@ while [ -n "$link_rest" ]; do
   fi
   case "$link_rest" in */*) link_rest="${link_rest#*/}" ;; *) link_rest="" ;; esac
 done
+# Kept for a private tracker; see docs/seedbox.md.
+case "/$(printf '%s' "${source_path#"$root_of"/}" | LC_ALL=C tr 'A-Z' 'a-z')" in
+  */hr-seed/*) log "kept: in a folder named hr-seed: $source_path"; exit 0 ;;
+esac
 if [ -L "$library_path" ]; then
   log "kept: library file is a symbolic link: $library_path"
   exit 0

@@ -235,3 +235,13 @@ test('staging cleanup: Sonarr and Radarr get the script, read only, and its swit
   assert.equal(buildEnvValues({}, {}).STAGING_CLEANUP, 'on');
   assert.equal(buildEnvValues({}, { STAGING_CLEANUP: 'off' }).STAGING_CLEANUP, 'off');
 });
+
+test('staging cleanup: an hr-seed folder is never touched', options, (t) => {
+  const s = setUp(t);
+  const library = s.write('media/movies/Film/Film.mkv', 'film-bytes');
+  for (const folder of ['hr-seed', 'movies/HR-Seed/Film']) {
+    const source = s.write(`data/torrents/${folder}/Film.mkv`, 'film-bytes');
+    assert.match(s.run({ radarr_moviefile_sourcepath: source, radarr_moviefile_path: library }), /kept: in a folder named hr-seed/);
+    assert.ok(fs.existsSync(source));
+  }
+});

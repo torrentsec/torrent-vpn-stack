@@ -15,7 +15,7 @@ async function gateway(t, more = {}, state = {}) {
   const logs = [];
   const movies = [{ id: 5, tmdbId: 2, title: 'Existing', hasFile: true }];
   const series = [];
-  Object.assign(state, { free: 1000 * GB, roots: null, disks: [], fail: () => false, ...state });
+  Object.assign(state, { free: 1000 * GB, roots: null, disks: [], fail: () => false, profiles: [{ id: 5, name: 'Ultra-HD' }, { id: 7, name: 'Remux + WEB 1080p' }], ...state });
   const fetchImpl = async (url, opts = {}) => {
     calls.push({ url, method: opts.method || 'GET', redirect: opts.redirect, body: opts.body });
     const json = (data) => ({ ok: true, status: 200, json: async () => data });
@@ -30,7 +30,7 @@ async function gateway(t, more = {}, state = {}) {
       list.push(JSON.parse(opts.body));
       return json(JSON.parse(opts.body));
     }
-    if (pathname.endsWith('/qualityprofile')) return json([{ id: 7, name: 'HD' }]);
+    if (pathname.endsWith('/qualityprofile')) return json(state.profiles);
     if (pathname.endsWith('/rootfolder')) return json(state.roots || [{ path: url.includes('radarr') ? '/data/media/movies' : '/data/media/tv', freeSpace: state.free }]);
     if (pathname.endsWith('/diskspace')) return json(state.disks);
     if (pathname === '/library/sections') return json({ MediaContainer: { Directory: [{ key: '1/../../x?y' }] } });
@@ -39,6 +39,7 @@ async function gateway(t, more = {}, state = {}) {
   const dir = more.dir || tempDir(t);
   const cfg = {
     auditFile: path.join(dir, 'requests.jsonl'), minFreeBytes: 20 * GB, reserveBytes: 10 * GB,
+    profiles: { radarr: 'Ultra-HD', sonarr: 'Ultra-HD' },
     tokens: { alex: { hash: sha256('admin-token'), role: 'admin' }, sam: { hash: sha256('guest-token'), role: 'requester' } },
     apps: Object.fromEntries(['radarr', 'sonarr', 'prowlarr', 'bazarr', 'plex'].map((a) => [a, { base: `http://${a}`, key: 'k' }])),
     ...more,
@@ -157,6 +158,46 @@ test('gateway: with approval on, nothing is added until an admin agrees', async 
   assert.deepEqual((await s.req('/v1/requests', 'guest-token')).body.requests.map((r) => [r.id, r.state]), [[1, 'requested'], [3, 'rejected']]);
 });
 
+test('gateway: only the quality profile with exactly the configured name is used', async (t) => {
+  const { ask, logs, state, writes } = await gateway(t, { dailyLimits: { requester: 2 }, profiles: { radarr: 'Ultra-HD', sonarr: 'Remux + WEB 1080p' } });
+  const tv = () => ask(77, 'guest-token', { type: 'tv' });
+  const good = state.profiles;
+  for (const profiles of [[], null, [good[1]], [{ id: 1, name: 'ultra-hd' }], [{ id: 1, name: 'Ultra-HD ' }], [{ id: 1, name: 'Ultra-HD 2' }], [{ name: 'Ultra-HD' }], [good[0], { ...good[0], id: 9 }]]) {
+    state.profiles = profiles;
+    const { status, body } = await ask(1);
+    assert.equal(status, 502, JSON.stringify(profiles));
+    assert.match(body.error, /no quality profile named exactly "Ultra-HD" \(RADARR_PROFILE\); nothing requested$/);
+  }
+  state.profiles = [good[0]];
+  assert.match((await tv()).body.error, /"Remux \+ WEB 1080p" \(SONARR_PROFILE\); nothing requested$/);
+  assert.equal(writes().length, 0, 'nothing is added, so nothing is searched for');
+  assert.match(logs[2], /RADARR_PROFILE is "Ultra-HD", but radarr has: "Remux \+ WEB 1080p"/);
+  state.profiles = good;
+  assert.deepEqual([(await ask(1)).status, (await tv()).status], [200, 200], 'refusals cost no turn');
+  assert.deepEqual(writes().map((c) => JSON.parse(c.body).qualityProfileId), [5, 7]);
+});
+
+test('gateway: without a configured profile nothing is added, approved or not', async (t) => {
+  for (const profiles of [undefined, {}, { radarr: '', sonarr: '' }]) {
+    const { ask, writes } = await gateway(t, { profiles });
+    assert.match((await ask(1)).body.error, /RADARR_PROFILE is not set; nothing requested/);
+    assert.match((await ask(77, 'admin-token', { type: 'tv' })).body.error, /SONARR_PROFILE is not set; nothing requested/);
+    assert.equal(writes().length, 0);
+  }
+  const { ask, req, state, writes } = await gateway(t, { requireApproval: true });
+  const good = state.profiles;
+  await ask(1);
+  const waiting = async () => (await req('/v1/approvals', 'admin-token')).body.waiting;
+  const [{ key }] = await waiting();
+  const approve = () => req('/v1/approvals', 'admin-token', { method: 'POST', body: { key, approve: true } });
+  state.profiles = [good[1]];
+  assert.equal((await approve()).status, 502);
+  assert.deepEqual([writes().length, (await waiting()).length], [0, 1], 'it can be approved again once the name is right');
+  state.profiles = good;
+  assert.equal((await approve()).body.state, 'requested');
+  assert.equal(JSON.parse(writes()[0].body).qualityProfileId, 5);
+});
+
 test('gateway: wrong input is refused before any app is asked', async (t) => {
   const { calls, req } = await gateway(t);
   const post = (body) => req('/v1/requests', 'guest-token', { method: 'POST', body });
@@ -249,19 +290,23 @@ test('gateway: redirects are refused, Plex keys are encoded, failures stay vague
 });
 
 test('gateway: safe unless told otherwise', (t) => {
-  const names = ['GATEWAY_BIND', 'GATEWAY_REQUESTER_DAILY_LIMIT', 'GATEWAY_REQUIRE_APPROVAL'];
+  const names = ['GATEWAY_BIND', 'GATEWAY_REQUESTER_DAILY_LIMIT', 'GATEWAY_REQUIRE_APPROVAL', 'RADARR_PROFILE', 'SONARR_PROFILE'];
   const saved = names.map((n) => process.env[n]);
   t.mock.method(console, 'error', () => {});
   t.after(() => names.forEach((n, i) => { if (saved[i] === undefined) delete process.env[n]; else process.env[n] = saved[i]; }));
   names.forEach((n) => delete process.env[n]);
   const plain = defaultConfig();
   assert.deepEqual([plain.bind, plain.dailyLimits, plain.requireApproval], ['127.0.0.1', { requester: 10, admin: 0 }, false]);
+  assert.deepEqual(plain.profiles, { radarr: '', sonarr: '' }, 'no profile is assumed');
+  Object.assign(process.env, { RADARR_PROFILE: 'Ultra-HD', SONARR_PROFILE: 'Remux + WEB 1080p' });
+  assert.deepEqual(defaultConfig().profiles, { radarr: 'Ultra-HD', sonarr: 'Remux + WEB 1080p' });
   process.env.GATEWAY_REQUESTER_DAILY_LIMIT = 'lots';
   assert.equal(defaultConfig().dailyLimits.requester, 10, 'a mistake does not lift the limit');
 
   const yaml = fs.readFileSync(path.join(REPO_ROOT, 'services/media-gateway.yaml'), 'utf8');
   assert.match(yaml, /^    user: \$\{PUID:-1000\}:\$\{PGID:-1000\}$/m);
   assert.match(yaml, /^      - 127\.0\.0\.1:\$\{MEDIA_GATEWAY_PORT:-8770\}:8770$/m);
+  for (const app of ['RADARR', 'SONARR']) assert.ok(yaml.includes(`\n      ${app}_PROFILE: \${${app}_PROFILE:-Ultra-HD}\n`), app);
   assert.match(yaml, /^      PLEX_TOKEN: \$\{PLEX_TOKEN:-\}$/m);
 });
 

@@ -11,6 +11,56 @@ script you can add to Sonarr and Radarr:
 | `SEEDBOX_STAGING_CLEANUP_DAYS` | Copies your library already has | this computer |
 | [`scripts/staging-cleanup.sh`](#right-after-each-import), if added | Each copy right after its import | this computer |
 
+## Private trackers: never cancel a download
+
+Many private trackers record a **hit and run** when you start a torrent and do not
+seed it long enough, also if you only downloaded part of it. So **never cancel or
+delete a torrent from a private tracker**, finished or not, until it has met the
+tracker's rules. Deleting a wrong grab is what causes the hit and run.
+
+### If the wrong release was grabbed
+
+1. **Leave the torrent running,** and let it finish.
+2. **Take it out of the queue only.** In Radarr or Sonarr, open **Activity →
+   Queue**, remove the entry and choose **Ignore Download** as the removal method,
+   *not* **Remove from Download Client**. Over the API that is
+   `DELETE /api/v3/queue/{id}?removeFromClient=false`. Never use
+   `removeFromClient=true` here: it deletes the torrent and its files.
+3. **Set it apart.** In the seedbox's qBittorrent, give the torrent the category
+   `hr-seed`, and move it with **Set location** to a folder named `hr-seed`
+   outside `SEEDBOX_REMOTE_DIR`, such as `/home/you/hr-seed`. Move it in
+   qBittorrent, not over SFTP, or it stops seeding.
+4. **Let it seed** for 72 hours, or until it reaches the ratio the tracker asks
+   for. If the tracker's own rules ask for more, follow those. **Connect my apps**
+   sets general limits that stop torrents; if they are too low for this tracker,
+   give this torrent limits of its own.
+5. **Correct the quality profile before you search again,** on the film or series
+   in Radarr or Sonarr, and in `RADARR_PROFILE` or `SONARR_PROFILE` if the
+   [media gateway](muse.md#quality-profile) added it. Otherwise the same release is
+   grabbed again.
+
+Delete the torrent yourself once the tracker shows that it has seeded enough.
+
+### What hr-seed protects
+
+Capital letters do not matter.
+
+| Marked by | Not pulled | Not deleted by any cleanup here |
+|---|---|---|
+| A folder named `hr-seed`, anywhere in the path | yes | yes |
+| Category or tag `hr-seed` in qBittorrent | **no**, only folders count | yes, if the qBittorrent sign-in is saved |
+
+- Files that another torrent shares with a marked one are kept too. They are
+  compared by name, so now and then a file is kept that did not need to be.
+- If the sign-in is saved but qBittorrent cannot say which torrents are marked,
+  nothing is deleted from the seedbox in that cycle.
+- **Without a saved sign-in,** `SEEDBOX_REMOTE_CLEANUP_DAYS` cannot see categories
+  or tags. Only the folder protects a torrent then.
+- If `SEEDBOX_REMOTE_DIR` is itself in such a folder, `seedbox-pull` does nothing
+  and says so.
+- This only covers `seedbox-pull` and `scripts/staging-cleanup.sh`. Radarr, Sonarr
+  and you can still delete the torrent.
+
 ## Torrent cleanup
 
 Turn it on with **Delete finished torrents from the seedbox** in **Connect my
@@ -102,10 +152,12 @@ completely. A torrent stays when:
 - any of its files is not in the ledger, including files you chose not to
   download, or has changed since it was copied;
 - a copy here is missing or has another size. If you deleted it yourself after
-  the import, delete the torrent yourself too. Copies cleared by
+  the import, delete the torrent yourself too, but only once it has met your
+  tracker's [seeding rules](#private-trackers-never-cancel-a-download). Copies cleared by
   `SEEDBOX_STAGING_CLEANUP_DAYS` or `scripts/staging-cleanup.sh` still count;
 - it is saved outside `SEEDBOX_REMOTE_DIR`. That setting must be the full path
   as qBittorrent shows it, not one starting with `~`;
+- it is [marked `hr-seed`](#what-hr-seed-protects), or shares a file with one that is;
 - its list of files is empty, unreadable or has names with tabs or line breaks;
 - qBittorrent does not answer, or refuses the sign-in.
 
@@ -121,7 +173,8 @@ the files of the other.
 copied *files* by age over SFTP, **even if they are still seeding**, and leaves
 the torrent behind in qBittorrent. If it is shorter than the time a torrent needs
 to reach its limits, it breaks seeding, so leave it empty when you use torrent
-cleanup. With both on, it runs first.
+cleanup. With both on, it runs first. Torrents marked
+[`hr-seed`](#what-hr-seed-protects) are left alone.
 
 The same checks and the same 48 hours apply before a file is deleted.
 

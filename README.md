@@ -518,6 +518,12 @@ addresses are refused.
   Before anything is deleted from the seedbox, each file must have been here for
   48 hours (`SEEDBOX_CLEANUP_GRACE_HOURS`) and still be here with the right size,
   or have been deleted by one of the two cleanups of local copies after its import.
+- **Private trackers: never cancel or delete a torrent that has not seeded
+  enough,** not even one that is half finished or the wrong release. That is
+  recorded as a hit and run. Remove it from the Radarr or Sonarr queue *without*
+  removing it from the download client, and move it to a folder named `hr-seed`.
+  Nothing in such a folder is pulled or cleaned up. Follow
+  [the steps](docs/seedbox.md#private-trackers-never-cancel-a-download).
 - **Sonarr and Radarr may wait.** They see a download finish on the seedbox
   before it has been copied, and may warn that no files were found until it
   arrives.
@@ -893,6 +899,7 @@ All settings live in `.env`. The full list with comments is in
 | `MEDIA_GATEWAY_REQUESTER_DAILY_LIMIT` / `MEDIA_GATEWAY_ADMIN_DAILY_LIMIT` | `10` / `0` | Requests each person may make in 24 hours, by role. `0` is no limit. See [docs/muse.md](docs/muse.md). |
 | `MEDIA_GATEWAY_REQUIRE_APPROVAL` | `off` | `on` makes an admin approve what requesters ask for. |
 | `MEDIA_GATEWAY_MIN_FREE_GB` / `MEDIA_GATEWAY_RESERVE_GB` | `20` / `10` | Space to keep free on the library's disk, and space set aside per requested film or season. |
+| `RADARR_PROFILE` / `SONARR_PROFILE` | `Ultra-HD` | Quality profile for what the media gateway adds, spelled exactly as in the app. Without an exact match requests are refused. [Check it before the first request](docs/muse.md#quality-profile). |
 | `CONFIG_DIR` | `./config` | Per-app settings and databases. Back this up. |
 | `DATA_DIR` | `./data` | Torrents and media. Must be one filesystem for hardlinks to work. |
 | `MOVIES_DATA_DIR` / `TV_DATA_DIR` | *(empty: use `DATA_DIR`)* | Optional roots for movie and TV [downloads on separate drives](#downloads-on-separate-drives). |
@@ -1010,6 +1017,8 @@ show correctly.
 | Seedbox copy fails at the very end with `chtimes: operation not permitted` | Windows-mounted folders reject setting modification times. Current `seedbox-pull` passes `--local-no-set-modtime`; update the script/container. Note `--no-update-modtime` alone does not fix new copies. |
 | Seedbox copies intermittently fail to resolve the host | Router/AdGuard DNS can fail intermittently from containers. Set `SEEDBOX_DNS=1.1.1.1` in `.env`, then run `docker compose up -d --remove-orphans`. That server then sees the names `seedbox-pull` looks up. |
 | Downloads land in the wrong folder / are not imported | Categories must match exactly: Sonarr/Radarr category names and save paths on the seedbox (`tv`/`movies` or your custom names), plus the remote path mapping host. Check all three. |
+| Radarr or Sonarr grabbed the wrong release from a private tracker | Do not cancel it or remove it from the download client. Follow [these steps](docs/seedbox.md#if-the-wrong-release-was-grabbed). |
+| Media gateway: `no quality profile named exactly …` | Set `RADARR_PROFILE` or `SONARR_PROFILE` in `.env` to a name from Settings → Profiles in that app, then run `docker compose up -d --remove-orphans`. |
 | A Web UI is unreachable from another device | Set `BIND_ADDRESS=0.0.0.0` and run `docker compose up -d --remove-orphans`. |
 
 ## FAQ
@@ -1102,7 +1111,8 @@ start/stop/restart actions for chat. Off by default; set
 `STACK_SETUP_MUSE_TOKEN` (32 characters or more) to enable. A second, headless **media gateway**
 (profile `media-gateway`) gives the agent app-level movie/TV requests,
 queue, subtitles and library search through per-person scoped tokens with
-daily limits and no delete endpoint. See [docs/muse.md](docs/muse.md).
+daily limits and no delete endpoint. It adds titles only with the quality profile
+you name in `RADARR_PROFILE` and `SONARR_PROFILE`. See [docs/muse.md](docs/muse.md).
 
 ## Repository layout
 

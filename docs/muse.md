@@ -78,6 +78,7 @@ enforced in gateway code, not in agent prompts:
   cannot be read. `MEDIA_GATEWAY_RESERVE_GB` (10) is set aside for six hours for
   each film or season just requested, so several at once cannot fill it. It is an
   estimate: a large release can take more.
+- **One quality profile, by exact name.** See [below](#quality-profile).
 - **Approval, if you want it.** With `MEDIA_GATEWAY_REQUIRE_APPROVAL=on`, what a
   requester asks for waits until an admin approves it.
 - Requests are idempotent (checked by TMDB/TVDB id before writing, never
@@ -99,6 +100,29 @@ enforced in gateway code, not in agent prompts:
 | GET | `/v1/queue`, `/v1/library/search?q=`, `/v1/now-playing` | admin |
 | GET | `/v1/subtitles/missing`, POST `/v1/subtitles/search` | admin |
 | GET | `/v1/indexers`, POST `/v1/library/refresh` | admin |
+
+### Quality profile
+
+Films and series are added with the profile named in `RADARR_PROFILE` and
+`SONARR_PROFILE`. Both are `Ultra-HD` unless you change them in `.env`.
+
+**Check this before the first request.** Adding a title starts a search at once,
+and on a private tracker a wrong grab cannot simply be cancelled.
+
+1. In Radarr and in Sonarr, open **Settings → Profiles** and note the name of the
+   profile you want.
+2. Put it in `.env` exactly as it is there, capitals and spaces included:
+   `RADARR_PROFILE='Remux + WEB 1080p'`. The two apps can have different ones.
+3. Run `docker compose up -d --remove-orphans`.
+
+If the app has no profile with exactly that name, or two, the request is refused
+(502) before anything is added, and it does not count towards the daily limit. The
+container's log lists the names the app does have. Another profile is never picked
+instead.
+
+If the wrong release was grabbed anyway, follow
+[these steps](seedbox.md#if-the-wrong-release-was-grabbed). **Do not remove it from
+the download client.**
 
 ### Running it safely
 

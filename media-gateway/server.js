@@ -92,6 +92,8 @@ function defaultConfig() {
     // Requests per token in any 24 hours, by role. 0 = no limit.
     dailyLimits: { requester: envNumber('GATEWAY_REQUESTER_DAILY_LIMIT', 10), admin: envNumber('GATEWAY_ADMIN_DAILY_LIMIT', 0) },
     requireApproval: /^(on|true|1|yes)$/i.test(process.env.GATEWAY_REQUIRE_APPROVAL || ''),
+    // Exact names of quality profiles. Without one, that app gets no requests.
+    profiles: { radarr: process.env.RADARR_PROFILE || '', sonarr: process.env.SONARR_PROFILE || '' },
     apps: {
       radarr: { base: process.env.RADARR_URL || `http://${host || 'radarr'}:7878`, key: readKey('RADARR_API_KEY', process.env.RADARR_CONFIG || '/config/radarr/config.xml') },
       sonarr: { base: process.env.SONARR_URL || `http://${host || 'sonarr'}:8989`, key: readKey('SONARR_API_KEY', process.env.SONARR_CONFIG || '/config/sonarr/config.xml') },
@@ -217,10 +219,18 @@ function createGateway(cfg, fetchImpl = fetch, { log = console.error, now = Date
     const [profiles, roots] = await Promise.all([
       call(app, '/api/v3/qualityprofile'), call(app, '/api/v3/rootfolder'),
     ]);
-    const wanted = process.env[`${app.toUpperCase()}_PROFILE`];
-    const profile = list(profiles).find((p) => p.name === wanted) || list(profiles).at(-1);
-    if (!profile || !list(roots).length) throw fail(502, `${app} has no profile/root folder`, { degraded: app });
-    return { profileId: profile.id, root: roots[0] };
+    // Exactly the configured profile or nothing. Adding starts a search at once,
+    // and a grab in the wrong quality cannot be undone on a private tracker.
+    const wanted = cfg.profiles?.[app];
+    const setting = `${app.toUpperCase()}_PROFILE`;
+    if (!wanted) throw fail(502, `${setting} is not set; nothing requested`, { degraded: app });
+    const matches = list(profiles).filter((p) => p?.name === wanted);
+    if (matches.length !== 1 || !Number.isInteger(matches[0].id)) {
+      log(`media-gateway: ${setting} is "${cap(wanted, 60)}", but ${app} has: ${list(profiles).map((p) => `"${cap(p?.name, 60)}"`).join(', ') || 'no profiles'}. Nothing was requested.`);
+      throw fail(502, `${app} has no quality profile named exactly "${cap(wanted, 40)}" (${setting}); nothing requested`, { degraded: app });
+    }
+    if (!list(roots).length) throw fail(502, `${app} has no root folder`, { degraded: app });
+    return { profileId: matches[0].id, root: roots[0] };
   }
 
   /**

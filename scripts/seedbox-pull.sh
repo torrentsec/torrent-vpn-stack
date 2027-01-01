@@ -19,6 +19,10 @@
 #   from the seedbox, even if they are still seeding.
 # - Local copies (SEEDBOX_STAGING_CLEANUP_DAYS): a copy in data/torrents is
 #   deleted once the library holds an identical file.
+# Anything in a folder named hr-seed is never pulled or deleted, here or there. It
+# is for torrents that only have to go on seeding for a private tracker. With the
+# qBittorrent sign-in, torrents with that category or tag are not deleted either,
+# nor files they share with others; if that cannot be checked, nothing is deleted.
 # Before anything is deleted from the seedbox, the listing must be complete, and
 # every file must be listed there exactly as it was pulled, still be here with
 # the right size, and have been pulled SEEDBOX_CLEANUP_GRACE_HOURS ago. A copy
@@ -102,6 +106,7 @@ is_https() {
 # Drop unfinished files, and names that cannot be handled safely. A path that is
 # listed more than once is kept once, at its newest time. Nothing from the seedbox
 # may land on the registry of imports, in any spelling, or it could fake entries.
+# Folders named hr-seed are left out, so nothing in them is pulled or deleted.
 # stdin: listing. stdout: listing.
 usable_files() {
   RESERVED="${REGISTRY#"$DATA_ROOT"/}" LC_ALL=C awk -F '\t' '
@@ -111,6 +116,7 @@ usable_files() {
     $3 ~ /[[:cntrl:]]/ || $3 ~ /(^|\/)\.seedbox-pull\./ { next }
     $3 ~ /\.(part|partial|!qB)$/ { next }
     index(tolower($3), reserved) == 1 { next }
+    tolower($3) ~ /(^|\/)hr-seed(\/|$)/ { next }
     !($3 in line) { order[++count] = $3 }
     !($3 in line) || $2 + 0 >= mtime[$3] { line[$3] = $0; mtime[$3] = $2 + 0 }
     END { for (i = 1; i <= count; i++) print line[order[i]] }
@@ -148,6 +154,33 @@ cleanup_files() {
       print $3 "\t" $1 "\t" $2 "\t" at[$3] "\t" sum[$3]
     }
   ' days="$3" now="$4" grace="$5" source=ledger "$1" source=listing "$2"
+}
+
+# in_hr_seed PATH: true if any part of the path is named hr-seed.
+in_hr_seed() {
+  case "/$(printf '%s' "$1" | LC_ALL=C tr 'A-Z' 'a-z')/" in */hr-seed/*) return 0 ;; *) return 1 ;; esac
+}
+
+# unprotected_files NAMES LISTING: the listing without files that may belong to a
+# torrent marked hr-seed. NAMES are file names as qBittorrent gives them, below a
+# save path that can look different over SFTP. So a file counts as the same when
+# either name ends with the other one; a file too many is kept, never one too few.
+unprotected_files() {
+  LC_ALL=C awk -F '\t' '
+    source == "names" {
+      whole[$0] = 1
+      rest = $0
+      tail[rest] = 1
+      while ((i = index(rest, "/")) > 0) { rest = substr(rest, i + 1); tail[rest] = 1 }
+      next
+    }
+    {
+      rest = $3
+      if (rest in tail) next
+      while ((i = index(rest, "/")) > 0) { rest = substr(rest, i + 1); if (rest in whole) next }
+      print
+    }
+  ' source=names "$1" source=listing "$2"
 }
 
 # A whole number above zero.
@@ -446,7 +479,9 @@ torrent_files() {
 # name, separated by tabs. Torrents with a missing value or an unsafe name
 # (tabs, line breaks) are left out.
 # KIND files prints one name per line, and fails if any name is unsafe.
-# Both fail if the text is not a complete list.
+# KIND protected prints the hash of each torrent whose category, tags or save path
+# say hr-seed, and fails if a torrent has no category value or no usable hash.
+# All fail if the text is not a complete list.
 #
 # The text is split at double quotes, so pieces are outside and inside a string
 # in turn. A piece that ends in an odd number of backslashes ends in an escaped
@@ -497,7 +532,24 @@ json_rows() {
       if (out ~ /[[:cntrl:]]/) unsafe = 1
       return out
     }
+    function marked(text, separator,  part, i, count) {
+      count = split(tolower(text), part, separator)
+      for (i = 1; i <= count; i++) {
+        gsub(/^ +| +$/, "", part[i])
+        if (part[i] == "hr-seed") return 1
+      }
+      return 0
+    }
     function row(  name, folder) {
+      if (kind == "protected") {
+        if (!("category" in value)) broken = 1
+        else if (marked(decode(value["category"]), "/") || marked(decode(value["tags"]), ",") ||
+          marked(decode(value["save_path"]), "/")) {
+          if (value["hash"] !~ /^[0-9A-Fa-f]+$/ || length(value["hash"]) < 40) broken = 1
+          else print value["hash"]
+        }
+        return
+      }
       unsafe = 0
       name = decode(value["name"])
       if (name == "") unsafe = 1
@@ -818,6 +870,10 @@ check_settings() {
       return 1
     fi
   done
+  if in_hr_seed "$SEEDBOX_REMOTE_DIR"; then
+    problem "SEEDBOX_REMOTE_DIR is inside a folder named hr-seed, which is never pulled or cleaned up. Nothing was done."
+    return 1
+  fi
   if [ ! -f "$KEY_FILE" ] || [ ! -r "$KEY_FILE" ]; then
     problem "The SSH key cannot be read. Check SEEDBOX_KEY_FILE, and that the file belongs to the PUID user."
     return 1
@@ -1130,7 +1186,7 @@ update_retries() {
 
 clean_remote() {
   is_positive "${SEEDBOX_REMOTE_CLEANUP_DAYS:-}" || return 0
-  cleanup_files "$LEDGER" "$STATE_DIR/listing" "$SEEDBOX_REMOTE_CLEANUP_DAYS" "$(date +%s)" "$(grace_seconds)" \
+  cleanup_files "$LEDGER" "$STATE_DIR/deletable" "$SEEDBOX_REMOTE_CLEANUP_DAYS" "$(date +%s)" "$(grace_seconds)" \
     > "$STATE_DIR/cleanup" || return 1
   while IFS="$TAB" read -r path size mtime at hash; do
     beat 3600
@@ -1174,7 +1230,7 @@ clean_staging() {
     { last[$1] = $2 "\t" $3 "\t" $4; at[$1] = $4 }
     END {
       for (path in last)
-        if (at[path] ~ /^[0-9]+$/ && now - at[path] >= days * 86400 && now - at[path] >= grace &&
+        if (tolower(path) !~ /(^|\/)hr-seed(\/|$)/ && at[path] ~ /^[0-9]+$/ && now - at[path] >= days * 86400 && now - at[path] >= grace &&
           !((path "\t" last[path]) in gone)) print path "\t" last[path]
     }
   ' source=imported "$IMPORTED" source=ledger "$LEDGER" > "$STATE_DIR/staged" || return 1
@@ -1262,40 +1318,70 @@ qbt_request() {
   return "$request_result"
 }
 
+# prepare_cleanup: write the files that may be deleted from the seedbox to
+# deletable, and the hashes of torrents marked hr-seed to protected. Fails if that
+# cannot be found out, and then nothing may be deleted there. Without a sign-in
+# only folders named hr-seed are known, and the listing has none of those.
+prepare_cleanup() {
+  is_positive "${SEEDBOX_REMOTE_CLEANUP_DAYS:-}" || [ "${SEEDBOX_TORRENT_CLEANUP:-off}" = on ] || return 0
+  if ! cp "$STATE_DIR/listing" "$STATE_DIR/deletable" || ! : > "$STATE_DIR/protected" || ! : > "$STATE_DIR/protected.files"; then
+    problem "Seedbox cleanup was skipped: its lists could not be written. Check free disk space."
+    return 1
+  fi
+  if [ -z "${SEEDBOX_QBT_URL:-}" ] || [ -z "${SEEDBOX_QBT_USERNAME:-}" ] || [ -z "${SEEDBOX_QBT_PASSWORD:-}" ]; then return 0; fi
+  if ! is_https "$SEEDBOX_QBT_URL"; then
+    problem "Seedbox cleanup was skipped: SEEDBOX_QBT_URL must start with https://, or the password would be sent unprotected."
+    return 1
+  fi
+  qbt_base="$SEEDBOX_QBT_URL"
+  while [ "${qbt_base%/}" != "$qbt_base" ]; do qbt_base="${qbt_base%/}"; done
+  beat 3600
+  if ! qbt_login; then
+    problem "Seedbox cleanup was skipped: the seedbox qBittorrent could not be reached or did not accept the sign-in."
+    return 1
+  fi
+  if ! qbt_request "$STATE_DIR/torrents.json" /api/v2/torrents/info ||
+    ! json_rows torrents < "$STATE_DIR/torrents.json" > "$STATE_DIR/torrents" ||
+    ! json_rows protected < "$STATE_DIR/torrents.json" > "$STATE_DIR/protected"; then
+    problem "Seedbox cleanup was skipped: the seedbox qBittorrent did not give a readable list of torrents."
+    return 1
+  fi
+  while IFS= read -r hash; do
+    beat 3600
+    if ! qbt_request "$STATE_DIR/files.json" "/api/v2/torrents/files?hash=$hash" ||
+      ! json_rows files < "$STATE_DIR/files.json" >> "$STATE_DIR/protected.files"; then
+      problem "Seedbox cleanup was skipped: the files of a torrent marked hr-seed could not be read, so they cannot be told apart from the others."
+      return 1
+    fi
+  done < "$STATE_DIR/protected"
+  if ! unprotected_files "$STATE_DIR/protected.files" "$STATE_DIR/listing" > "$STATE_DIR/deletable"; then
+    problem "Seedbox cleanup was skipped: its lists could not be written. Check free disk space."
+    return 1
+  fi
+}
+
 # Remove torrents that have seeded enough and are completely copied home. Only
-# when asked to, and when anything is unclear, the torrent stays.
+# when asked to, and when anything is unclear, the torrent stays. Needs
+# prepare_cleanup first.
 clean_torrents() {
   [ "${SEEDBOX_TORRENT_CLEANUP:-off}" = on ] || return 0
   if [ -z "${SEEDBOX_QBT_URL:-}" ] || [ -z "${SEEDBOX_QBT_USERNAME:-}" ] || [ -z "${SEEDBOX_QBT_PASSWORD:-}" ]; then
     log "Torrent cleanup cannot run: it needs the seedbox qBittorrent sign-in. Tick remember in Connect my apps, or set SEEDBOX_QBT_URL, SEEDBOX_QBT_USERNAME and SEEDBOX_QBT_PASSWORD, then run: docker compose up -d"
     return 0
   fi
-  if ! is_https "$SEEDBOX_QBT_URL"; then
-    problem "Torrent cleanup was skipped: SEEDBOX_QBT_URL must start with https://, or the password would be sent unprotected."
-    return 1
-  fi
-  qbt_base="$SEEDBOX_QBT_URL"
-  while [ "${qbt_base%/}" != "$qbt_base" ]; do qbt_base="${qbt_base%/}"; done
   ratio_limit="$(cleanup_limit "${SEEDBOX_CLEANUP_RATIO:-}" 1.5)"
   days_limit="$(cleanup_limit "${SEEDBOX_CLEANUP_SEED_DAYS:-}" 3.5)"
   grace="$(grace_seconds)"
-
-  beat 3600
-  if ! qbt_login; then
-    problem "Torrent cleanup was skipped: the seedbox qBittorrent could not be reached or did not accept the sign-in."
-    return 1
-  fi
-  if ! qbt_request "$STATE_DIR/torrents.json" /api/v2/torrents/info ||
-    ! json_rows torrents < "$STATE_DIR/torrents.json" > "$STATE_DIR/torrents"; then
-    problem "Torrent cleanup was skipped: the seedbox qBittorrent did not give a readable list of torrents."
-    return 1
-  fi
 
   while IFS="$TAB" read -r hash state progress ratio seconds save_path name; do
     reason="$(cleanup_reason "$state" "$progress" "$ratio" "$seconds" "$ratio_limit" "$days_limit")"
     [ -n "$reason" ] || continue
     beat 3600
     name="$(shown "$name")"
+    if grep -Fxq -- "$hash" "$STATE_DIR/protected"; then
+      log "Kept on the seedbox: $name. It is marked hr-seed."
+      continue
+    fi
     if ! prefix="$(ledger_prefix "$save_path")"; then
       log "Kept on the seedbox: $name. It is not saved inside SEEDBOX_REMOTE_DIR."
       continue
@@ -1308,7 +1394,7 @@ clean_torrents() {
       log "Kept on the seedbox: $name. Its list of files is incomplete or has unsafe names."
       continue
     fi
-    torrent_files "$prefix" "$STATE_DIR/files" "$LEDGER" "$STATE_DIR/listing" "$(date +%s)" "$grace" > "$STATE_DIR/copies"
+    torrent_files "$prefix" "$STATE_DIR/files" "$LEDGER" "$STATE_DIR/deletable" "$(date +%s)" "$grace" > "$STATE_DIR/copies"
     case $? in
       0) ;;
       2)
@@ -1316,7 +1402,7 @@ clean_torrents() {
         continue
         ;;
       *)
-        log "Kept on the seedbox: $name. Not every file has been copied home as it is there now."
+        log "Kept on the seedbox: $name. Not every file has been copied home as it is there now, or a torrent marked hr-seed has the same file."
         continue
         ;;
     esac
@@ -1381,8 +1467,10 @@ pull_all() {
   if [ "$listed" = yes ] || [ -s "$STATE_DIR/failed" ]; then update_retries; fi
 
   if [ "$listed" = yes ]; then
-    clean_remote
-    clean_torrents
+    if prepare_cleanup; then
+      clean_remote
+      clean_torrents
+    fi
     prune_registry "$(date +%s)"
   fi
   clean_staging
@@ -1425,7 +1513,7 @@ run_cycle() {
   if http_enabled && http_paused "$(date +%s)"; then http_disabled=1; fi
   pull_all
   for scratch in listing.raw listing new settled due.all due queue failed ready reveal revealed lost cleanup copies \
-    torrents.json torrents files.json files staged library twins; do
+    torrents.json torrents files.json files protected protected.files deletable staged library twins; do
     rm -f "${STATE_DIR:?}/$scratch"
   done
   write_status || log "ERROR: The status file could not be written. Check who owns the seedbox-pull config folder."
@@ -1484,6 +1572,9 @@ main() {
   fi
   if is_positive "${SEEDBOX_REMOTE_CLEANUP_DAYS:-}"; then
     log "Remote cleanup is on: pulled files older than $SEEDBOX_REMOTE_CLEANUP_DAYS days are deleted from the seedbox."
+    if [ -z "${SEEDBOX_QBT_URL:-}" ] || [ -z "${SEEDBOX_QBT_USERNAME:-}" ] || [ -z "${SEEDBOX_QBT_PASSWORD:-}" ]; then
+      log "Without the seedbox qBittorrent sign-in, remote cleanup only spares folders named hr-seed, not torrents with that category or tag."
+    fi
   elif [ -n "${SEEDBOX_REMOTE_CLEANUP_DAYS:-}" ]; then
     log "Remote cleanup is off: SEEDBOX_REMOTE_CLEANUP_DAYS is not a whole number above 0."
   fi
