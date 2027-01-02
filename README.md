@@ -608,7 +608,7 @@ two minutes. Autoheal then restarts it; without Autoheal, run
 | `sabnzbd`      | Usenet downloads. Not part of `all`; needs a paid Usenet provider and an indexer. Does not use the VPN (Usenet is SSL-encrypted to the provider). | `:8085` |
 | `recyclarr`    | Syncs TRaSH Guides quality profiles into Sonarr/Radarr, **overwriting** those profiles. Not part of `all`. | none |
 | `autoheal`     | Restarts containers whose healthcheck fails. Mounts the Docker socket, so it is opt-in only. | none |
-| `watchtower`   | Nightly update checks, report-only: it never recreates a container unattended. Mounts the Docker socket, so it is opt-in only. | none |
+| `watchtower`   | Nightly update checks, report-only: it never recreates a container unattended. Starts again after a host reboot unless you stopped it. Mounts the Docker socket, so it is opt-in only. | none |
 
 **Usenet (SABnzbd).** An alternative to torrents: downloads come from a paid
 Usenet provider over SSL, so SABnzbd does not go through the VPN. You also need

@@ -61,6 +61,11 @@ test('watchtower only reports updates, never recreates unattended', () => {
   assert.ok(!watchtower.includes('WATCHTOWER_CLEANUP'));
 });
 
+test('watchtower sets its own restart policy', () => {
+  assert.match(read('services/watchtower.yaml'),
+    /^    restart: unless-stopped # also in _base\.yaml; explicit so it cannot be lost\r?$/m);
+});
+
 test('byparr is in the all profile', () => {
   assert.match(read('services/byparr.yaml'), /^    profiles: \[byparr, all\]\r?$/m);
 });
